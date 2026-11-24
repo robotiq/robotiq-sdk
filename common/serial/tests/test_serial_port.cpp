@@ -160,6 +160,27 @@ TEST_F(PtySerialPort, ReadWaitsForBytesThatHaveNotArrivedYet)
    }
 }
 
+TEST_F(PtySerialPort, ReadSuccessfullyReceivesChunksThatArriveWhileItWaits)
+{
+   // Unlike ReadWaitsForBytesThatHaveNotArrivedYet, read() polls before the
+   // first chunk, so a stale readable flag would fail the dry read between
+   // chunks.
+   for(int round = 0; round < 16; ++round)
+   {
+      std::thread peer([this] {
+         std::this_thread::sleep_for(5ms);
+         EXPECT_TRUE(_peer.send({0x09, 0x03}));
+         std::this_thread::sleep_for(5ms);
+         EXPECT_TRUE(_peer.send({0x06, 0x11}));
+      });
+      std::vector<uint8_t> frame;
+      EXPECT_NO_THROW(frame = read(4, 10s));
+      peer.join();
+
+      ASSERT_THAT(frame, ElementsAre(0x09, 0x03, 0x06, 0x11));
+   }
+}
+
 TEST_F(PtySerialPort, ReadReturnsWhatArrivedByItsTimeout)
 {
    const auto start = std::chrono::steady_clock::now();
