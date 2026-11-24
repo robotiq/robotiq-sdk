@@ -217,9 +217,9 @@ size_t SerialPort::write(const uint8_t* data, size_t size, milliseconds timeout)
 
 bool SerialPort::drain(milliseconds /*timeout*/)
 {
-   if(!::FlushFileBuffers(_handle))
+   if(_handle == nullptr)
    {
-      fail("draining the serial port", ::GetLastError());
+      fail("draining the serial port", ERROR_INVALID_HANDLE);
    }
    return true;
 }
