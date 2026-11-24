@@ -86,7 +86,8 @@ public:
     /**
      * @brief Get last error message
      * @return Error description string (empty if no error); once the sensor
-     *         is lost, the cause
+     *         is lost, the cause. Valid until the next call on this object;
+     *         read it from the thread that makes the calls.
      */
     const char* getLastError() const;
 
@@ -149,6 +150,11 @@ private:
     // Closes the port and disconnects; the first cause is kept.
     void endCollection(const std::string& cause);
 
+    void setLastError(const std::string& error);
+
+    // The lock, on m_mutex, proves the caller holds it.
+    bool isConnected(const std::unique_lock<std::mutex>& lock) const;
+
     void sendVersionRequest();
 
     bool onReadThread() const;
@@ -161,10 +167,7 @@ private:
     // the port: the serial transport is not thread-safe.
     std::unique_ptr<Port> m_port;
 
-    // Threading
     std::thread m_thread;
-    std::atomic<bool> m_running;
-    std::atomic<bool> m_connected;
     // Set by threadLoop() itself: start() may still be assigning m_thread.
     std::atomic<std::thread::id> m_readThreadId;
 
@@ -179,12 +182,6 @@ private:
     // Buffers
     std::vector<char> m_receiveBuffer;
 
-    // m_lastError belongs to the user's thread. The read thread writes
-    // m_portError once, then sets m_portLost.
-    std::string m_lastError;
-    std::string m_portError;
-    std::atomic<bool> m_portLost;
-
     // Data rate tracking
     std::atomic<uint64_t> m_dataRate;
 
@@ -193,15 +190,27 @@ private:
     std::vector<Fingers> m_baselineSamples;
     std::mutex m_baselineMutex;
 
-    // Version handoff with the read thread. m_versionMutex guards the fields
-    // below, except m_versionRequested.
-    std::mutex m_versionMutex;
-    std::condition_variable m_versionCv;
+    // Closed: never opened (the open failed or the period was rejected).
+    // Stopped: by stop(), still connected. Lost: the read thread failed;
+    // m_lossCause says why.
+    enum class State
+    {
+        Closed,
+        Collecting,
+        Stopped,
+        Lost
+    };
+
+    // Guards the fields below, shared with the read thread.
+    mutable std::mutex m_mutex;
+    std::condition_variable m_stateChanged;
+    State m_state;
+    std::string m_lastError;
+    std::string m_lossCause;
+    bool m_versionRequested;
+    bool m_versionReady;
     std::string m_firmwareVersion;
     std::string m_versionError;
-    bool m_versionReady;
-    std::atomic<bool> m_versionRequested;
-    bool m_collecting;
 
     // Prevent copying
     RobotiqTactileSensor(const RobotiqTactileSensor&) = delete;
