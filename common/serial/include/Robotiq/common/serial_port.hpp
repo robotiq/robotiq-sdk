@@ -25,7 +25,8 @@ public:
    SerialPort(const SerialPort&) = delete;
    SerialPort& operator=(const SerialPort&) = delete;
 
-   // Open \p port at \p baudrate, 8N1, no flow control, raw.
+   // Open \p port at \p baudrate, 8N1, no flow control, raw. An open port
+   // is closed first; a failed open leaves it closed.
    void open(const std::string& port, uint32_t baudrate);
 
    // Release the handle. Safe to call when already closed.
