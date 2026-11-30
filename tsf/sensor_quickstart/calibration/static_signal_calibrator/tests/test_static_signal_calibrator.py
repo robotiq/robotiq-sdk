@@ -266,6 +266,30 @@ def test_line_session_redo_and_stop(tmp_path):
     assert len(runner.files["summary"]["filled"]) == 48
 
 
+def test_redo_line_saves_the_grips_under_the_redone_line(tmp_path):
+    clock = Clock(60.0)
+    rig = SimRig(clock, FORCE)
+    rig.open()
+    runner = Runner(clock, rig, rig, FORCE, tmp_path)
+    threading.Thread(target=runner.run, daemon=True).start()
+    runner.command("activate")
+    wait_for(lambda: rig.activated)
+    runner.command("start", socks="line", repeats=1, sensor="SIM")
+    wait_for(lambda: runner.phase == "waiting")
+    runner.command("continue")                       # line 0
+    wait_for(lambda: runner.phase == "waiting" and runner.pos_index == 1)
+    runner.command("redo_line")                      # back to line 0
+    wait_for(lambda: runner.phase == "waiting" and runner.pos_index == 0)
+    assert runner.prompt["position"] == "L0"
+    runner.command("continue")
+    wait_for(lambda: runner.phase == "waiting" and runner.pos_index == 1)
+    kept = [r for r in runner.records if not r.discarded]
+    assert len(kept) == 11 and all(r.position == 0 for r in kept)
+    assert sum(1 for r in runner.records if r.discarded) == 11
+    runner.command("stop")
+    wait_for(lambda: runner.phase in ("stopped", "error"))
+
+
 def test_list_sessions_for_the_data_tab(tmp_path):
     from static_signal_calibrator import list_sessions
     assert list_sessions(tmp_path / "missing") == []

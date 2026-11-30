@@ -300,8 +300,8 @@ class Runner:
         try:
             self.pos_index = 0
             while self.pos_index < len(self.positions):
-                pos = self.positions[self.pos_index]
-                self._wait_operator(pos)
+                self._wait_operator(self.positions[self.pos_index])
+                pos = self.positions[self.pos_index]    # "Redo line" may have moved back
                 self._run_position(pos, plan[pos])
                 self.pos_index += 1
             self._finish("done")
