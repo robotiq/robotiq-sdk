@@ -32,6 +32,7 @@
 // Based on Robotiq Tactile Sensor UI.
 
 #include "RobotiqTactileSensor.h"
+#include <cassert>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -320,8 +321,10 @@ bool RobotiqTactileSensor::isConnected() const
     return isConnected(lk);
 }
 
-bool RobotiqTactileSensor::isConnected(const std::unique_lock<std::mutex>&) const
+bool RobotiqTactileSensor::isConnected(const std::unique_lock<std::mutex>& lock) const
 {
+    assert(lock.owns_lock() && lock.mutex() == &m_mutex);
+    (void)lock;
     return m_state == State::Collecting || m_state == State::Stopped;
 }
 
@@ -367,7 +370,8 @@ void RobotiqTactileSensor::start()
             return;
     }
     // The old thread's stop command goes out before the new start command.
-    // It can lose the sensor meanwhile.
+    // It can lose the sensor meanwhile (#65); untested, as a pty cannot
+    // time the loss to that command.
     if (m_thread.joinable())
         m_thread.join();
     {
@@ -431,10 +435,18 @@ bool RobotiqTactileSensor::findBaseline(Fingers& baseline)
     // Only the read thread delivers the samples.
     if (onReadThread())
         throw std::logic_error("findBaseline() called from the data callback");
-    if (!isConnected())
     {
-        setLastError("Cannot calculate baseline: sensor not connected");
-        return false;
+        std::unique_lock<std::mutex> lk(m_mutex);
+        if (!isConnected(lk))
+        {
+            m_lastError = "Cannot calculate baseline: sensor not connected";
+            return false;
+        }
+        if (m_state == State::Stopped)
+        {
+            m_lastError = "Cannot calculate baseline: data collection is stopped";
+            return false;
+        }
     }
 
     // Initialize baseline to zero

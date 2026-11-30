@@ -51,6 +51,8 @@
  * This class provides a threaded interface to communicate with Robotiq tactile sensors
  * via USB serial port. Data is collected in a background thread at configurable rates
  * and delivered via callback function.
+ *
+ * Call start() and the destructor from one thread: they join the read thread.
  */
 class RobotiqTactileSensor
 {
@@ -130,7 +132,8 @@ public:
      * This function collects 1000 samples from the sensor and calculates
      * the average value for each taxel. These baseline values are stored
      * in the Fingers structure and can be subtracted from future readings.
-     * Called from the data callback, it ends collection instead.
+     * Needs data collection running. Called from the data callback, it
+     * ends collection instead.
      *
      * @param baseline Reference to Fingers structure to store baseline values
      * @return true if baseline calculated successfully, false otherwise
