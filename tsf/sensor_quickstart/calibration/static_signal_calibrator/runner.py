@@ -553,7 +553,8 @@ class Runner:
         self.prompt = {"kind": phase, "text": (
             f"All {done} grips recorded. Points extracted, taxels fitted, report and calibration files written."
             if phase == "done" else
-            f"Stopped after {done} grips. What was recorded is analysed and saved.")}
+            f"Stopped after {done} grips. What was recorded is analysed and saved; "
+            f"the calibration files are named _partial.")}
         self._event("results", fits=self.fits, files=self.files)
 
 
@@ -571,12 +572,19 @@ def write_outputs(out_dir: Path, session: dict, records, results, force_of, timi
     an.write_points_csv(out_dir / "points.csv", res, outliers)
     n_fit = sum(1 for pad in fits for f in pad if f)
     if all(all(f is not None for f in pad) for pad in full):
-        csv_name = f"tsf_calibration_{sensor}.csv"
+        # a stopped session did not run every position: its files are named
+        # _partial so they are not taken for a full calibration
+        partial = session.get("outcome") != "done"
+        suffix = "_partial" if partial else ""
+        csv_name = f"tsf_calibration_{sensor}{suffix}.csv"
         an.write_calibration_csv(out_dir / csv_name, sensor, full)
-        inc_name = f"tactile_calibration_{an.slug(sensor)}.inc"
+        inc_name = f"tactile_calibration_{an.slug(sensor)}{suffix}.inc"
         note = session.get("calibration_note") or (
             f"{'One-line' if session['socks'] == 'line' else 'Full-pad'} socks, "
             f"{session['started'][:10]}, gripper 2F-85 {session.get('gripper_serial') or ''}".rstrip())
+        if partial:
+            note = (f"PARTIAL: session stopped, {len(filled)} of {an.PADS * an.TAXELS} taxels "
+                    f"use their pad's median parameters. {note}")
         an.write_inc(out_dir / inc_name, sensor, session["fingers"], full, note)
         files["calibration_csv"] = csv_name
         files["calibration_inc"] = inc_name

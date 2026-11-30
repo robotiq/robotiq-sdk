@@ -114,6 +114,10 @@ the profile selected when the page opens.
 | `raw/` | Every TSF frame (60 Hz) and gripper status of every grip |
 | `session.json` | Setup, serials, plan, timing, force profile |
 
+A stopped session names its calibration files `…_partial.csv` and
+`…_partial.inc`: the taxels of the positions not run use their pad's median
+parameters, so they are not a full calibration.
+
 Left out of the fit: grips without contact, grips that started while the
 previous grip's counts were not back (after a time out), and, per taxel,
 points further than 4 robust standard deviations from a first fit

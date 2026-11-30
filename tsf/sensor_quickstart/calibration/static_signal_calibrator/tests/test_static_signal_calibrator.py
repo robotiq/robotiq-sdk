@@ -262,7 +262,10 @@ def test_line_session_redo_and_stop(tmp_path):
     assert runner.phase == "stopped"
     # line 0 only: its 4 taxels per pad are fitted, the others have no points
     assert runner.files["summary"]["fitted"] == 8
-    assert "calibration_csv" in runner.files      # completed with pad medians
+    # completed with pad medians, and named so it is not taken for a full calibration
+    assert runner.files["calibration_csv"] == "tsf_calibration_SIM_partial.csv"
+    assert runner.files["calibration_inc"] == "tactile_calibration_sim_partial.inc"
+    assert "PARTIAL: session stopped, 48 of 56" in (runner.out_dir / runner.files["calibration_inc"]).read_text()
     assert len(runner.files["summary"]["filled"]) == 48
 
 
