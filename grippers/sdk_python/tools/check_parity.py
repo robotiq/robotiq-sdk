@@ -16,9 +16,14 @@ one against the binding sources in src/:
 An entry of not_exposed.txt that names no public function is also a failure,
 so the list cannot rot. Names are compared, signatures are not.
 
+The enumerators of every C++ enum that has a binding must also be the members of
+the bound enum (`None` becomes `None_`; `ReservedN` members stand for codes the
+header does not name).
+
     python3 tools/check_parity.py
 """
 import argparse
+import keyword
 import pathlib
 import re
 import sys
@@ -34,6 +39,8 @@ BOUND_NAME = re.compile(
 
 
 TOKEN = re.compile(r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\\n])*\"|'(?:\\[^\n]|[^'\\\n])'", re.S)
+ENUM = re.compile(r"\benum\s+class\s+(\w+)\s*(?::[^{;]*)?\{([^}]*)\}")
+BOUND_ENUM = re.compile(r'enum_<[^>]*>\s*\(\s*\w+\s*,\s*"(\w+)"\s*\)([^;]*);')
 
 
 def blank_tokens(text, keep_strings):
@@ -53,6 +60,21 @@ def without_comments(text):
 def strip(text):
     text = blank_tokens(text, keep_strings=False)
     return re.sub(r"^\s*#[^\n]*(?:\\\n[^\n]*)*", " ", text, flags=re.M)
+
+
+def enumerators(text):
+    found = {}
+    for name, body in ENUM.findall(strip(text)):
+        names = [re.match(r"\s*(\w+)", piece).group(1) for piece in body.split(",") if piece.strip()]
+        found[name] = {member + "_" if keyword.iskeyword(member) else member for member in names}
+    return found
+
+
+def bound_enumerators(text):
+    return {
+        name: set(re.findall(r'\.value\(\s*"(\w+)"', chain))
+        for name, chain in BOUND_ENUM.findall(without_comments(text))
+    }
 
 
 def skip_parens(text, i):
@@ -159,9 +181,11 @@ def check(headers, src_dir, not_exposed_file):
     quoted = {name for pair in BOUND_NAME.findall(bound) for name in pair if name}
     not_exposed = read_not_exposed(pathlib.Path(not_exposed_file))
     public = set()
+    header_enums = {}
     for header in headers:
         text = pathlib.Path(header).read_text(encoding="utf-8")
         public |= public_functions(text)
+        header_enums.update(enumerators(text))
     problems = []
     for name in sorted(public):
         if snake(name) not in quoted and name not in not_exposed:
@@ -169,6 +193,14 @@ def check(headers, src_dir, not_exposed_file):
     for entry in sorted(not_exposed):
         if entry not in public:
             problems.append(f"{entry}: listed in not_exposed.txt but names no public function")
+    for name, members in sorted(bound_enumerators(binding_text).items()):
+        if name not in header_enums:
+            continue
+        named = {member for member in members if not re.fullmatch(r"Reserved\d+", member)}
+        for member in sorted(header_enums[name] - named):
+            problems.append(f"enum {name}: the header names {member} but the binding has no such member")
+        for member in sorted(named - header_enums[name]):
+            problems.append(f"enum {name}: the binding has {member} but the header does not name it")
     return problems
 
 

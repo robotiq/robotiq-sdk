@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for check_parity.py: run with `python3 test_check_parity.py`."""
 import pathlib
+import shutil
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -33,6 +35,7 @@ HEADER = textwrap.dedent(
     ActivationResult doThing(Widget& w, int t = 5);
     inline constexpr int kLimit = 3;
     [[nodiscard]] constexpr double convert(double x) { return x * scale(x); }
+    enum class Level : unsigned char { None = 0, Low = 1, High = 2 };
     }
     """
 )
@@ -74,6 +77,21 @@ class PublicFunctions(unittest.TestCase):
         self.assertEqual({"quote", "after"}, public_names("char quote() { return '\"'; }\nvoid after();\n"))
 
 
+class Enumerators(unittest.TestCase):
+    def test_reads_the_enumerators_and_renames_python_keywords(self):
+        self.assertEqual({"Level": {"None_", "Low", "High"}}, cp.enumerators(HEADER))
+
+    def test_reads_bound_enum_members(self):
+        binding = 'nb::enum_<Level>(m, "Level").value("None_", Level::None).value("Low", Level::Low);'
+        self.assertEqual({"Level": {"None_", "Low"}}, cp.bound_enumerators(binding))
+
+    def test_the_real_headers_and_bindings_share_enums_to_compare(self):
+        header_text = " ".join(path.read_text(encoding="utf-8") for path in cp.public_headers(INCLUDE))
+        binding_text = " ".join(path.read_text(encoding="utf-8") for path in (PROJECT / "src").glob("*.cpp"))
+        shared = set(cp.enumerators(header_text)) & set(cp.bound_enumerators(binding_text))
+        self.assertGreaterEqual(shared, {"GripperFault", "ControllerFault", "FaultSeverity", "MotionOutcome"})
+
+
 class RealHeaders(unittest.TestCase):
     def test_finds_the_functions_the_bindings_exist_for(self):
         found = set()
@@ -108,6 +126,8 @@ class Check(unittest.TestCase):
     FULL = (
         'm.def(\n   "do_thing", f); c.def("spin_speed"); c.def("inline_body"); m.def("convert");'
         ' nb::exception<Widget>(m, "Widget", base);'
+        ' nb::enum_<Level>(m, "Level").value("None_", Level::None).value("Low", Level::Low)'
+        '.value("High", Level::High);'
     )
 
     def run_check(self, binding, not_exposed):
@@ -152,6 +172,54 @@ class Check(unittest.TestCase):
         problems = self.run_check(self.FULL, "vanished\n")
         self.assertEqual(1, len(problems))
         self.assertIn("vanished", problems[0])
+
+    def test_fails_when_the_header_names_an_enumerator_the_binding_lacks(self):
+        problems = self.run_check(self.FULL.replace('.value("High", Level::High)', ""), "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("High", problems[0])
+
+    def test_fails_when_the_binding_has_a_member_the_header_does_not_name(self):
+        problems = self.run_check(self.FULL.replace('.value("Low"', '.value("Medium", Level::Medium).value("Low"'), "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("Medium", problems[0])
+
+    def test_reserved_members_stand_for_codes_the_header_does_not_name(self):
+        binding = self.FULL.replace('.value("Low"', '.value("Reserved3", Level(3)).value("Low"')
+        self.assertEqual([], self.run_check(binding, ""))
+
+
+class Main(unittest.TestCase):
+    def run_main(self, src):
+        return subprocess.run(
+            [sys.executable, str(TOOLS / "check_parity.py"), "--src", str(src)], capture_output=True, text=True
+        )
+
+    def copy_src(self, tmp):
+        target = pathlib.Path(tmp) / "src"
+        shutil.copytree(PROJECT / "src", target)
+        return target
+
+    def test_the_real_tree_passes(self):
+        result = self.run_main(PROJECT / "src")
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_a_missing_binding_in_the_real_sources_fails_and_names_the_function(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self.copy_src(tmp)
+            control = src / "control.cpp"
+            control.write_text(control.read_text().replace('"move_to"', '"renamed"'))
+            result = self.run_main(src)
+        self.assertEqual(1, result.returncode)
+        self.assertIn("moveTo", result.stderr)
+
+    def test_a_missing_enum_member_in_the_real_sources_fails_and_names_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self.copy_src(tmp)
+            motion = src / "motion_outcome.cpp"
+            motion.write_text(motion.read_text().replace('.value("NotSent", MotionOutcome::NotSent)', ""))
+            result = self.run_main(src)
+        self.assertEqual(1, result.returncode)
+        self.assertIn("NotSent", result.stderr)
 
 
 if __name__ == "__main__":
