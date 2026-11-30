@@ -7,6 +7,9 @@ NB_MODULE(_core, m)
    bindConnectionState(m);
    bindConnectionConfig(m);
    bindDeviceProfile(m);
+   bindMotionOutcome(m);
+   bindFaultStatus(m);
+   bindStatus(m);
    bindGripper(m);
    bindGripperFactory(m);
 }

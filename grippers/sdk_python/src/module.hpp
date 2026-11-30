@@ -11,3 +11,6 @@ void bindConnectionConfig(nb::module_& m);
 void bindDeviceProfile(nb::module_& m);
 void bindGripper(nb::module_& m);
 void bindGripperFactory(nb::module_& m);
+void bindMotionOutcome(nb::module_& m);
+void bindFaultStatus(nb::module_& m);
+void bindStatus(nb::module_& m);
