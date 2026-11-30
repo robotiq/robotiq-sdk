@@ -91,15 +91,16 @@ class Runner:
             self.tsf.on_frame(self._on_frame)
 
     def _on_frame(self, t, values):
+        # under the lock: _grip sets and clears self.current under it too, so a
+        # frame is appended to tsf_t and tsf_c both, or to neither
         with self.lock:
             self.recent.append((t, values))
-        rec = self.current
-        if rec is not None:
-            rec.tsf_t.append(t)
-            rec.tsf_c.append(values)
-            if t - self._last_live >= LIVE_DT:
-                self._last_live = t
-                with self.lock:
+            rec = self.current
+            if rec is not None:
+                rec.tsf_t.append(t)
+                rec.tsf_c.append(values)
+                if t - self._last_live >= LIVE_DT:
+                    self._last_live = t
                     self.live.append((t, values))
 
     def command(self, name, **args):
@@ -486,8 +487,8 @@ class Runner:
         with self.lock:
             self.live, self.live_pos = [], []
             self.live_id = rec.index
-        self._last_live = -1.0
-        self.current = rec
+            self._last_live = -1.0
+            self.current = rec
         self.grip_phase = "baseline"
         self._wait_until(rec.t_start + cfg["baseline_s"] + 0.05)
         rec.t_close = self.clock.now()
@@ -504,12 +505,15 @@ class Runner:
         self.gripper.move(0, an.OPEN_SPEED, an.FORCE_PARAM)
         self._wait_until(rec.t_open + 0.7)
         self.grip_phase = "settling"
-        base = [f for t, f in zip(rec.tsf_t, rec.tsf_c) if rec.t_close - cfg["baseline_s"] <= t < rec.t_close]
+        with self.lock:
+            frames = list(zip(rec.tsf_t, rec.tsf_c))
+        base = [f for t, f in frames if rec.t_close - cfg["baseline_s"] <= t < rec.t_close]
         baseline = [sum(col) / len(base) for col in zip(*base)] if base else None
         loaded = [pad * an.TAXELS + t for pad in range(an.PADS) for t in an.loaded_taxels(pos)]
         self._wait_settled(rec.t_open, baseline, loaded)
         rec.t_end = self.clock.now()
-        self.current = None
+        with self.lock:
+            self.current = None
         self.grip_phase = None
         self.records.append(rec)
         res = an.extract(rec, cfg, self.force_of)
@@ -535,7 +539,8 @@ class Runner:
             traceback.print_exc()
 
     def _finish(self, phase):
-        self.current = None
+        with self.lock:
+            self.current = None
         self.phase = "analysing"
         self.prompt = {"kind": "busy", "text": "Fitting the taxels and writing the report…"}
         try:
