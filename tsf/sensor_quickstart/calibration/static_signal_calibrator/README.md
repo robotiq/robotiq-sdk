@@ -50,7 +50,7 @@ The page has four tabs:
 | --- | --- |
 | Baseline, fingers open | 0.5 s before the close command |
 | Close at rSP, rFR 1, full stroke | until the gripper reports the object (gOBJ = 2) |
-| Hold, count = median of the last 0.5 s | 2 s after contact |
+| Hold, count = median of the last 0.5 s | 5 s after contact |
 | Full open (rSP 255), recorded as the unload | at least 2 s, then until every loaded taxel is back within 30 counts of its baseline and falling less than 15 counts/s; time out 5 s, set on the Setup page |
 
 Force per taxel = grip force ÷ loaded taxels (4 per line, 28 for the full
@@ -76,7 +76,8 @@ To add the profile of your gripper:
 
 1. Measure its grip force with a force gauge between the fingers, TSF fitted,
    at rFR 1 and rSP 0, 25, …, 250, closing from fully open as in the
-   calibration. Grip a few times per speed and keep the median.
+   calibration. Read the force as the median between 4.5 s and 5 s after
+   contact, like the count. Grip a few times per speed and keep the median.
 2. Copy the example to a new file in `force_profiles/`, for example
    `2F-85_<serial>.csv`, and write your values:
 

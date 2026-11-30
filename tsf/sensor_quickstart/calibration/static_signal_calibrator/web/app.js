@@ -10,7 +10,7 @@ const PHASES = [["baseline", "Baseline"], ["closing", "Closing"], ["hold", "Hold
 const S = {
   ws: null, state: null, grips: new Map(), order: [], fits: null, files: null,
   live: { grip: -1, t: [], c: [], pos: [] }, forceTable: [], colorBy: "line", mapKey: "Cmax",
-  timing: { baseline_s: 0.5, hold_s: 2.0, read_s: 0.5, wait_min_s: 2.0, wait_max_s: 5.0 },
+  timing: { baseline_s: 0.5, hold_s: 5.0, read_s: 0.5, wait_min_s: 2.0, wait_max_s: 5.0 },
   tab: "setup", autoTabbed: false, confirmStop: false, formTouched: false,
   profiles: [], defaultProfile: "",
 };

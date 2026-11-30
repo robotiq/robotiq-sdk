@@ -40,7 +40,7 @@ MIN_POINTS = 6
 # Event timing (s), calibration.md 2.4. After the open command the next grip
 # waits at least wait_min_s, then until the counts are back (settled()), at
 # most wait_max_s.
-DEFAULT_TIMING = {"baseline_s": 0.5, "hold_s": 2.0, "read_s": 0.5, "wait_min_s": 2.0, "wait_max_s": 5.0}
+DEFAULT_TIMING = {"baseline_s": 0.5, "hold_s": 5.0, "read_s": 0.5, "wait_min_s": 2.0, "wait_max_s": 5.0}
 BACK_THRESHOLD = 30           # counts: "back to baseline" and the drift flag
 # counts/s: a taxel falling faster is not settled. A fading tail of level L and
 # time constant tau falls at L/tau: with tau 0.4 to 0.8 s this passes once the

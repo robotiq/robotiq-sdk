@@ -178,8 +178,9 @@ rising slowly (+1 to 2 % from 1 s to 5 s).
   position, so that the gripper has time to build up speed.
 - **Wait for the reading:** after contact, the counts reach about 90 % of
   their final value within 0.2 s, and the force peak of the impact relaxes
-  over time. We recommend reading the count as the median between 4.4 s and
-  5 s after contact.
+  over time. We recommend reading both the count and the reference force as
+  the median between 4.5 s and 5 s after contact, so that both are settled
+  and taken at the same time.
 
 After the gripper opens, the counts do not drop back to the baseline at once.
 They are back within 30 counts of the baseline after about 1.5 s.
