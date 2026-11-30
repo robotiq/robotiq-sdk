@@ -461,7 +461,7 @@ def write_inc(path, sensor: str, fingers: List[str], fits, note: str):
         for tx in range(TAXELS):
             f = fits[pad][tx]
             lines.append(f"         {{0.0, {f['Cmax']:.1f}, {f['K']:.3f}, {f['f_min']:.3f}, {f['f_max']:.3f}}},")
-        lines.append("      }}," if pad == 0 else "      }},")
+        lines.append("      }},")
     lines += ["   }}", "};", ""]
     Path(path).write_text("\n".join(lines))
 
