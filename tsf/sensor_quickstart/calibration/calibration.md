@@ -105,7 +105,7 @@ Example of count spread over the taxels of a TSF finger pad (median, min–max
 and 10th–90th percentile envelopes):
 
 <p align="center">
-  <img src="images/fitted-response-one-line.png" width="420" alt="Fitted count versus force per loaded taxel, one-line indenter, 28 taxels">
+  <img src="images/fitted-response-one-line.png" width="420" alt="Fitted count versus force per loaded taxel for the 28 taxels of one finger, line test: median, 10th–90th percentile and min–max">
 </p>
 
 The way the force is distributed on the TSF surface (along 1 line, 2 lines,
@@ -211,7 +211,7 @@ the sensitivity range of the TSF.
   <img src="images/indenter-full-pad.png" width="420" alt="Full-pad indenter: all 28 taxels pressed, loaded at the centre">
 </p>
 
-**Indenting 2 lines (second recommendation)** covers the 0–16 N range. It
+**Indenting 2 lines** covers the 0–16 N range. It
 helps to estimate the count-to-newton relation in the most sensitive range of
 the sensor. However, it is not easy to apply the force evenly on all taxels of
 two lines.
@@ -226,7 +226,7 @@ two lines.
   <img src="images/indenter-two-lines.png" width="620" alt="Two-line indenter positions on the 4 × 7 taxel pad">
 </p>
 
-**Indenting 1 line (first recommendation)** is the best compromise. It covers
+**Indenting 1 line (recommended)** is the best compromise. It covers
 the high and medium sensitivity ranges (0–31 N). Calibrating the whole sensor
 requires 7 line placements, which is reasonable.
 
