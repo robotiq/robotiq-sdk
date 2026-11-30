@@ -55,17 +55,17 @@ $$
 
 More force squeezes the dielectric elastomer of the sensor. The elastomer
 stiffens as it is squeezed, so each newton changes the count less than the one
-before. A hyperbola has that shape: it starts as a line of slope Cₘₐₓ/K,
-reaches half its ceiling at F = K, and tends to Cₘₐₓ.
+before. A hyperbola has that shape: it starts as a line of slope $C_{max}/K$,
+reaches half its ceiling at $F = K$, and tends to $C_{max}$.
 
 Where:
 
 | Symbol | Meaning |
 | --- | --- |
-| F | Force on the taxel, in N |
-| c(F) | Taxel reading minus its at-rest baseline, in counts |
-| Cₘₐₓ | Ceiling of the response, in counts (fitted per taxel): the highest reading the taxel can give |
-| K | Half-force, in N (fitted per taxel); a small K rises fast and saturates early |
+| $F$ | Force on the taxel, in N |
+| $c(F)$ | Taxel reading minus its at-rest baseline, in counts |
+| $C_{max}$ | Ceiling of the response, in counts (fitted per taxel): the highest reading the taxel can give |
+| $K$ | Half-force, in N (fitted per taxel); a small $K$ rises fast and saturates early |
 
 This is an empirical model, not one derived from the sensor physics. It was
 chosen on a taxel-by-taxel indentation of one TSF pad with a force gauge
@@ -357,12 +357,13 @@ session. See its [README](static_signal_calibrator/README.md) to run it.
 
 Each grip gives one calibration point per loaded taxel:
 
-- **F**, the force per loaded taxel: the grip force divided by the number of
+- $F$, the force per loaded taxel: the grip force divided by the number of
   loaded taxels on the pad (4 for a line);
-- **c**, the taxel count at the end of the hold, minus its at-rest baseline.
+- $c$, the taxel count at the end of the hold, minus its at-rest baseline.
 
 Fit the static response model to the points of each taxel by least squares
-(bounds: Cₘₐₓ ≥ 0, 0.01 N ≤ K ≤ 10 000 N). Each taxel gets its own Cₘₐₓ and K.
+(bounds: $C_{max} \ge 0$, $0.01\ \text{N} \le K \le 10\,000\ \text{N}$). Each
+taxel gets its own $C_{max}$ and $K$.
 
 A few grips can read far from the others at the same force, and they pull the
 curve towards them. Leave them out in three steps:
@@ -370,9 +371,9 @@ curve towards them. Leave them out in three steps:
 1. Fit the curve to all the points.
 2. Measure the gap between each point and this first curve. Take the median
    distance of the gaps to their median and multiply it by 1.4826: this gives
-   σ, a standard deviation that the few far points cannot inflate. Use at
-   least 5 counts, so that a near-perfect fit does not leave out good points.
-   Leave out the points more than 4σ from the curve.
+   $\sigma$, a standard deviation that the few far points cannot inflate. Use
+   at least 5 counts, so that a near-perfect fit does not leave out good
+   points. Leave out the points more than $4\sigma$ from the curve.
 3. Fit the curve again to the points that are left.
 
 <p align="center">
@@ -410,7 +411,7 @@ Cmax, K = fit(F[keep], c[keep])                       # 3. fit again, kept point
 ### 2.9 Convert the taxel response to a standard response
 
 The fitted formula of a taxel tells which force produces a given count on that
-taxel. Uniformization uses it in two steps, with c the count minus its at-rest
+taxel. Uniformization uses it in two steps, with $c$ the count minus its at-rest
 baseline:
 
 1. **Count → newtons, with the fitted formula of the taxel:**
@@ -459,7 +460,7 @@ line measurements (4–39 N per taxel) of the same 56 taxels:
   <img src="images/calibration-methods-comparison-v11.png" width="900" alt="Full-pad and line measurements before calibration with the envelope of the fitted curves, and after each of the three calibration methods">
 </p>
 
-Spread σ between taxels, before → after calibration:
+Spread $\sigma$ between taxels, before → after calibration:
 
 | Method | Below 5 N per taxel | Above 5 N per taxel |
 | --- | --- | --- |
