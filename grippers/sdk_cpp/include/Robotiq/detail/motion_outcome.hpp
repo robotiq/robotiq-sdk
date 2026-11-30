@@ -18,9 +18,9 @@ enum class MotionOutcome
              //!< means the fingers never stopped, different means the
              //!< command never arrived. This holds only if the request
              //!< differed from the echo before the call
-   NotSent, //!< the opening, speed or effort has no register value (NaN,
-            //!< infinite, or a negative speed or effort), or the timeout
-            //!< is zero or negative; nothing was sent
+   NotSent, //!< nothing was sent: the opening, speed or effort is not
+            //!< finite, the speed or effort is negative, or the profile
+            //!< cannot be used for the conversion
 };
 
 //! \param outcome Outcome of moveTo(), open() or close().

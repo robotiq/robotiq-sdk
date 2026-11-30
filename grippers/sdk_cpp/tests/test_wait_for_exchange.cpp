@@ -21,6 +21,7 @@
 #include "fake_gripper_fixture.hpp"
 #include "gripper_test_helpers.hpp"
 #include "instrumented_platform.hpp"
+#include "test_utils.hpp"
 
 namespace Robotiq::test {
 namespace {

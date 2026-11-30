@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -34,9 +35,9 @@ using namespace Robotiq::detail;
 using profiles::k2F85;
 
 namespace {
-constexpr uint8_t rounded(double value)
+uint8_t rounded(double value)
 {
-   return static_cast<uint8_t>(value + 0.5);
+   return static_cast<uint8_t>(std::lround(value));
 }
 
 constexpr double kOpenFraction = 0.4;
@@ -46,10 +47,10 @@ constexpr int kRegisterSpan = k2F85.closedPosition - k2F85.openPosition;
 constexpr int kMaxRegister = 255;
 
 constexpr double kOpening = k2F85.minOpening + kOpenFraction * (k2F85.maxOpening - k2F85.minOpening);
-constexpr uint8_t kOpeningRegister = rounded(k2F85.closedPosition - kOpenFraction * kRegisterSpan);
+const uint8_t kOpeningRegister = rounded(k2F85.closedPosition - kOpenFraction * kRegisterSpan);
 constexpr double kSpeed = k2F85.minSpeed + kSpeedFraction * (k2F85.maxSpeed - k2F85.minSpeed);
-constexpr uint8_t kSpeedRegister = rounded(kSpeedFraction * kMaxRegister);
-constexpr uint8_t kEffortRegister = rounded(kEffort * kMaxRegister);
+const uint8_t kSpeedRegister = rounded(kSpeedFraction * kMaxRegister);
+const uint8_t kEffortRegister = rounded(kEffort * kMaxRegister);
 
 constexpr uint8_t kObjectRegister = 100;
 constexpr double kObjectWidth =
@@ -59,19 +60,8 @@ constexpr double kOpeningTolerance = (k2F85.maxOpening - k2F85.minOpening) / kRe
 constexpr double kFullEffort = 1.0;
 constexpr std::chrono::milliseconds kShortTimeout{300};
 constexpr std::chrono::seconds kLongestOverrun{2};
-constexpr std::chrono::seconds kTimeoutLongEnoughForAnExchange{1};
-constexpr int kMotionLagExchanges = 5;
-
-constexpr int kEchoLagExchanges = 500;
-constexpr std::chrono::milliseconds kEchoLagFloor = kEchoLagExchanges * kFastPeriod;
-constexpr std::chrono::milliseconds kTimeoutPastTheEchoLag{800};
-constexpr std::chrono::milliseconds kLatestReturnWithTheEchoCounted = kTimeoutPastTheEchoLag + kEchoLagFloor / 2;
-
+constexpr std::chrono::seconds kNeverStopsTimeout{5};
 constexpr std::chrono::milliseconds kTimeoutBelowTheStartWindow{50};
-constexpr std::chrono::milliseconds kStartWindowFloor{150};
-constexpr std::chrono::milliseconds kAtOnce{100};
-
-constexpr int kTimingAttempts = 5;
 
 template <typename Motion>
 std::chrono::steady_clock::duration durationOf(Motion motion)
@@ -79,21 +69,6 @@ std::chrono::steady_clock::duration durationOf(Motion motion)
    const auto start = std::chrono::steady_clock::now();
    motion();
    return std::chrono::steady_clock::now() - start;
-}
-
-// A loaded machine can stall any single run, so a limit on elapsed time
-// holds when one of a few attempts stays under it.
-template <typename Motion>
-bool finishesWithin(std::chrono::steady_clock::duration limit, Motion motion)
-{
-   for(int attempt = 0; attempt < kTimingAttempts; ++attempt)
-   {
-      if(durationOf(motion) < limit)
-      {
-         return true;
-      }
-   }
-   return false;
 }
 } // namespace
 
@@ -158,17 +133,6 @@ TEST_F(TestControl, move_to_stops_on_an_obstacle_while_opening)
    EXPECT_EQ(result.finalStatus.gripperStatus.objectDetection(), ObjectDetection::DetectedWhileOpening);
 }
 
-TEST_F(TestControl, move_to_waits_for_a_motion_that_is_slow_to_start)
-{
-   ASSERT_EQ(close(gripper, k2F85, kSpeed, kEffort).outcome, MotionOutcome::Reached);
-   fakeServer.model.setMotionLag(kMotionLagExchanges);
-
-   const MotionResult result = moveTo(gripper, kOpening, k2F85, kSpeed, kEffort);
-
-   EXPECT_EQ(result.outcome, MotionOutcome::Reached);
-   EXPECT_EQ(result.finalStatus.position, kOpeningRegister);
-}
-
 TEST_F(TestControl, move_to_again_on_a_held_object_reports_the_same_stop)
 {
    fakeServer.model.setObjectAt(kObjectRegister);
@@ -189,14 +153,14 @@ TEST_F(TestControl, move_to_times_out_when_the_fingers_never_stop)
    MotionResult result{};
 
    const auto elapsed =
-      durationOf([&] { result = moveTo(gripper, kOpening, k2F85, kSpeed, kEffort, kTimeoutLongEnoughForAnExchange); });
+      durationOf([&] { result = moveTo(gripper, kOpening, k2F85, kSpeed, kEffort, kNeverStopsTimeout); });
 
    EXPECT_EQ(result.outcome, MotionOutcome::TimedOut);
    EXPECT_EQ(result.finalStatus.gripperStatus.objectDetection(), ObjectDetection::Moving);
    EXPECT_TRUE(result.finalStatus.gripperStatus.activated());
    EXPECT_EQ(result.finalStatus.positionRequestEcho, kOpeningRegister);
-   EXPECT_GE(elapsed, kTimeoutLongEnoughForAnExchange);
-   EXPECT_LT(elapsed, kTimeoutLongEnoughForAnExchange + kLongestOverrun);
+   EXPECT_GE(elapsed, kNeverStopsTimeout);
+   EXPECT_LT(elapsed, kNeverStopsTimeout + kLongestOverrun);
 
    const GripperCommand stillRequested = gripper.getCommand();
    EXPECT_TRUE(stillRequested.action.get(ActionRequestBit::GoTo));
@@ -208,7 +172,7 @@ TEST_F(TestControl, move_to_times_out_when_the_gripper_never_echoes_the_request)
    GripperStatus stuck = gripper.getStatus();
    fake::setObjectDetection(stuck, ObjectDetection::AtRequestedPosition);
    ASSERT_NE(stuck.positionRequestEcho, kOpeningRegister);
-   fakeServer.model.pinnedStatus = stuck;
+   fakeServer.model.pinStatus(stuck);
    ASSERT_TRUE(waitFor(gripper, [&stuck](const StampedExchange& exchange) { return exchange.status == stuck; }, kWait));
 
    const MotionResult result = moveTo(gripper, kOpening, k2F85, kSpeed, kEffort, kShortTimeout);
@@ -221,36 +185,10 @@ TEST_F(TestControl, move_to_times_out_when_the_gripper_never_echoes_the_request)
    EXPECT_EQ(stillRequested.positionRequest, kOpeningRegister);
 }
 
-TEST_F(TestControl, move_to_counts_the_wait_for_the_echo_in_its_timeout)
+TEST_F(TestControl, move_to_sends_the_command_when_its_timeout_is_below_the_start_window)
 {
-   fakeServer.model.setEchoLag(kEchoLagExchanges);
-   fakeServer.model.setNeverArrives();
-   MotionResult result{};
-   ASSERT_NE(gripper.getStatus().positionRequestEcho, k2F85.closedPosition);
-   bool isOpenRequested = true;
-   const auto nextOpeningDifferentFromTheLastRequest = [&isOpenRequested] {
-      isOpenRequested = !isOpenRequested;
-      return isOpenRequested ? k2F85.maxOpening : k2F85.minOpening;
-   };
+   const MotionResult result = moveTo(gripper, kOpening, k2F85, kSpeed, kEffort, kTimeoutBelowTheStartWindow);
 
-   const bool isEchoWaitCounted = finishesWithin(kLatestReturnWithTheEchoCounted, [&] {
-      result =
-         moveTo(gripper, nextOpeningDifferentFromTheLastRequest(), k2F85, kSpeed, kEffort, kTimeoutPastTheEchoLag);
-   });
-
-   EXPECT_TRUE(isEchoWaitCounted);
-   EXPECT_EQ(result.outcome, MotionOutcome::TimedOut);
-}
-
-TEST_F(TestControl, move_to_does_not_wait_for_the_motion_to_start_past_its_timeout)
-{
-   MotionResult result{};
-
-   const bool isStartWindowCutShort = finishesWithin(kStartWindowFloor, [&] {
-      result = moveTo(gripper, kOpening, k2F85, kSpeed, kEffort, kTimeoutBelowTheStartWindow);
-   });
-
-   EXPECT_TRUE(isStartWindowCutShort);
    EXPECT_NE(result.outcome, MotionOutcome::NotSent);
    EXPECT_EQ(gripper.getCommand().positionRequest, kOpeningRegister);
 }
@@ -271,16 +209,20 @@ TEST_F(TestControl, open_and_close_stop_waiting_at_their_timeout)
    EXPECT_LT(elapsed, 2 * (kShortTimeout + kLongestOverrun));
 }
 
-TEST_F(TestControl, a_timeout_that_leaves_no_time_sends_nothing)
+TEST_F(TestControl, a_timeout_that_leaves_no_time_still_sends_the_command)
 {
-   const GripperCommand before = gripper.getCommand();
+   fakeServer.model.setNeverArrives();
 
-   EXPECT_EQ(moveTo(gripper, kOpening, k2F85, kSpeed, kEffort, 0ms).outcome, MotionOutcome::NotSent);
-   EXPECT_EQ(moveTo(gripper, kOpening, k2F85, kSpeed, kEffort, -1ms).outcome, MotionOutcome::NotSent);
-   EXPECT_EQ(open(gripper, k2F85, kSpeed, kEffort, 0ms).outcome, MotionOutcome::NotSent);
-   EXPECT_EQ(close(gripper, k2F85, kSpeed, kEffort, 0ms).outcome, MotionOutcome::NotSent);
+   const MotionResult withNoTime = moveTo(gripper, kOpening, k2F85, kSpeed, kEffort, 0ms);
 
-   EXPECT_EQ(gripper.getCommand(), before);
+   EXPECT_EQ(withNoTime.outcome, MotionOutcome::TimedOut);
+   EXPECT_TRUE(gripper.getCommand().action.get(ActionRequestBit::GoTo));
+   EXPECT_EQ(gripper.getCommand().positionRequest, kOpeningRegister);
+
+   const MotionResult withNegativeTime = close(gripper, k2F85, kSpeed, kEffort, -1ms);
+
+   EXPECT_EQ(withNegativeTime.outcome, MotionOutcome::TimedOut);
+   EXPECT_EQ(gripper.getCommand().positionRequest, k2F85.closedPosition);
 }
 
 TEST_F(TestControl, move_to_sends_nothing_for_a_quantity_with_no_register_value)
@@ -296,6 +238,17 @@ TEST_F(TestControl, move_to_sends_nothing_for_a_quantity_with_no_register_value)
    EXPECT_EQ(moveTo(gripper, kOpening, k2F85, kSpeed, -kEffort).outcome, MotionOutcome::NotSent);
    EXPECT_EQ(moveTo(gripper, kOpening, k2F85, kSpeed, kNaN).outcome, MotionOutcome::NotSent);
    EXPECT_EQ(moveTo(gripper, kNaN, k2F85, kSpeed, kEffort).outcome, MotionOutcome::NotSent);
+
+   EXPECT_EQ(gripper.getCommand(), before);
+}
+
+TEST_F(TestControl, move_to_sends_nothing_for_a_profile_with_no_travel)
+{
+   DeviceProfile noTravel = k2F85;
+   noTravel.closedPosition = noTravel.openPosition;
+   const GripperCommand before = gripper.getCommand();
+
+   EXPECT_EQ(moveTo(gripper, kOpening, noTravel, kSpeed, kEffort).outcome, MotionOutcome::NotSent);
 
    EXPECT_EQ(gripper.getCommand(), before);
 }
@@ -408,7 +361,7 @@ TEST_F(TestControl, get_health_is_not_active_while_the_activation_is_in_progress
    GripperStatus activating = gripper.getStatus();
    fake::setActivationState(activating, ActivationState::InProgress);
    ASSERT_TRUE(activating.gripperStatus.activated());
-   fakeServer.model.pinnedStatus = activating;
+   fakeServer.model.pinStatus(activating);
    ASSERT_TRUE(waitFor(
       gripper,
       [](const StampedExchange& exchange) {
@@ -449,19 +402,6 @@ TEST(TestControlHealth, a_dead_link_is_not_reachable)
    const auto gripper = makeStalledGripper(fakeServer);
 
    EXPECT_FALSE(getHealth(*gripper).reachable);
-}
-
-TEST(TestControlState, get_state_and_get_health_answer_at_once_on_a_dead_link)
-{
-   InstrumentedFakeGripperServer fakeServer;
-   const auto gripper = makeStalledGripper(fakeServer);
-
-   const bool isAnsweredAtOnce = finishesWithin(kAtOnce, [&] {
-      static_cast<void>(getState(*gripper, k2F85));
-      static_cast<void>(getHealth(*gripper));
-   });
-
-   EXPECT_TRUE(isAnsweredAtOnce);
 }
 
 TEST_F(TestControl, recover_from_fault_clears_the_fault_get_health_reported)

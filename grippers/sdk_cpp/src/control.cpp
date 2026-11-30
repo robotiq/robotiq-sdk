@@ -12,6 +12,7 @@
 #include <Robotiq/gripper.hpp>
 #include <Robotiq/gripper/command.hpp>
 #include <Robotiq/gripper/connection_state.hpp>
+#include <Robotiq/gripper/device_profile.hpp>
 #include <Robotiq/gripper/fault_status.hpp>
 #include <Robotiq/gripper/stamped_exchange.hpp>
 #include <Robotiq/gripper/status.hpp>
@@ -21,11 +22,6 @@
 namespace Robotiq::detail {
 namespace {
 constexpr std::chrono::milliseconds kMotionStartWindow{200};
-
-MotionOutcome outcomeOf(ObjectDetection detection)
-{
-   return detection == ObjectDetection::AtRequestedPosition ? MotionOutcome::Reached : MotionOutcome::StoppedOnObject;
-}
 
 std::optional<GripperCommand> motionCommand(const Gripper& gripper,
                                             double openingMetres,
@@ -70,8 +66,7 @@ MotionResult moveTo(Gripper& gripper,
 {
    const std::optional<GripperCommand> command =
       motionCommand(gripper, openingMetres, profile, speedMetresPerSecond, effort);
-   const bool hasTime = timeout > std::chrono::milliseconds::zero();
-   if(!command || !hasTime)
+   if(!command)
    {
       return {MotionOutcome::NotSent, gripper.getStatus()};
    }
@@ -89,7 +84,10 @@ MotionResult moveTo(Gripper& gripper,
    {
       return {MotionOutcome::TimedOut, gripper.getStatus()};
    }
-   return {outcomeOf(settled->status.gripperStatus.objectDetection()), settled->status};
+
+   const bool hasStoppedAtRequest =
+      settled->status.gripperStatus.objectDetection() == ObjectDetection::AtRequestedPosition;
+   return {hasStoppedAtRequest ? MotionOutcome::Reached : MotionOutcome::StoppedOnObject, settled->status};
 }
 
 MotionResult open(Gripper& gripper,

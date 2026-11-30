@@ -24,7 +24,7 @@ inline std::chrono::steady_clock::time_point deadlineAfter(std::chrono::millisec
 {
    using namespace std::chrono;
    constexpr auto longest = duration_cast<milliseconds>(steady_clock::duration::max()) / 2;
-   return steady_clock::now() + std::min(timeout, longest);
+   return steady_clock::now() + std::clamp(timeout, milliseconds::zero(), longest);
 }
 
 inline std::chrono::milliseconds remainingUntil(std::chrono::steady_clock::time_point deadline)

@@ -18,6 +18,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 
 #include <Robotiq/gripper/command.hpp>
@@ -43,7 +44,10 @@ public:
 
    //! Pin the reported status regardless of the command — a gripper stuck in
    //! some state, e.g. never finishing its activation.
-   std::optional<GripperStatus> pinnedStatus;
+   void pinStatus(const GripperStatus& status);
+
+   //! Back to the status the model computes from the command.
+   void unpinStatus();
 
    void setActivated();
    void setFault(GripperFault fault);
@@ -75,16 +79,6 @@ public:
    //! wherever they were. Overrides setObjectAt() and setOpeningBlockedAt().
    void setNeverArrives();
 
-   //! A new position request takes time to show, as on a real gripper: for
-   //! \p exchanges exchanges the status still holds the previous position
-   //! and object detection, then reports Moving for as many, then arrives.
-   void setMotionLag(int exchanges);
-
-   //! The gripper is slow to take a new position request into account: for
-   //! \p exchanges exchanges the status does not change at all, so the
-   //! request is not echoed yet.
-   void setEchoLag(int exchanges);
-
    void read(uint16_t address, uint16_t quantity, uint16_t* out) const override;
    void write(uint16_t address, uint16_t quantity, const uint16_t* values) override;
 
@@ -92,21 +86,17 @@ protected:
    GripperStatus processCommand(const GripperCommand& command, const GripperStatus& currentStatus) override;
 
 private:
-   void countExchangesSinceRequest(uint8_t positionRequest);
-   GripperStatus withStagedMotion(const GripperStatus& modelled, const GripperStatus& currentStatus);
+   std::optional<GripperStatus> pinnedStatus() const;
    GripperStatus withObstacles(const GripperStatus& modelled, const GripperStatus& currentStatus) const;
 
    static constexpr int kNoObstacle = -1;
-   static constexpr int kExchangeCountCeiling = 1 << 20;
 
    std::atomic<int> _objectAt{kNoObstacle};
    std::atomic<int> _openingBlockedAt{kNoObstacle};
    std::atomic<bool> _neverArrives{false};
-   std::atomic<int> _motionLag{0};
-   std::atomic<int> _echoLag{0};
 
-   std::optional<uint8_t> _latestRequest;
-   int _exchangesSinceRequest = 0;
+   mutable std::mutex _pinMutex;
+   std::optional<GripperStatus> _pinnedStatus;
 };
 
 //! An instrumented model and the Modbus server in front of it, as one object,

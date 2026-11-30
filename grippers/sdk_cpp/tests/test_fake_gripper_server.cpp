@@ -147,7 +147,7 @@ TEST_F(TestFakeGripperServer, pinned_status_still_tracks_the_activate_edge)
    GripperStatus stuck;
    fake::setActivated(stuck, true);
    fake::setActivationState(stuck, ActivationState::InProgress);
-   fakeServer.model.pinnedStatus = stuck;
+   fakeServer.model.pinStatus(stuck);
 
    client.writeCommand(activateCommand());
    EXPECT_EQ(client.readStatus().gripperStatus.activationState(), ActivationState::InProgress);
@@ -155,7 +155,7 @@ TEST_F(TestFakeGripperServer, pinned_status_still_tracks_the_activate_edge)
    // Releasing the pin must not lose the rACT edge tracked while pinned: the
    // falling edge below is a reset request, and goes uncounted if the pinned
    // path stops following rACT.
-   fakeServer.model.pinnedStatus.reset();
+   fakeServer.model.unpinStatus();
    client.writeCommand(GripperCommand{});
 
    EXPECT_EQ(fakeServer.model.resets.load(), 1);

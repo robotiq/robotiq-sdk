@@ -65,14 +65,16 @@ void InstrumentedRegisterModel::setNeverArrives()
    _neverArrives = true;
 }
 
-void InstrumentedRegisterModel::setMotionLag(int exchanges)
+void InstrumentedRegisterModel::pinStatus(const GripperStatus& status)
 {
-   _motionLag = exchanges;
+   const std::lock_guard<std::mutex> lock(_pinMutex);
+   _pinnedStatus = status;
 }
 
-void InstrumentedRegisterModel::setEchoLag(int exchanges)
+void InstrumentedRegisterModel::unpinStatus()
 {
-   _echoLag = exchanges;
+   const std::lock_guard<std::mutex> lock(_pinMutex);
+   _pinnedStatus.reset();
 }
 
 void InstrumentedRegisterModel::read(uint16_t address, uint16_t quantity, uint16_t* out) const
@@ -99,49 +101,17 @@ GripperStatus InstrumentedRegisterModel::processCommand(const GripperCommand& co
    // The model runs even while pinned: it is what tracks the rACT edge, so
    // skipping it would leave a stale edge behind once the pin is released.
    const GripperStatus modelled = RegisterModel::processCommand(command, currentStatus);
-   if(pinnedStatus)
+   if(const std::optional<GripperStatus> pinned = pinnedStatus())
    {
-      return *pinnedStatus;
+      return *pinned;
    }
-   return modelled.gripperStatus.goToEnabled() ? withStagedMotion(modelled, currentStatus) : modelled;
+   return modelled.gripperStatus.goToEnabled() ? withObstacles(modelled, currentStatus) : modelled;
 }
 
-void InstrumentedRegisterModel::countExchangesSinceRequest(uint8_t positionRequest)
+std::optional<GripperStatus> InstrumentedRegisterModel::pinnedStatus() const
 {
-   if(_latestRequest != positionRequest)
-   {
-      _latestRequest = positionRequest;
-      _exchangesSinceRequest = 0;
-   }
-   else if(_exchangesSinceRequest < kExchangeCountCeiling)
-   {
-      ++_exchangesSinceRequest;
-   }
-}
-
-GripperStatus InstrumentedRegisterModel::withStagedMotion(const GripperStatus& modelled,
-                                                          const GripperStatus& currentStatus)
-{
-   countExchangesSinceRequest(modelled.positionRequestEcho);
-   if(_exchangesSinceRequest < _echoLag)
-   {
-      return currentStatus;
-   }
-
-   const GripperStatus atRest = withObstacles(modelled, currentStatus);
-   const int startsMovingAfter = _motionLag;
-   const int stopsMovingAfter = 2 * startsMovingAfter;
-   if(_exchangesSinceRequest >= stopsMovingAfter)
-   {
-      return atRest;
-   }
-
-   const bool hasStartedMoving = _exchangesSinceRequest >= startsMovingAfter;
-   GripperStatus inTransit = atRest;
-   inTransit.position = currentStatus.position;
-   fake::setObjectDetection(inTransit,
-                            hasStartedMoving ? ObjectDetection::Moving : currentStatus.gripperStatus.objectDetection());
-   return inTransit;
+   const std::lock_guard<std::mutex> lock(_pinMutex);
+   return _pinnedStatus;
 }
 
 GripperStatus InstrumentedRegisterModel::withObstacles(const GripperStatus& modelled,

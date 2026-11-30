@@ -76,4 +76,13 @@ TEST(TestWait, polls_sleep_on_the_injected_platform)
    EXPECT_EQ(calls, 3);
    EXPECT_EQ(platform.sleeps, 2); // one sleep between each poll, none after the last
 }
+
+TEST(TestDeadline, a_timeout_too_negative_for_the_clock_gives_a_deadline_already_passed)
+{
+   constexpr std::chrono::hours kBeyondTheClockRange{-24 * 365 * 1000};
+
+   const auto deadline = detail::deadlineAfter(kBeyondTheClockRange);
+
+   EXPECT_LE(deadline, std::chrono::steady_clock::now());
+}
 } // namespace Robotiq::test
