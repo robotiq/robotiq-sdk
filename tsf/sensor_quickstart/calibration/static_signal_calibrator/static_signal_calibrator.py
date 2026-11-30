@@ -169,7 +169,10 @@ class Server:
 
         httpd = HTTPServer(("127.0.0.1", self.port), partial(Handler, directory=str(root)))
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
-        async with websockets.serve(self.handler, "127.0.0.1", self.port + 1):
+        # only the calibrator's own page may connect: another page open in the
+        # browser could otherwise send commands that move the gripper
+        origins = [f"http://localhost:{self.port}", f"http://127.0.0.1:{self.port}"]
+        async with websockets.serve(self.handler, "127.0.0.1", self.port + 1, origins=origins):
             url = f"http://localhost:{self.port}"
             print(f"TSF static signal calibrator: {url}  (Ctrl+C to stop)")
             if open_browser:
