@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TSF Static Calibrator</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>TSF Static Signal Calibrator</h1>
+  <div class="tabs" role="tablist">
+    <button role="tab" id="tab-setup" aria-selected="true" data-tab="setup">1 · Setup</button>
+    <button role="tab" id="tab-collect" aria-selected="false" data-tab="collect">2 · Collection</button>
+    <button role="tab" id="tab-results" aria-selected="false" data-tab="results">3 · Results</button>
+    <button role="tab" id="tab-data" aria-selected="false" data-tab="data">4 · Data</button>
+  </div>
+  <div class="status">
+    <span><i class="led" id="ledTsf"></i>TSF <b id="hdrTsf">–</b></span>
+    <span><i class="led" id="ledGrip"></i>Gripper <b id="hdrGrip">–</b></span>
+    <span class="warnchip" id="hdrConn" hidden>Disconnected from the calibrator</span>
+  </div>
+</header>
+
+<main>
+<!-- ===================== SETUP ===================== -->
+<section id="view-setup">
+  <div class="setup two-col">
+    <div class="panel">
+      <h2>Connection <span class="sub" id="connSub"></span></h2>
+      <div class="op-actions" style="margin:0 0 10px">
+        <button class="btn" id="detectBtn">Auto-detect again</button>
+        <label class="chk"><input type="checkbox" id="s-manual"> Set ports by hand</label>
+      </div>
+      <div class="form">
+        <label for="s-tsfport">TSF port</label><input id="s-tsfport" disabled>
+        <label for="s-gport">Gripper port</label><input id="s-gport" disabled>
+        <span class="hint">Auto-detect finds the TSF hub by its USB IDs, and the 2F-85 by a Modbus read at slave ID 9 on the other USB serial ports.</span>
+        <label>TSF</label><span class="val" id="s-tsfinfo">–</span>
+        <label>Gripper</label><span class="val" id="s-ginfo">–</span>
+      </div>
+      <h2 style="margin-top:14px">Pre-flight checks</h2>
+      <ul class="checks">
+        <li><span class="ic" id="chkTsfIc">…</span><span id="chkTsf">TSF</span></li>
+        <li><span class="ic" id="chkGripIc">…</span><span id="chkGrip">Gripper</span><button class="btn primary" id="actBtn" style="margin-left:auto">Activate gripper</button></li>
+      </ul>
+      <p class="note">The fingers open and close fully during activation. Keep the space between them clear.</p>
+    </div>
+
+    <div class="panel">
+      <h2>Test plan</h2>
+      <div class="form">
+        <label for="s-sensor">Sensor name</label><input id="s-sensor" placeholder="TSF140-22011">
+        <span class="hint">Names the session folder and the calibration files. Read from the hub when it reports one.</span>
+        <label for="s-gser">Gripper serial</label><input id="s-gser" placeholder="C-61811 (optional)">
+        <label for="s-socks">Indenter</label><select id="s-socks"><option value="line">Line indenter (7 lines)</option><option value="full">Full-pad socks (1 position)</option></select>
+        <label>Lines</label><span class="val" id="s-lines">All 7 · L0–L6</span>
+        <span class="hint">Set by the socks: every position they need is run.</span>
+        <label>Speeds rSP</label><span class="val">0, 25, 50, …, 250 · 11 grips per sweep</span>
+        <label>Force rFR</label><span class="val">1 · standard</span>
+        <label for="s-profile">Force profile</label><select id="s-profile"></select>
+        <span class="hint">Grip force at each speed, used as the reference force. See the warning below.</span>
+        <label for="s-rep">Repeats per speed</label><input id="s-rep" type="number" min="1" max="50" value="10">
+        <span class="hint">Each position runs the full speed sweep this many times: 0 → 250, then again.</span>
+        <label for="s-wait">Baseline time out (s)</label><input id="s-wait" type="number" min="2" max="60" step="0.5" value="5">
+        <span class="hint">After opening, the next grip waits until the counts are back, at most this long. A grip after a time out is left out of the fit.</span>
+      </div>
+      <div class="est">
+        <span><span class="cap">Estimated duration</span><br><span class="num big" id="s-est">–</span> <span class="muted" id="s-estd"></span></span>
+        <button class="btn primary" id="startBtn" disabled>Start collection</button>
+      </div>
+      <p class="note" id="startWhy"></p>
+    </div>
+
+    <div class="panel profile" id="profilePanel">
+      <h2>Force profile <span class="sub" id="profSub"></span></h2>
+      <div class="prof-row">
+        <div class="prof-warn" id="profWarn" role="note">
+          <p class="prof-title" id="profTitle"></p>
+          <p>The calibrator does not measure the grip force. The force of every point comes from this profile: the
+            grip force of the 2F-85 at each speed rSP. If your gripper grips harder or softer than the profile, every
+            fitted curve is off by that ratio.</p>
+          <p><b>To use the profile of your gripper:</b></p>
+          <ol>
+            <li>Measure its grip force with a force gauge between the fingers, TSF fitted, at rFR 1 and
+              rSP 0, 25, …, 250, closing from fully open as in the calibration. Grip a few times per speed and keep
+              the median.</li>
+            <li>Copy <code>force_profiles/2F-85_TSF_example.csv</code> to a new file in the same folder, for example
+              <code>force_profiles/2F-85_&lt;serial&gt;.csv</code>, and write your values in the <code>force_N</code>
+              column. Keep the <code>rSP,force_N</code> header; the lines starting with <code>#</code> are the
+              description shown here.</li>
+            <li>Reload this page and choose the new profile above.</li>
+          </ol>
+        </div>
+        <div class="prof-table">
+          <p class="note" id="profDesc" style="margin:0 0 6px"></p>
+          <div class="tbl"><table><thead><tr><th class="n">rSP</th><th class="n">Grip (N)</th><th class="n">Per taxel, line (N)</th><th class="n">Per taxel, full pad (N)</th></tr></thead><tbody id="profRows"></tbody></table></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== COLLECTION ===================== -->
+<section id="view-collect" hidden>
+  <div class="collect">
+    <div class="col">
+      <div class="panel operator" id="opPanel">
+        <div class="op-row">
+          <div class="pads">
+            <div><div class="pad" id="padF0"></div><div class="padlbl">Finger 0</div></div>
+            <div><div class="pad" id="padF1"></div><div class="padlbl">Finger 1</div></div>
+          </div>
+          <div class="op-text">
+            <div class="step" id="opStep">Not started</div>
+            <p id="opMsg">Set up the test on the Setup tab, then press Start collection.</p>
+          </div>
+        </div>
+        <div class="op-actions" id="opActions"></div>
+      </div>
+
+      <div class="panel progress">
+        <h2>Progress <span class="sub" id="pSub"></span></h2>
+        <div class="pbar"><i id="pFill"></i></div>
+        <div class="pstats">
+          <div><span class="cap">Done</span><span class="v" id="pDone">0 / 0</span><small id="pPct">0 %</small></div>
+          <div><span class="cap">Elapsed</span><span class="v" id="pEl">0:00</span><small>since start</small></div>
+          <div><span class="cap">Remaining</span><span class="v accent" id="pRem">–</span><small id="pEnd">–</small></div>
+        </div>
+        <div>
+          <div class="matrix" id="matrix"></div>
+          <div class="mkey"><span><i class="cell ok"></i>All repeats done</span><span><i class="cell ok" style="opacity:.35"></i>Some done</span><span><i class="cell warn"></i>Has a flagged grip</span><span><i class="cell cur"></i>Running</span><span><i class="cell"></i>To do</span></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Gripper <span class="sub">live registers</span></h2>
+        <div class="grip">
+          <div><span class="cap">Speed rSP</span><span class="v" id="gSP">–</span></div>
+          <div><span class="cap">Force rFR</span><span class="v">1</span></div>
+          <div><span class="cap">Position gPO</span><span class="v" id="gPO">–</span></div>
+          <div><span class="cap">gOBJ</span><span class="v" id="gOBJ">–</span></div>
+          <div><span class="cap">Grip force ref.</span><span class="v" id="gG">–</span></div>
+          <div><span class="cap">Force / taxel</span><span class="v" id="gF">–</span></div>
+          <div class="phase" id="phase"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col">
+      <div class="panel">
+        <h2>Count vs time <span class="sub" id="ctSub">current grip, count above the grip's baseline</span></h2>
+        <div class="plots">
+          <div class="plot"><div class="t"><b class="f0">Finger 0</b><span class="num" id="ctR0"></span></div><canvas id="ct0"></canvas></div>
+          <div class="plot"><div class="t"><b class="f1">Finger 1</b><span class="num" id="ctR1"></span></div><canvas id="ct1"></canvas></div>
+        </div>
+        <div class="plot" style="margin-top:6px"><div class="t"><span class="muted">Gripper position gPO</span></div><canvas id="pos" class="short"></canvas></div>
+        <div class="legend">
+          <span><i class="bg-f0"></i><i class="bg-f1"></i>Loaded taxels</span>
+          <span><i class="bg-fg3"></i>Other taxels</span>
+          <span><i class="band band-base"></i>Baseline window</span>
+          <span><i class="band band-read"></i>Read window (median)</span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Count vs force points <span class="sub">every extracted point so far, one per loaded taxel and grip</span></h2>
+        <div class="ctl" style="margin-bottom:6px">Colour by
+          <div class="seg" id="colorSeg"><button data-v="line" aria-pressed="true">Position</button><button data-v="col" aria-pressed="false">Column</button></div>
+          <label class="chk" style="margin-left:10px"><input type="checkbox" id="showFit" checked> Live fit per taxel of the current position</label>
+        </div>
+        <div class="plots">
+          <div class="plot"><div class="t"><b class="f0">Finger 0</b><span class="num" id="sc0n"></span></div><canvas id="sc0" class="tall"></canvas></div>
+          <div class="plot"><div class="t"><b class="f1">Finger 1</b><span class="num" id="sc1n"></span></div><canvas id="sc1" class="tall"></canvas></div>
+        </div>
+        <div class="legend" id="scLegend"></div>
+      </div>
+
+      <div class="panel">
+        <h2>Grip log <span class="sub">every grip, latest first · saved to grips.csv as it runs</span></h2>
+        <div class="tbl log"><table>
+          <thead><tr><th>#</th><th>Pos.</th><th class="n">Sweep</th><th class="n">rSP</th><th class="n">Grip force (N)</th><th class="n">F / taxel (N)</th><th class="n">Contact gPO</th><th class="n">Median F0</th><th class="n">Median F1</th><th class="n">Drift</th><th>Check</th></tr></thead>
+          <tbody id="log"></tbody>
+        </table></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== RESULTS ===================== -->
+<section id="view-results" hidden>
+  <div class="panel" id="noResults"><p class="muted" style="margin:0">The fits, the report and the calibration files appear here when the collection ends.</p></div>
+  <div class="results" id="resultsBody" hidden>
+    <div class="panel">
+      <h2>Fitted taxels <span class="sub">count = A(1 − e<sup>−F/0.14</sup>) + Cmax·F / (F + K), drawn from 0 N</span></h2>
+      <div class="kpis" id="kpis"></div>
+      <div class="plots" style="margin-bottom:6px">
+        <div class="plot"><div class="t"><b class="f0" id="envT0">Finger 0</b></div><canvas id="env0" class="tall"></canvas></div>
+        <div class="plot"><div class="t"><b class="f1" id="envT1">Finger 1</b></div><canvas id="env1" class="tall"></canvas></div>
+      </div>
+      <div class="legend" style="margin-bottom:14px">
+        <span><i class="band band-mm"></i>Min to max</span>
+        <span><i class="band band-pp"></i>10th to 90th percentile</span>
+        <span><i class="bg-fg"></i>Median</span>
+        <span><i class="bg-fg3" style="height:1px"></i>Each taxel's fitted formula</span>
+        <span><i class="band band-base"></i>Below the lowest measured force (extrapolated)</span>
+      </div>
+      <div class="ctl" style="margin-bottom:8px">Show <div class="seg" id="mapSeg"><button data-v="Cmax" aria-pressed="true">Cmax</button><button data-v="K" aria-pressed="false">K</button><button data-v="rms" aria-pressed="false">rms</button></div></div>
+      <div class="fitmaps">
+        <div><div class="cap f0" style="margin-bottom:4px">Finger 0</div><div class="fitmap" id="map0"></div></div>
+        <div><div class="cap f1" style="margin-bottom:4px">Finger 1</div><div class="fitmap" id="map1"></div></div>
+      </div>
+      <p class="note">Row 0 at the top, 4 columns × 7 rows, taxel = row × 4 + column, as in the controller table. Dashed: no fit, the pad median is used.</p>
+    </div>
+
+    <div class="panel">
+      <h2>Generated files <span class="sub" id="outDir"></span></h2>
+      <ul class="files" id="files"></ul>
+      <div class="op-actions"><a class="btn primary" id="openReport" target="_blank" rel="noopener">Open report</a><button class="btn" id="openFolder">Open folder</button><button class="btn ghost" id="newSession">New sensor</button></div>
+    </div>
+  </div>
+</section>
+<!-- ===================== DATA ===================== -->
+<section id="view-data" hidden>
+  <div class="panel">
+    <h2>Saved sessions <span class="sub">from the data folder</span></h2>
+    <div class="ctl">
+      <select id="dSession" class="dsel" aria-label="Session"></select>
+      <button class="btn ghost" id="dRefresh">Refresh</button>
+      <a class="btn ghost" id="dReport" target="_blank" rel="noopener" hidden>Open report</a>
+    </div>
+    <div class="kpis" id="dKpis" style="margin:10px 0 0"></div>
+    <p class="muted" id="dEmpty" hidden style="margin:8px 0 0">No session in the data folder yet.</p>
+  </div>
+  <div class="results" id="dBody" hidden>
+    <div class="panel">
+      <h2>Count vs force <span class="sub">every point of the session, one per loaded taxel and grip</span></h2>
+      <div class="ctl" style="margin-bottom:6px">Colour by
+        <div class="seg" id="dColorSeg"><button data-v="line" aria-pressed="true">Position</button><button data-v="col" aria-pressed="false">Column</button></div>
+        <label class="chk" style="margin-left:10px"><input type="checkbox" id="dShowFit" checked> Fitted curves</label>
+        <label class="chk"><input type="checkbox" id="dShowOut" checked> Left-out points</label>
+      </div>
+      <div class="plots">
+        <div class="plot"><div class="t"><b class="f0" id="dT0">Finger 0</b><span class="num" id="dN0"></span></div><canvas id="dsc0" class="tall"></canvas></div>
+        <div class="plot"><div class="t"><b class="f1" id="dT1">Finger 1</b><span class="num" id="dN1"></span></div><canvas id="dsc1" class="tall"></canvas></div>
+      </div>
+      <div class="legend" id="dLegend"></div>
+    </div>
+    <div class="panel">
+      <h2>One taxel <span class="sub">click a taxel on a pad map</span></h2>
+      <div class="ctl" style="margin-bottom:8px">Show <div class="seg" id="dMapSeg"><button data-v="Cmax" aria-pressed="true">Cmax</button><button data-v="K" aria-pressed="false">K</button><button data-v="out" aria-pressed="false">Left out</button></div></div>
+      <div class="fitmaps" style="margin-bottom:10px">
+        <div><div class="cap f0" style="margin-bottom:4px">Finger 0</div><div class="fitmap pick" id="dmap0"></div></div>
+        <div><div class="cap f1" style="margin-bottom:4px">Finger 1</div><div class="fitmap pick" id="dmap1"></div></div>
+      </div>
+      <div class="plot"><div class="t"><b id="dTaxT">–</b><span class="num" id="dTaxP"></span></div><canvas id="dtax" class="tall"></canvas></div>
+      <div class="legend">
+        <span><i class="dot" style="background:var(--f0)"></i>Kept points</span>
+        <span><i class="dot xmark"></i>Left out of the fit</span>
+        <span><i class="bg-fg"></i>Fitted formula</span>
+        <span><i class="band band-base"></i>Below the lowest measured force (extrapolated)</span>
+      </div>
+      <p class="note">Row 0 at the top, taxel = row × 4 + column. Dashed outline: no fit, the pad median is used.</p>
+    </div>
+  </div>
+</section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

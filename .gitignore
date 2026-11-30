@@ -21,3 +21,8 @@ __pycache__/
 /dev/.qtcreator/
 /dev/*.user
 /dev/.vscode/
+.pytest_cache/
+
+# TSF calibration: sessions recorded by the static signal calibrator, FreeCAD backups
+/tsf/sensor_quickstart/calibration/static_signal_calibrator/data/
+*.FCBak

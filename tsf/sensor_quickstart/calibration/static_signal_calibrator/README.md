@@ -1,0 +1,170 @@
+# TSF static signal calibrator
+
+> [!WARNING]
+> This program is a prototype, provided to help you experiment with TSF
+> calibration. It can change at any time without prior notice.
+
+Runs the static force calibration of a TSF on a 2F-85
+([calibration.md](../calibration.md), sections 2.3 to 2.8), line by line with
+the line indenter (recommended) or on the whole pad with the full-pad socks.
+It drives the gripper, records the TSF and the gripper during every grip,
+extracts the count-to-force points, fits each taxel, and writes a report and
+the calibration files of the real-time controller. The operator follows it in
+a web page, like the TSF web viewer.
+
+## Run it
+
+Set up the quickstart once (`run_web_viewer.bat` or `run_web_viewer.sh` in
+`sensor_quickstart`), then:
+
+| Windows | Linux |
+| --- | --- |
+| `run_static_signal_calibrator.bat` | `./run_static_signal_calibrator.sh` |
+
+The page opens at <http://localhost:8090>. With nothing plugged in,
+`run_static_signal_calibrator.bat --sim` runs on a simulated TSF and gripper
+(`--sim-speed 20` runs it 20 times faster).
+
+The page has four tabs:
+
+1. **Setup**: the TSF and the gripper are detected (gripper slave ID 9).
+   Activate the gripper, check the sensor name, choose the line indenter
+   (7 lines) or the full-pad socks (1 position) and the
+   [force profile](#force-profile) of your gripper, press
+   **Start collection**.
+2. **Collection**: place the indenter where the page shows, press **Start**.
+   Each position runs the sweep rSP 0, 25, …, 250 at rFR 1, repeated 10 times
+   by default. Pause, redo the last grip, redo the last line or stop between
+   grips.
+3. **Results**: the fits, the report and the files of the session that just
+   ended.
+4. **Data**: any session saved in the `data` folder. Pick one to see every
+   count-vs-force point (left-out points marked) with the fitted curves, and
+   click a taxel on the pad maps to see its points, its fitted formula and
+   its parameters. Opening the page at `http://localhost:8090/#data` shows
+   this tab directly.
+
+## Each grip
+
+| Step | Time |
+| --- | --- |
+| Baseline, fingers open | 0.5 s before the close command |
+| Close at rSP, rFR 1, full stroke | until the gripper reports the object (gOBJ = 2) |
+| Hold, count = median of the last 0.5 s | 2 s after contact |
+| Full open (rSP 255), recorded as the unload | at least 2 s, then until every loaded taxel is back within 30 counts of its baseline and falling less than 15 counts/s; time out 5 s, set on the Setup page |
+
+Force per taxel = grip force ÷ loaded taxels (4 per line, 28 for the full
+pad). The grip force comes from the force profile chosen on the Setup page.
+
+## Force profile
+
+> [!WARNING]
+> The calibrator does not measure the grip force: the force of every point
+> comes from the force profile, the grip force of the 2F-85 at each speed
+> rSP. The example profile was measured on one gripper and may not match
+> yours. If your gripper grips harder or softer, every fitted curve is off by
+> that ratio. Measure the profile of your gripper if you can.
+
+The profiles are the CSV files of [force_profiles/](force_profiles/), listed
+on the Setup page. The example,
+[2F-85_TSF_example.csv](force_profiles/2F-85_TSF_example.csv), was measured
+with a force gauge on the gripper the calibration was developed on (17 N at
+rSP 0, 21 N at rSP 50, 124 N at rSP 250, [calibration.md](../calibration.md)
+section 2.3).
+
+To add the profile of your gripper:
+
+1. Measure its grip force with a force gauge between the fingers, TSF fitted,
+   at rFR 1 and rSP 0, 25, …, 250, closing from fully open as in the
+   calibration. Grip a few times per speed and keep the median.
+2. Copy the example to a new file in `force_profiles/`, for example
+   `2F-85_<serial>.csv`, and write your values:
+
+   ```text
+   # Measured on gripper <serial>, <date>: median of 5 grips per speed.
+   rSP,force_N
+   0,16.6
+   25,17.1
+   ...
+   250,124.2
+   ```
+
+   The `rSP,force_N` header is required. Lines starting with `#` are the
+   description shown on the Setup page. The rows can be at any speeds, at
+   least two; the force between them is interpolated linearly.
+3. Reload the page and choose the profile on the Setup page.
+
+The profile used is saved in `session.json` (`force_profile` and
+`force_table`). Rebuilding a session (`--rebuild`) uses that saved table,
+unless `--force-profile <name or CSV path>` gives another one, for example to
+correct a session recorded with the wrong profile. `--force-profile` also sets
+the profile selected when the page opens.
+
+## Output
+
+`data/calib_<sensor>_<date>/` (not tracked by git):
+
+| File | |
+| --- | --- |
+| `report.html` | Raw data report, one file, opens offline |
+| `tsf_calibration_<sensor>.csv` | Controller calibration, see below |
+| `tactile_calibration_<sensor>.inc` | The same table as a C++ `SensorCalibration` initialiser, see below |
+| `points.csv`, `grips.csv` | Points and grips, written as the test runs |
+| `raw/` | Every TSF frame (60 Hz) and gripper status of every grip |
+| `session.json` | Setup, serials, plan, timing, force profile |
+
+Left out of the fit: grips without contact, grips that started while the
+previous grip's counts were not back (after a time out), and, per taxel,
+points further than 4 robust standard deviations from a first fit
+([calibration.md](../calibration.md), section 2.8).
+
+To analyse a session again from its raw files:
+`static_signal_calibrator.py --rebuild data/calib_<sensor>_<date>`.
+
+## Calibration file
+
+`tsf_calibration_<sensor>.csv` holds the fitted response formula of each of
+the 56 taxels ([calibration.md](../calibration.md), section 2.1):
+
+$$c(F) = A\left(1 - e^{-F/F_1}\right) + C_{max}\,\frac{F}{F + K}, \qquad F_1 = 0.14\ \text{N}$$
+
+with c the count minus its at-rest baseline and F the force on the taxel.
+The first line names the sensor, the second is the header, then one row per
+taxel, pad 0 first:
+
+```text
+# serial: TH100054
+pad,taxel,A,Cmax,K,f_min,f_max
+0,0,0.0000,957.4296,7.686988,4.1500,31.0500
+0,1,0.0000,984.0954,5.396198,4.1500,31.0500
+...
+1,27,0.0000,1425.9807,11.772955,4.1500,31.0500
+```
+
+| Column | Meaning |
+| --- | --- |
+| `pad` | 0 or 1: the finger, in the order of `session.json` (`fingers`) |
+| `taxel` | 0 to 27, = row × 4 + column (7 rows of 4 columns, the rows are the lines L0 to L6) |
+| `A` | Height of the contact step, in counts. 0 when no point is below 0.5 N, always the case with the line indenter |
+| `Cmax` | Ceiling of the compression term, in counts. A + Cmax is the highest count the taxel can give |
+| `K` | Force at which the compression term reaches half of Cmax, in N |
+| `f_min`, `f_max` | Lowest and highest force per taxel among the points used in the fit, in N: the range where the formula is measured. Outside it, the formula is extrapolated |
+
+A taxel with fewer than 6 points left after the fit gets the median A, Cmax,
+K, f_min and f_max of its pad's fitted taxels, so the file always has 56 rows.
+The report and the Results tab list these taxels.
+
+To turn a count into a force, invert the formula; with A = 0,
+F = K · c / (Cmax − c). Section 2.9 of [calibration.md](../calibration.md)
+then maps the force to the standard count, the same for every taxel.
+
+`tactile_calibration_<sensor>.inc` holds the same values, rounded, as a C++
+initialiser to compile into the controller: the sensor name, then two pads of
+28 `{A, Cmax, K, f_min, f_max}` rows in the same order as the CSV. Its header
+comment gives the fingers of pad 0 and pad 1 and the session it comes from.
+
+## Tests
+
+`python -m pytest calibration/static_signal_calibrator/tests` from
+`sensor_quickstart`: the fit, the extraction, the files, the session list of
+the Data tab, and whole sessions on the simulator.

@@ -1,0 +1,348 @@
+"""Tests of the calibrator without hardware: the fit, the extraction of one
+grip, the calibration files, and a whole session on the simulated rig."""
+
+import csv
+import json
+import math
+import sys
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+HERE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[1]))
+
+import analysis as an  # noqa: E402
+from devices import Clock, SimRig  # noqa: E402
+from runner import Runner, rebuild  # noqa: E402
+
+FORCE = an.ForceTable([(0, 15.0), (255, 140.0)])
+
+
+def test_force_table_interpolates():
+    assert FORCE(0) == 15.0
+    assert FORCE(255) == 140.0
+    assert FORCE(127.5) == pytest.approx(77.5)
+
+
+def test_force_table_file_loads():
+    t = an.load_force_profile(an.DEFAULT_PROFILE, an.PROFILE_DIR)
+    assert t.name == an.DEFAULT_PROFILE and "Example profile" in t.description
+    # gauge-measured: flat at low speed, then rising (calibration.md 2.3)
+    assert t(0) == pytest.approx(16.6) and t(250) == pytest.approx(124.2)
+    assert t(50) - t(0) < 6 and t(150) > t(100) > t(50)
+
+
+@pytest.mark.parametrize("A,Cmax,K,low", [(0, 1200, 8.0, False), (180, 1000, 5.5, True), (0, 900, 12.0, False)])
+def test_fit_recovers_parameters(A, Cmax, K, low):
+    rng = np.random.default_rng(1)
+    F = np.repeat([FORCE(s) / 4 for s in an.SPEEDS], 10)
+    if low:        # the contact step is only measured with points below 0.5 N
+        F = np.concatenate([np.repeat([0.1, 0.2, 0.3, 0.45], 5), F])
+    y = an.model(A, Cmax, K, F) * (1 + rng.normal(0, .01, len(F)))
+    f = an.fit_taxel(F, y)
+    assert f["Cmax"] == pytest.approx(Cmax, rel=.08)
+    assert f["K"] == pytest.approx(K, rel=.12)
+    assert f["rms"] < 20
+    assert f["f_min"] == pytest.approx(F.min()) and f["f_max"] == pytest.approx(F.max())
+
+
+def test_fit_needs_enough_points():
+    assert an.fit_taxel([1, 2, 3], [10, 20, 30]) is None
+
+
+def test_no_contact_step_without_low_force_points():
+    # line data from 4 N: a free A would put a jump at 0 N; the fit keeps A = 0
+    F = np.repeat([4.15, 4.3, 5.2, 8.1, 9.5, 13.5, 15.6, 20.3, 22.7, 27.4, 31.0], 10)
+    y = an.model(320, 1200, 8.8, F)
+    f = an.fit_taxel(F, y)
+    assert f["A"] == 0
+    at = lambda x: float(an.model(f["A"], f["Cmax"], f["K"], x))
+    assert at(0.2) < 0.25 * at(4.15)          # rises from 0, no step
+    assert f["rms"] < 25
+
+
+def _synthetic_grip(position=2, speed=125, level=800.0):
+    """A grip at 60 Hz: baseline 1000, rise at contact, decay after open."""
+    rec = an.GripRecord(index=0, position=position, rep=0, speed=speed)
+    rec.t_start, rec.t_close, rec.t_contact, rec.t_open, rec.t_end = 0.0, 0.55, 1.5, 3.5, 8.5
+    loaded = set(an.loaded_taxels(position))
+    for k in range(int(8.5 * 60)):
+        t = k / 60
+        lv = 0.0
+        if rec.t_contact <= t < rec.t_open:
+            lv = level * (1 - math.exp(-(t - rec.t_contact) / .09))
+        elif t >= rec.t_open:
+            lv = level * math.exp(-(t - rec.t_open) / .5)
+        rec.tsf_t.append(t)
+        rec.tsf_c.append([1000 + (lv if (i % 28) in loaded else 0) for i in range(56)])
+        rec.grip.append((t, 200 if t >= rec.t_contact else 3, 2 if rec.t_contact <= t < rec.t_open else 3, 0))
+    return rec
+
+
+def test_extract_one_grip():
+    rec = _synthetic_grip()
+    r = an.extract(rec, an.DEFAULT_TIMING, FORCE)
+    assert r.flags == []
+    assert len(r.points) == 8                       # 4 taxels x 2 pads
+    assert {p["taxel"] for p in r.points} == {8, 9, 10, 11}
+    assert all(p["c"] == pytest.approx(800, abs=1) for p in r.points)
+    assert r.force_per_taxel == pytest.approx(FORCE(125) / 4)
+    assert r.residual["0/8"] == pytest.approx(math.exp(-1 / .5), abs=.03)
+    assert r.back30["0/8"] == pytest.approx(.5 * math.log(800 / 30), abs=.05)
+    assert r.contact_gpo == 200
+    assert len(r.hys["0/8"]) > 100
+
+
+def test_extract_flags_no_contact():
+    rec = _synthetic_grip()
+    rec.t_contact = None
+    r = an.extract(rec, an.DEFAULT_TIMING, FORCE)
+    assert "no contact" in r.flags and not r.ok and r.points == []
+
+
+def test_calibration_files(tmp_path):
+    fits = [[{"A": 0.0, "Cmax": 1000.0 + t, "K": 8.0, "f_min": 3.75, "f_max": 34.4, "rms": 5.0, "n": 110}
+             for t in range(28)] for _ in range(2)]
+    fits[1][5] = None
+    full, filled = an.complete_fits(fits)
+    assert filled == [(1, 5)] and full[1][5]["Cmax"] == pytest.approx(np.median([1000 + t for t in range(28) if t != 5]))
+    an.write_calibration_csv(tmp_path / "c.csv", "TSF140-X", full)
+    lines = (tmp_path / "c.csv").read_text().splitlines()
+    assert lines[0] == "# serial: TSF140-X"
+    assert lines[1] == "pad,taxel,A,Cmax,K,f_min,f_max"
+    rows = list(csv.DictReader(lines[1:]))
+    assert len(rows) == 56 and all(float(r["Cmax"]) > 0 and float(r["K"]) > 0 for r in rows)
+    an.write_inc(tmp_path / "c.inc", "TSF140-X", ["A", "B"], full, "note")
+    inc = (tmp_path / "c.inc").read_text()
+    assert "const SensorCalibration kTsf140X{" in inc and inc.count("{0.0, ") == 56
+
+
+def test_settled_waits_for_the_tail():
+    t = np.arange(0, 6, 1 / 60)
+    tail = 600 * np.exp(-t / .5)                       # fading after an open at t = 0
+    c = np.zeros((len(t), 56)) + 1000
+    c[:, 3] += tail
+    base = [1000.0] * 56
+    at = lambda now: an.settled(t[t <= now], c[t <= now], base, [3], now)
+    assert not at(1.0)                                 # 80 counts above, falling fast
+    assert not at(2.0)                                 # under 30 above, but still falling ~70 counts/s
+    assert at(3.0)                                     # a few counts above, falling < 15 counts/s
+    c2 = c.copy()
+    c2[:, 3] += 50                                     # level stays 50 above: not back
+    assert not an.settled(t, c2, base, [3], 5.9)
+    assert an.settled(t, c2, None, [3], 5.9)           # no baseline: only "not falling"
+
+
+def _result(index, flags, points=True):
+    return an.GripResult(index=index, position=0, rep=0, speed=125, grip_force=76.0, force_per_taxel=19.0,
+                         contact_gpo=210, duration=9.0, baseline=[], hold=[0.0] * 56, drift=0.0,
+                         flags=list(flags), points=[{"pad": 0, "taxel": 0, "F": 19.0, "c": 600.0}] if points else [],
+                         residual={}, after_02={}, after_1={}, back30={}, hys={})
+
+
+def test_grip_after_a_time_out_is_left_out():
+    recs = [an.GripRecord(index=i, position=0, rep=0, speed=125) for i in range(3)]
+    results = {0: _result(0, [an.FLAG_NOT_BACK]), 1: _result(1, []), 2: _result(2, [])}
+    assert an.mark_early_starts(recs, results) == [1]
+    assert results[0].ok                               # its own baseline was fine
+    assert not results[1].ok and results[1].points == []
+    assert results[2].ok
+    assert an.mark_early_starts(recs, results) == []   # marking twice changes nothing
+    # a new sock position starts from a fresh wait: not marked
+    recs[1].position = 1
+    results[1] = _result(1, [])
+    assert an.mark_early_starts(recs, results) == []
+
+
+def test_outlier_points_are_left_out():
+    F = np.repeat([FORCE(s) / 4 for s in an.SPEEDS], 10)
+    y = an.model(0, 1100, 8.0, F) + np.random.default_rng(3).normal(0, 6, len(F))
+    y[17] -= 300                                       # one bad point
+    res = []
+    for i, (f, c) in enumerate(zip(F, y)):
+        r = _result(i, [])
+        r.points = [{"pad": 0, "taxel": 5, "F": float(f), "c": float(c)}]
+        res.append(r)
+    fits, outliers = an.fit_all(res)
+    f = fits[0][5]
+    assert outliers == {(17, 0, 5)} and f["n_out"] == 1 and f["n"] == len(F) - 1
+    assert f["Cmax"] == pytest.approx(1100, rel=.03) and f["rms"] < 10
+
+
+def _run_session(tmp_path, socks, repeats, scale=60.0, slow_taxel=None, profiles_dir=None, **cfg):
+    clock = Clock(scale)
+    rig = SimRig(clock, FORCE)
+    if slow_taxel:
+        rig.params[slow_taxel[0]][slow_taxel[1]]["tau"] = 8.0
+    rig.open()
+    runner = Runner(clock, rig, rig, FORCE, tmp_path, profiles_dir=profiles_dir)
+    threading.Thread(target=runner.run, daemon=True).start()
+    runner.command("activate")
+    deadline = time.time() + 30
+    while not rig.activated and time.time() < deadline:
+        time.sleep(.01)
+    runner.command("start", socks=socks, repeats=repeats, sensor="TSF140-SIM01", **cfg)
+    positions_done = 0
+    while runner.phase not in ("done", "stopped", "error") and time.time() < deadline + 300:
+        if runner.phase == "waiting" and runner.pos_index == positions_done:
+            positions_done += 1
+            runner.command("continue")
+        time.sleep(.02)
+    return runner
+
+
+def test_full_pad_session_on_the_simulator(tmp_path):
+    runner = _run_session(tmp_path, "full", 1)
+    assert runner.phase == "done", runner.prompt
+    out = runner.out_dir
+    grips = list(csv.DictReader(open(out / "grips.csv")))
+    assert len(grips) == 11
+    assert all(g["t_contact"] for g in grips)
+    # the wait after opening ends when the counts are back: past the minimum, well before the time out
+    settle = [float(g["t_end"]) - float(g["t_open"]) for g in grips]
+    assert runner.cfg["wait_max_s"] == 5.0          # default baseline time out
+    assert all(2.0 <= s < 5.2 for s in settle), settle
+    assert not any(g["flags"] for g in grips)
+    assert runner.files["summary"]["fitted"] == 56
+    cal = (out / runner.files["calibration_csv"]).read_text().splitlines()
+    assert len(cal) == 58
+    html = (out / "report.html").read_text(encoding="utf-8")
+    assert "/*__REPORT_DATA__*/" not in html and '"taxels"' in html
+    session = json.loads((out / "session.json").read_text())
+    assert session["outcome"] == "done" and session["grips_done"] == 11
+    # every taxel's fit is close to the simulated sensor's own parameters, over the measured range
+    F = np.linspace(4, 5, 5)
+    for pad in range(2):
+        for t in range(28):
+            f, p = runner.fits[pad][t], runner.tsf.params[pad][t]
+            fitted = an.model(f["A"], f["Cmax"], f["K"], F)
+            true = np.array([an.model(p["A"], p["Cmax"], p["K"], x) for x in F]) * 1.0
+            assert np.all(np.abs(fitted - true) < .12 * true + 25)
+    # the session can be analysed again from the raw files alone
+    files = rebuild(out)
+    assert files["summary"]["fitted"] == 56
+
+
+def test_slow_taxel_times_out_and_the_next_grip_is_left_out(tmp_path):
+    # pad 0 taxel 5 fades with an 8 s time constant: never back within a 6 s time out
+    runner = _run_session(tmp_path, "full", 1, slow_taxel=(0, 5), wait_max_s=6.0)
+    assert runner.phase == "done", runner.prompt
+    grips = list(csv.DictReader(open(runner.out_dir / "grips.csv")))
+    settle = [float(g["t_end"]) - float(g["t_open"]) for g in grips]
+    assert max(settle) == pytest.approx(6.0, abs=.2)
+    not_back = [i for i, g in enumerate(grips) if an.FLAG_NOT_BACK in g["flags"]]
+    early = [i for i, g in enumerate(grips) if an.FLAG_EARLY in g["flags"]]
+    assert not_back and early
+    assert all(i - 1 in not_back for i in early)        # each early grip follows a time out
+    used = {int(r["grip"]) for r in csv.DictReader(open(runner.out_dir / "points.csv"))}
+    assert not used & set(early)                         # left out of the fit
+    assert runner.files["summary"]["early"] == len(early)
+
+
+def wait_for(cond, timeout=120):
+    """Poll cond(); fail the test instead of hanging when it never comes true."""
+    deadline = time.time() + timeout
+    while not cond():
+        assert time.time() < deadline, "timed out waiting for the simulated session"
+        time.sleep(.01)
+
+
+def test_line_session_redo_and_stop(tmp_path):
+    clock = Clock(60.0)
+    rig = SimRig(clock, FORCE)
+    rig.open()
+    runner = Runner(clock, rig, rig, FORCE, tmp_path)
+    threading.Thread(target=runner.run, daemon=True).start()
+    runner.command("activate")
+    wait_for(lambda: rig.activated)
+    runner.command("start", socks="line", repeats=1, sensor="SIM")
+    wait_for(lambda: runner.phase == "waiting")
+    runner.command("continue")                       # line 0
+    wait_for(lambda: sum(1 for r in runner.records if not r.discarded) >= 3)
+    runner.command("redo_last")
+    wait_for(lambda: runner.phase == "waiting" and runner.pos_index == 1)
+    line0 = [r for r in runner.records if r.position == 0]
+    assert sum(1 for r in line0 if not r.discarded) == 11
+    assert sum(1 for r in line0 if r.discarded) == 1
+    runner.command("stop")
+    wait_for(lambda: runner.phase in ("stopped", "error"))
+    assert runner.phase == "stopped"
+    # line 0 only: its 4 taxels per pad are fitted, the others have no points
+    assert runner.files["summary"]["fitted"] == 8
+    assert "calibration_csv" in runner.files      # completed with pad medians
+    assert len(runner.files["summary"]["filled"]) == 48
+
+
+def test_list_sessions_for_the_data_tab(tmp_path):
+    from static_signal_calibrator import list_sessions
+    assert list_sessions(tmp_path / "missing") == []
+    old, new, empty = tmp_path / "calib_a_1", tmp_path / "calib_a_2", tmp_path / "calib_empty"
+    for d, started in ((old, "2026-01-01T10:00:00"), (new, "2026-02-01T10:00:00")):
+        d.mkdir()
+        (d / "points.csv").write_text("grip,position,rep,speed,pad,taxel,force_per_taxel_N,count,outlier\n")
+        (d / "session.json").write_text(json.dumps({"sensor": "TH1\u0000", "started": started, "socks": "line"}))
+    (new / "tsf_calibration_TH1.csv").write_text("pad,taxel,A,Cmax,K,f_min,f_max\n")
+    (new / "report.html").write_text("")
+    empty.mkdir()                                   # no points.csv: not listed
+    s = list_sessions(tmp_path)
+    assert [x["name"] for x in s] == ["calib_a_2", "calib_a_1"]     # newest first
+    assert s[0]["sensor"] == "TH1" and s[0]["calibration"] == "tsf_calibration_TH1.csv" and s[0]["report"] == "report.html"
+    assert s[1]["calibration"] is None and s[1]["report"] is None
+
+
+def _profiles(tmp_path):
+    d = tmp_path / "profiles"
+    d.mkdir()
+    (d / "2F-85_TSF_example.csv").write_text("# example\nrSP,force_N\n0,15\n255,140\n")
+    (d / "my_gripper.csv").write_text("# measured on gripper C-1\n# second line\nrSP,force_N\n0,20\n255,100\n")
+    (d / "broken.csv").write_text("speed,newton\n0,20\n")
+    return d
+
+
+def test_list_force_profiles(tmp_path):
+    lst = an.list_force_profiles(_profiles(tmp_path))
+    assert [p["name"] for p in lst] == ["2F-85_TSF_example", "broken", "my_gripper"]   # example first
+    mine = lst[2]
+    assert mine["description"] == "measured on gripper C-1 second line" and mine["rows"] == [[0, 20], [255, 100]]
+    assert "rSP,force_N" in lst[1]["error"] and lst[1]["rows"] == []
+    with pytest.raises(ValueError):
+        an.load_force_profile("../outside", tmp_path / "profiles")
+    # the shipped folder holds the example
+    assert an.list_force_profiles()[0]["name"] == an.DEFAULT_PROFILE
+
+
+def test_session_uses_the_profile_chosen_on_the_setup_page(tmp_path):
+    d = _profiles(tmp_path)
+    runner = _run_session(tmp_path / "out", "full", 1, profiles_dir=d, force_profile="my_gripper")
+    assert runner.phase == "done", runner.prompt
+    session = json.loads((runner.out_dir / "session.json").read_text())
+    assert session["force_profile"] == "my_gripper" and session["force_table"] == [[0, 20], [255, 100]]
+    grips = list(csv.DictReader(open(runner.out_dir / "grips.csv")))
+    assert float(grips[0]["grip_force_N"]) == pytest.approx(20.0)          # rSP 0 from my_gripper, not FORCE (15 N)
+    # rebuilt with its own saved table: unchanged; with another profile: recorded in session.json
+    rebuild(runner.out_dir)
+    assert json.loads((runner.out_dir / "session.json").read_text())["force_profile"] == "my_gripper"
+    rebuild(runner.out_dir, an.load_force_profile("2F-85_TSF_example", d))
+    session = json.loads((runner.out_dir / "session.json").read_text())
+    assert session["force_profile"] == "2F-85_TSF_example" and session["force_table"] == [[0, 15], [255, 140]]
+    first = next(csv.DictReader(open(runner.out_dir / "points.csv")))
+    assert float(first["force_per_taxel_N"]) == pytest.approx(15.0 / 28, abs=1e-3)
+
+
+def test_unknown_profile_stops_before_the_session(tmp_path):
+    clock = Clock(60.0)
+    rig = SimRig(clock, FORCE)
+    rig.open()
+    runner = Runner(clock, rig, rig, FORCE, tmp_path / "out", profiles_dir=_profiles(tmp_path))
+    threading.Thread(target=runner.run, daemon=True).start()
+    runner.command("start", socks="full", repeats=1, force_profile="broken")
+    deadline = time.time() + 10
+    while runner.phase != "error" and time.time() < deadline:
+        time.sleep(.01)
+    assert runner.phase == "error" and "broken" in runner.prompt["text"]
+    assert runner.out_dir is None and not (tmp_path / "out").exists()

@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TSF calibration report</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Pad map of 28 mini plots left, selected taxel right, then pad-wide sections.
+   The fonts are optional: offline, the fallbacks are used. */
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --line: #e2e5ea; --grid: #eceef2;
+  --fg: #191b1f; --fg2: #5d6470; --fg3: #8a909b;
+  --load: #257de0; --unload: #f47230; --fit: #191b1f; --sel: #191b1f; --hover: #eef3fb; --warn: #c98a00;
+  --f-head: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --f-body: "Inter", "Segoe UI", system-ui, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --bg: #121417; --panel: #1a1d21; --line: #2c3036; --grid: #24282d;
+  --fg: #eceef1; --fg2: #a3a9b3; --fg3: #737a85;
+  --load: #4a9cf2; --unload: #f0843f; --fit: #eceef1; --sel: #eceef1; --hover: #222a35; --warn: #e0b030;
+  color-scheme: dark; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--f-body); font-size: 14px; line-height: 1.45; }
+.wrap { max-width: 1280px; margin: 0 auto; padding: 24px 16px 48px; display: flex; flex-direction: column; gap: 18px; }
+header h1 { font-family: var(--f-head); font-weight: 600; font-size: 1.6rem; margin: 0; letter-spacing: -0.01em; }
+header p { margin: 4px 0 0; color: var(--fg2); max-width: 90ch; }
+.meta { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+@media (max-width: 800px) { .meta { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.meta div { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font-size: 12.5px; color: var(--fg2); min-width: 0; }
+.meta b { display: block; color: var(--fg); font-weight: 600; font-family: var(--f-mono); font-size: 13px; overflow-wrap: anywhere; }
+.warnbox { border: 1px solid var(--warn); color: var(--warn); border-radius: 6px; padding: 8px 12px; font-size: 13px; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.ctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cap { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--fg3); font-weight: 600; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { font: inherit; font-size: 13px; background: transparent; color: var(--fg2); border: 0; padding: 5px 10px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--fg); color: var(--panel); }
+button:focus-visible { outline: 2px solid var(--load); outline-offset: 2px; }
+.main { display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); gap: 18px; align-items: start; }
+@media (max-width: 900px) { .main { grid-template-columns: minmax(0, 1fr); } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; min-width: 0; }
+.panel h2 { font-family: var(--f-head); font-weight: 600; font-size: 1.05rem; margin: 0; }
+.panel h3 { font-family: var(--f-head); font-weight: 500; font-size: .95rem; margin: 18px 0 0; }
+.sub { color: var(--fg2); font-size: 12.5px; margin: 2px 0 10px; }
+.pad { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.cell { position: relative; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); padding: 0; cursor: pointer; aspect-ratio: 1.25; min-width: 0; }
+.cell:hover { background: var(--hover); }
+.cell[aria-pressed="true"] { outline: 2px solid var(--sel); outline-offset: -1px; }
+.cell.filled { border-style: dashed; border-color: var(--warn); }
+.cell canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cell .tx { position: absolute; left: 4px; top: 2px; font: 500 11px var(--f-mono); color: var(--fg2); }
+.cell .dv { position: absolute; right: 4px; top: 2px; font: 500 10.5px var(--f-mono); color: var(--fg3); }
+.padfoot { color: var(--fg3); font-size: 11.5px; margin-top: 8px; }
+.chart { position: relative; width: 100%; height: 330px; }
+.chart.short { height: 300px; }
+.chart canvas { width: 100%; height: 100%; display: block; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--fg2); margin-top: 8px; }
+.legend span { display: inline-flex; gap: 6px; align-items: center; }
+.legend i { display: inline-block; width: 16px; height: 3px; border-radius: 2px; }
+.legend i.dot { width: 8px; height: 8px; border-radius: 50%; }
+.legend i.band { height: 10px; }
+.tbl { overflow-x: auto; margin-top: 10px; }
+table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { color: var(--fg3); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+td.n, th.n { text-align: right; font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; margin-top: 8px; }
+@media (max-width: 800px) { .two { grid-template-columns: minmax(0, 1fr); } }
+.heat { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 8px; }
+.hmap { display: grid; grid-template-columns: repeat(4, 54px); gap: 3px; }
+.hmap div { border-radius: 3px; padding: 3px 4px; font: 500 10px/1.25 var(--f-mono); color: #121417; }
+.hmap div b { display: block; font-size: 12px; }
+.scale { display: flex; align-items: center; gap: 8px; font: 11px var(--f-mono); color: var(--fg3); margin-top: 8px; }
+.scale i { width: 140px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, hsl(150 55% 62%), hsl(50 75% 62%), hsl(10 75% 64%)); }
+.notes { color: var(--fg2); font-size: 12.5px; max-width: 95ch; margin: 0; padding-left: 18px; }
+.notes li { margin: 3px 0; }
+code { font-family: var(--f-mono); font-size: .92em; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1 id="h1">TSF calibration report</h1>
+    <p id="intro"></p>
+    <div class="meta" id="meta"></div>
+  </header>
+  <div class="warnbox" id="warn" hidden></div>
+
+  <div class="controls" role="group" aria-label="Report controls">
+    <div class="ctl"><span class="cap">Pad</span><div class="seg" id="padSeg"><button data-v="0" aria-pressed="true">Finger 0</button><button data-v="1" aria-pressed="false">Finger 1</button></div></div>
+    <div class="ctl"><span class="cap">Pad map shows</span><div class="seg" id="cellSeg"><button data-v="force" aria-pressed="true">Count vs force</button><button data-v="time" aria-pressed="false">Load / unload</button></div></div>
+  </div>
+
+  <div class="main">
+    <section class="panel" aria-label="Pad map">
+      <h2 id="padTitle">Finger 0 pad</h2>
+      <div class="sub">Row 0 at the top, 4 columns × 7 rows, taxel = row × 4 + column. Same axes in every cell. Top right: residual 1 s after opening (median over the speeds). Dashed: no fit, filled with the pad median.</div>
+      <div class="pad" id="pad"></div>
+      <div class="padfoot" id="padFoot"></div>
+    </section>
+
+    <section class="panel" aria-label="Selected taxel">
+      <h2 id="tTitle">Taxel 0</h2>
+      <div class="sub" id="tSub"></div>
+      <div class="chart"><canvas id="cf"></canvas></div>
+      <div class="legend" id="cfLeg"></div>
+      <div class="tbl"><table>
+        <thead><tr><th class="n">A</th><th class="n">Cmax</th><th class="n">K (N)</th><th class="n">f_min (N)</th><th class="n">f_max (N)</th><th class="n">rms (counts)</th><th class="n">Points</th></tr></thead>
+        <tbody id="fitRow"></tbody>
+      </table></div>
+
+      <h3>Count vs time, load and unload</h3>
+      <div class="sub" style="margin-bottom:4px">Median of the repeats at each speed, time from contact (gOBJ = 2). Load until the open command, unload after it.</div>
+      <div class="chart short"><canvas id="ct"></canvas></div>
+      <div class="legend" id="ctLeg"></div>
+      <div class="tbl"><table>
+        <thead><tr><th>rSP</th><th class="n">F / taxel (N)</th><th class="n">Hold count</th><th class="n">0.2 s after open</th><th class="n">1 s after open</th><th class="n">Residual 1 s</th><th class="n">Back within 30 counts</th></tr></thead>
+        <tbody id="hysBody"></tbody>
+      </table></div>
+    </section>
+  </div>
+
+  <section class="panel" aria-label="Fitted curves">
+    <h2>Fitted curves of all taxels</h2>
+    <div class="sub">count = A(1 − e<sup>−F/0.14</sup>) + Cmax·F / (F + K) for each taxel, drawn from 0 N. Shaded: below the lowest measured force, extrapolated.</div>
+    <div class="two">
+      <div><div class="cap" style="margin-bottom:4px" id="envCap0">Finger 0</div><div class="chart short"><canvas id="env0"></canvas></div></div>
+      <div><div class="cap" style="margin-bottom:4px" id="envCap1">Finger 1</div><div class="chart short"><canvas id="env1"></canvas></div></div>
+    </div>
+    <div class="legend">
+      <span><i class="band" style="background:var(--load);opacity:.16"></i>Min to max</span>
+      <span><i class="band" style="background:var(--load);opacity:.36"></i>10th to 90th percentile</span>
+      <span><i style="background:var(--fit)"></i>Median</span>
+      <span><i style="background:var(--fg3);height:1px"></i>One taxel</span>
+    </div>
+  </section>
+
+  <section class="panel" aria-label="Residual after opening">
+    <h2>Residual count 1 s after opening</h2>
+    <div class="sub">Count left 1 s after the open command, as a % of the hold count. Median over the speeds of the taxel's position.</div>
+    <div class="heat">
+      <div><div class="cap" style="margin-bottom:4px">Finger 0</div><div class="hmap" id="res0"></div></div>
+      <div><div class="cap" style="margin-bottom:4px">Finger 1</div><div class="hmap" id="res1"></div></div>
+    </div>
+    <div class="scale"><span>5 %</span><i></i><span>30 %</span></div>
+  </section>
+
+  <ul class="notes" id="notes"></ul>
+</div>
+
+<script>
+const D = /*__REPORT_DATA__*/null;
+const $ = id => document.getElementById(id), css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const F1 = 0.14, model = (f, F) => F <= 0 ? 0 : f.A * (1 - Math.exp(-F / F1)) + f.Cmax * F / (F + f.K);
+const S = { pad: 0, t: 0, cell: "force" };
+const ses = D.session, tm = D.timing, speeds = D.force_table.map(r => r[0]);
+const fOf = s => { const r = D.force_table.find(x => x[0] === s); return r ? r[1] : NaN; };
+const nLoaded = ses.socks === "line" ? 4 : 28;
+const med = a => { const b = a.filter(v => v != null && isFinite(v)).sort((x, y) => x - y); if (!b.length) return null; const m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+const fmt = (v, d = 1) => v == null || !isFinite(v) ? "—" : v.toFixed(d);
+
+// scales shared by every cell and panel
+let XMAX = 0, YMAX = 0;
+for (const pad of D.taxels) for (const tx of pad) { for (const p of tx.points) { XMAX = Math.max(XMAX, p[0]); YMAX = Math.max(YMAX, p[1]); } }
+XMAX = Math.max(5, Math.ceil(XMAX * 1.05 / 5) * 5); YMAX = Math.max(200, Math.ceil(YMAX * 1.1 / 200) * 200);
+// The unload lasts until the counts are back, so the time axis comes from the curves
+let TMAX = tm.hold_s + 3;
+for (const pad of D.taxels) for (const tx of pad) for (const s in tx.speeds) TMAX = Math.max(TMAX, tx.speeds[s].curve.length * D.hys_dt - D.hys_before);
+TMAX = Math.ceil(Math.min(TMAX, tm.hold_s + 10));
+
+function fitCanvas(cv) { const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1, w = Math.max(1, Math.round(r.width * d)), h = Math.max(1, Math.round(r.height * d)); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } const ctx = cv.getContext("2d"); ctx.setTransform(d, 0, 0, d, 0, 0); ctx.clearRect(0, 0, r.width, r.height); return { ctx, w: r.width, h: r.height }; }
+function nice(max, n) { const raw = max / n, p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p; return (m < 1.5 ? 1 : m < 3 ? 2 : m < 7 ? 5 : 10) * p; }
+function axes(ctx, b, x0, x1, y1, xl, yl) {
+  const X = v => b.L + (v - x0) / (x1 - x0) * b.W, Y = v => b.T + b.H - v / y1 * b.H, xs = nice(x1 - x0, 7), ys = nice(y1, 5);
+  ctx.strokeStyle = css("--grid"); ctx.fillStyle = css("--fg3"); ctx.lineWidth = 1; ctx.font = "11px " + css("--f-mono");
+  ctx.textAlign = "right"; ctx.textBaseline = "middle";
+  for (let v = 0; v <= y1 + 1e-9; v += ys) { const y = Math.round(Y(v)) + .5; ctx.beginPath(); ctx.moveTo(b.L, y); ctx.lineTo(b.L + b.W, y); ctx.stroke(); ctx.fillText(+v.toFixed(2), b.L - 6, y); }
+  ctx.textAlign = "center"; ctx.textBaseline = "top";
+  for (let v = Math.ceil(x0 / xs) * xs; v <= x1 + 1e-9; v += xs) { const x = Math.round(X(v)) + .5; ctx.beginPath(); ctx.moveTo(x, b.T); ctx.lineTo(x, b.T + b.H); ctx.stroke(); ctx.fillText(+v.toFixed(2), x, b.T + b.H + 5); }
+  ctx.fillStyle = css("--fg2"); ctx.font = "12px " + css("--f-body");
+  ctx.fillText(xl, b.L + b.W / 2, b.T + b.H + 22);
+  ctx.save(); ctx.translate(13, b.T + b.H / 2); ctx.rotate(-Math.PI / 2); ctx.textBaseline = "middle"; ctx.fillText(yl, 0, 0); ctx.restore();
+  return { X, Y };
+}
+const hex = c => { c = c.replace("#", ""); return [0, 2, 4].map(i => parseInt(c.slice(i, i + 2), 16)); };
+const shade = (base, s) => { const a = hex(base), b = hex(css("--panel")), k = .3 + .7 * s / 255; return `rgb(${a.map((v, i) => Math.round(v * k + b[i] * (1 - k))).join(",")})`; };
+function curveXY(tx, s) { const c = tx.speeds[s]; if (!c) return null; return c.curve.map((v, i) => [-D.hys_before + i * D.hys_dt, v]); }
+function residualOf(tx) { return med(Object.values(tx.speeds).map(v => v.residual)); }
+
+/* ---- header ---- */
+function header() {
+  const name = ses.sensor || "TSF";
+  document.title = `${name} calibration report`;
+  $("h1").textContent = `${name} calibration report`;
+  const where = ses.socks === "line" ? `one-line socks, ${ses.positions.join(", ")}` : "full-pad socks";
+  $("intro").textContent = `${where}, ${speeds.length} speeds (rSP ${speeds[0]} to ${speeds[speeds.length - 1]}) × ${ses.repeats} repeats per position, force ${ses.force}. Every count is the taxel reading minus its mean over the ${tm.baseline_s} s before the close. The count at the end of the hold is the median over the last ${tm.read_s} s of a ${tm.hold_s} s hold after contact. Pick a taxel on the pad map to see its points, its fit and its load and unload curves.`;
+  const dur = ses.finished && ses.started ? Math.round((new Date(ses.finished) - new Date(ses.started)) / 60000) : null;
+  $("meta").innerHTML = `
+    <div>Sensor<b>${name}</b>${ses.fingers.map(f => f || "?").join(" · ")}</div>
+    <div>Gripper<b>2F-85 ${ses.gripper_serial || ""}</b>slave ID ${ses.gripper_id} · rFR ${ses.force}</div>
+    <div>Collected<b>${(ses.started || "").replace("T", " ")}</b>${dur != null ? dur + " min · " : ""}${D.grips.used} grips used of ${D.grips.total}</div>
+    <div>Firmware<b>${ses.firmware || "?"}</b>TSF on ${ses.tsf_port || "?"}, gripper on ${ses.gripper_port || "?"}</div>`;
+  const filled = [];
+  D.taxels.forEach((pad, p) => pad.forEach((tx, t) => { if (tx.filled) filled.push(`${p}/${t}`); }));
+  const msgs = [];
+  if (filled.length) msgs.push(`No fit for pad/taxel ${filled.join(", ")}: too few points. The calibration file gives them the median parameters of their pad.`);
+  if (D.grips.not_back) msgs.push(`${D.grips.not_back} grip(s) whose counts were not back within 30 counts of the baseline before the time out (kept: their own baseline was taken before them).`);
+  if (D.grips.early) msgs.push(`${D.grips.early} grip(s) left out of the fit: they started while the previous grip's counts were not back, so they read low.`);
+  if (D.grips.outliers) msgs.push(`${D.grips.outliers} point(s) left out of the fit as outliers (hollow red rings on the taxel charts).`);
+  if (ses.outcome === "stopped") msgs.push("The collection was stopped before the end of the plan.");
+  if (msgs.length) { $("warn").hidden = false; $("warn").innerHTML = msgs.join("<br>"); }
+  $("envCap0").textContent = `Finger 0 · ${ses.fingers[0] || ""}`; $("envCap1").textContent = `Finger 1 · ${ses.fingers[1] || ""}`;
+  $("notes").innerHTML = `
+    <li>Force per taxel = grip force ÷ ${nLoaded} loaded taxels on the pad. Grip force from the speed → force table: ${D.force_table.map(r => `${r[0]} → ${r[1].toFixed(1)} N`).join(", ")}.</li>
+    <li>Fit by least squares on every point of the taxel, F1 = 0.14 N, 0 ≤ A ≤ 2000, Cmax ≥ 0, 0.01 ≤ K ≤ 10 000 N. Same values as the calibration .csv and .inc files.</li>
+    <li>After opening, each grip waits at least ${tm.wait_min_s ?? 2} s, then until every loaded taxel is back within 30 counts of its baseline and falling less than 15 counts/s, at most ${tm.wait_max_s ?? 5} s.</li>
+    <li>Left out of the fit: grips without contact, and grips that started while the previous grip's counts were not back. Then, per taxel, points further than 4 robust standard deviations from a first fit; the taxel is fitted again without them. All are listed in <code>grips.csv</code> and <code>points.csv</code>.</li>
+    <li>Rebuild this report from the raw files with <code>static_signal_calibrator.py --rebuild &lt;folder&gt;</code>.</li>`;
+}
+
+/* ---- pad map ---- */
+function buildPad() {
+  const pad = $("pad"); pad.innerHTML = "";
+  for (let t = 0; t < 28; t++) { const b = document.createElement("button"); b.className = "cell"; b.id = "c" + t; b.setAttribute("aria-label", "Taxel " + t); b.innerHTML = `<canvas></canvas><span class="tx">${t}</span><span class="dv"></span>`; b.onclick = () => { S.t = t; draw(); }; pad.appendChild(b); }
+}
+function drawPad() {
+  $("padTitle").textContent = `Finger ${S.pad} pad`;
+  $("padFoot").textContent = S.cell === "force" ? `Each cell: the taxel's points (grey) and its fit (line), 0–${XMAX} N × 0–${YMAX} counts.` : `Each cell: load (blue) and unload (orange) at the lowest, middle and highest speed, −0.5 to ${TMAX} s × 0–${YMAX} counts.`;
+  for (let t = 0; t < 28; t++) {
+    const cell = $("c" + t), tx = D.taxels[S.pad][t], f = tx.fit; cell.setAttribute("aria-pressed", String(t === S.t)); cell.classList.toggle("filled", tx.filled);
+    const { ctx, w, h } = fitCanvas(cell.querySelector("canvas")), L = 4, T = 16, W = w - 8, H = h - 20;
+    if (S.cell === "force") {
+      const X = v => L + v / XMAX * W, Y = v => T + H - Math.max(0, v) / YMAX * H;
+      ctx.fillStyle = css("--fg3"); ctx.globalAlpha = .55; for (const p of tx.points) ctx.fillRect(X(p[0]) - 1, Y(p[1]) - 1, 2, 2); ctx.globalAlpha = 1;
+      if (f) { ctx.strokeStyle = css("--load"); ctx.lineWidth = 1.5; ctx.beginPath(); for (let k = 0; k <= 40; k++) { const F = XMAX * k / 40; k ? ctx.lineTo(X(F), Y(model(f, F))) : ctx.moveTo(X(F), Y(model(f, F))); } ctx.stroke(); }
+    } else {
+      const X = v => L + (v + D.hys_before) / (TMAX + D.hys_before) * W, Y = v => T + H - Math.max(0, v) / YMAX * H;
+      const sp = Object.keys(tx.speeds).map(Number); const pick = sp.length ? [sp[0], sp[sp.length >> 1], sp[sp.length - 1]] : [];
+      for (const s of pick) { const xy = curveXY(tx, s); if (!xy) continue;
+        for (const [a, b2, col] of [[-1, tm.hold_s, "--load"], [tm.hold_s, 1e9, "--unload"]]) { ctx.strokeStyle = shade(css(col), s); ctx.lineWidth = 1.2; ctx.beginPath(); let first = true; for (const [x, v] of xy) { if (x < a || x > b2) continue; first ? ctx.moveTo(X(x), Y(v)) : ctx.lineTo(X(x), Y(v)); first = false; } ctx.stroke(); } }
+    }
+    const r = residualOf(tx); cell.querySelector(".dv").textContent = r == null ? "" : Math.round(r * 100) + " %";
+  }
+}
+
+/* ---- selected taxel ---- */
+function drawTaxel() {
+  const t = S.t, tx = D.taxels[S.pad][t], f = tx.fit;
+  $("tTitle").textContent = `Taxel ${t} · finger ${S.pad}`;
+  const pos = ses.socks === "line" ? `loaded by line L${t >> 2}` : "loaded by the full-pad socks";
+  $("tSub").textContent = `Row ${t >> 2}, column ${t & 3} · ${pos} · ${tx.points.length} points${tx.filled ? " · no fit, pad median used in the calibration file" : ""}`;
+  let { ctx, w, h } = fitCanvas($("cf")); let b = { L: 56, T: 10, W: w - 70, H: h - 50 };
+  let A = axes(ctx, b, 0, XMAX, YMAX, "Force per loaded taxel (N)", "Count at end of hold");
+  if (f) { ctx.fillStyle = css("--grid"); ctx.globalAlpha = .6; ctx.fillRect(A.X(0), b.T, A.X(f.f_min) - A.X(0), b.H); ctx.globalAlpha = 1; }
+  if (f) { ctx.beginPath(); for (let k = 0; k <= 160; k++) { const F = XMAX * k / 160; k ? ctx.lineTo(A.X(F), A.Y(model(f, F))) : ctx.moveTo(A.X(F), A.Y(model(f, F))); }
+    ctx.strokeStyle = css("--fit"); ctx.lineWidth = 1.8; ctx.setLineDash(tx.filled ? [6, 4] : []); ctx.stroke(); ctx.setLineDash([]); }
+  for (const p of tx.points) { ctx.beginPath(); ctx.arc(A.X(p[0]), A.Y(p[1]), 3.6, 0, 7);
+    if (p[3]) { ctx.strokeStyle = "#d2463c"; ctx.lineWidth = 1.6; ctx.stroke(); }
+    else { ctx.fillStyle = shade(css("--load"), p[2]); ctx.strokeStyle = css("--panel"); ctx.lineWidth = 1; ctx.fill(); ctx.stroke(); } }
+  $("cfLeg").innerHTML = `<span><i class="dot" style="background:${shade(css("--load"), 0)}"></i><i class="dot" style="background:${shade(css("--load"), 255)}"></i>Grips, light = rSP ${speeds[0]}, dark = rSP ${speeds[speeds.length - 1]}</span><span><i style="background:var(--fit)"></i>Fitted formula</span><span><i class="band" style="background:var(--grid)"></i>Below f_min, extrapolated</span>` + (tx.points.some(p => p[3]) ? `<span><i class="dot" style="background:transparent;border:1.6px solid #d2463c"></i>Outlier, left out of the fit</span>` : "");
+  $("fitRow").innerHTML = f ? `<tr><td class="n">${fmt(f.A)}</td><td class="n">${fmt(f.Cmax)}</td><td class="n">${fmt(f.K, 3)}</td><td class="n">${fmt(f.f_min, 2)}</td><td class="n">${fmt(f.f_max, 2)}</td><td class="n">${fmt(f.rms)}</td><td class="n">${tx.points.length}${f.n_out ? ` (${f.n_out} left out)` : ""}</td></tr>` : `<tr><td colspan="7">No fit</td></tr>`;
+
+  ({ ctx, w, h } = fitCanvas($("ct"))); b = { L: 56, T: 10, W: w - 70, H: h - 50 };
+  let ymax = 0; for (const s in tx.speeds) for (const v of tx.speeds[s].curve) ymax = Math.max(ymax, v);
+  ymax = Math.max(100, Math.ceil(ymax * 1.1 / 100) * 100);
+  A = axes(ctx, b, -D.hys_before, TMAX, ymax, "Time from contact (s)", "Count above baseline");
+  ctx.strokeStyle = css("--fg3"); ctx.setLineDash([4, 3]); for (const x of [tm.hold_s, tm.hold_s + 1]) { ctx.beginPath(); ctx.moveTo(Math.round(A.X(x)) + .5, b.T); ctx.lineTo(Math.round(A.X(x)) + .5, b.T + b.H); ctx.stroke(); } ctx.setLineDash([]);
+  ctx.fillStyle = css("--fg3"); ctx.font = "11px " + css("--f-body"); ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.fillText("open", A.X(tm.hold_s) + 4, b.T + 2); ctx.fillText("+1 s", A.X(tm.hold_s + 1) + 4, b.T + 2);
+  for (const s of speeds) { const xy = curveXY(tx, s); if (!xy) continue;
+    for (const [a, b2, col] of [[-1, tm.hold_s, "--load"], [tm.hold_s, 1e9, "--unload"]]) { ctx.strokeStyle = shade(css(col), s); ctx.lineWidth = 1.6; ctx.beginPath(); let first = true; for (const [x, v] of xy) { if (x < a || x > b2 || x > TMAX) continue; first ? ctx.moveTo(A.X(x), A.Y(Math.max(0, v))) : ctx.lineTo(A.X(x), A.Y(Math.max(0, v))); first = false; } ctx.stroke(); } }
+  $("ctLeg").innerHTML = `<span><i style="background:var(--load)"></i>Load</span><span><i style="background:var(--unload)"></i>Unload</span><span style="color:var(--fg3)">One curve per speed, light = rSP ${speeds[0]}, dark = rSP ${speeds[speeds.length - 1]}</span>`;
+  $("hysBody").innerHTML = speeds.map(s => { const v = tx.speeds[s]; if (!v) return `<tr><td>${s}</td><td colspan="6" style="color:var(--fg3)">no grip</td></tr>`;
+    return `<tr><td class="n" style="text-align:left">${s}</td><td class="n">${fmt(fOf(s) / nLoaded)}</td><td class="n">${fmt(v.hold, 0)}</td><td class="n">${fmt(v.after_02, 0)}</td><td class="n">${fmt(v.after_1, 0)}</td><td class="n">${v.residual == null ? "—" : Math.round(v.residual * 100) + " %"}</td><td class="n">${v.back30 == null ? "—" : v.back30.toFixed(1) + " s"}</td></tr>`; }).join("");
+}
+
+/* ---- pad-wide ---- */
+function drawEnv() {
+  for (const pad of [0, 1]) {
+    const { ctx, w, h } = fitCanvas($("env" + pad)), b = { L: 56, T: 10, W: w - 70, H: h - 50 };
+    const fits = D.taxels[pad].map(t => t.fit).filter(Boolean); if (!fits.length) continue;
+    const fmin = Math.min(...fits.map(f => f.f_min)), fmax = Math.max(...fits.map(f => f.f_max));
+    ctx.fillStyle = css("--grid"); ctx.globalAlpha = .6; ctx.fillRect(b.L, b.T, fmin / XMAX * b.W, b.H); ctx.globalAlpha = 1;
+    const A = axes(ctx, b, 0, XMAX, YMAX, "Force per taxel (N)", "Count");
+    const rows = []; for (let k = 0; k <= 120; k++) { const F = fmax * k / 120, v = fits.map(f => model(f, F)).sort((a, c) => a - c); rows.push({ F, v }); }
+    const q = (v, x) => v[Math.round(x * (v.length - 1))];
+    const band = (lo, hi, al) => { ctx.beginPath(); rows.forEach((r, i) => i ? ctx.lineTo(A.X(r.F), A.Y(q(r.v, hi))) : ctx.moveTo(A.X(r.F), A.Y(q(r.v, hi)))); for (let i = rows.length - 1; i >= 0; i--) ctx.lineTo(A.X(rows[i].F), A.Y(q(rows[i].v, lo))); ctx.closePath(); ctx.fillStyle = css("--load"); ctx.globalAlpha = al; ctx.fill(); ctx.globalAlpha = 1; };
+    band(0, 1, .16); band(.1, .9, .36);
+    ctx.strokeStyle = css("--fg3"); ctx.lineWidth = .8; ctx.globalAlpha = .6;
+    for (const f of fits) { ctx.beginPath(); rows.forEach((r, i) => i ? ctx.lineTo(A.X(r.F), A.Y(model(f, r.F))) : ctx.moveTo(A.X(r.F), A.Y(model(f, r.F)))); ctx.stroke(); }
+    ctx.globalAlpha = 1; ctx.strokeStyle = css("--fit"); ctx.lineWidth = 2.2; ctx.beginPath(); rows.forEach((r, i) => i ? ctx.lineTo(A.X(r.F), A.Y(q(r.v, .5))) : ctx.moveTo(A.X(r.F), A.Y(q(r.v, .5)))); ctx.stroke();
+  }
+}
+function drawRes() {
+  for (const pad of [0, 1]) $("res" + pad).innerHTML = D.taxels[pad].map((tx, t) => { const r0 = residualOf(tx); if (r0 == null) return `<div style="background:var(--grid);color:var(--fg3)">T${t}<b>—</b></div>`; const r = r0 * 100, u = Math.min(1, Math.max(0, (r - 5) / 25)); return `<div style="background:hsl(${150 - 140 * u} ${55 + 20 * u}% ${62 + 2 * u}%)" title="Taxel ${t}: ${r.toFixed(1)} % left 1 s after opening">T${t}<b>${Math.round(r)} %</b></div>`; }).join("");
+}
+
+function seg(id, key, parse) { document.querySelectorAll(`#${id} button`).forEach(b => b.onclick = () => { S[key] = parse(b.dataset.v); document.querySelectorAll(`#${id} button`).forEach(x => x.setAttribute("aria-pressed", String(x === b))); draw(); }); }
+seg("padSeg", "pad", v => +v); seg("cellSeg", "cell", v => v);
+function draw() { drawPad(); drawTaxel(); drawEnv(); drawRes(); }
+header(); buildPad(); draw();
+window.addEventListener("resize", draw);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+</script>
+</body>
+</html>

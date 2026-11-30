@@ -52,7 +52,7 @@ jobs:
       - name: Unit tests
         run: |
           python -m pip install pytest
-          python -m pytest sensor_quickstart/tests -v
+          python -m pytest sensor_quickstart/tests sensor_quickstart/calibration/static_signal_calibrator/tests -v
 
   # bootloader_host.py against a simulated hub (tsf/firmware/tests): no
   # hardware, hidapi or pyserial needed.
