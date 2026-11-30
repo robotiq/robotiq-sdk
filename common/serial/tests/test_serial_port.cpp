@@ -88,6 +88,12 @@ TEST(SerialPort, OpeningAMissingPortNamesIt)
       ThrowsMessage<SerialError>(StrEq("no serial port named '" + kMissingPort + "' (is the device connected?)")));
 }
 
+TEST(SerialPort, DrainRaisesOnAPortNeverOpened)
+{
+   SerialPort port;
+   EXPECT_THAT([&] { (void)port.drain(10ms); }, ThrowsMessage<SerialError>(HasSubstr("draining the serial port")));
+}
+
 TEST(SerialPort, CloseIsSafeOnAPortNeverOpened)
 {
    SerialPort port;
@@ -160,6 +166,42 @@ TEST_F(PtySerialPort, ReadWaitsForBytesThatHaveNotArrivedYet)
    }
 }
 
+TEST_F(PtySerialPort, ReadCollectsChunksThatArriveWhileItWaits)
+{
+   // Unlike ReadWaitsForBytesThatHaveNotArrivedYet, read() polls before the
+   // first chunk, so a stale readable flag would fail the dry read between
+   // chunks.
+   for(int round = 0; round < 16; ++round)
+   {
+      std::thread peer([this] {
+         std::this_thread::sleep_for(5ms);
+         EXPECT_TRUE(_peer.send({0x09, 0x03}));
+         std::this_thread::sleep_for(5ms);
+         EXPECT_TRUE(_peer.send({0x06, 0x11}));
+      });
+      std::vector<uint8_t> frame;
+      EXPECT_NO_THROW(frame = read(4, 10s));
+      peer.join();
+
+      ASSERT_THAT(frame, ElementsAre(0x09, 0x03, 0x06, 0x11));
+   }
+}
+
+TEST_F(PtySerialPort, OpeningAnOpenPortReopensIt)
+{
+   _port.open(_peer.slavePath(), 115200);
+   ASSERT_TRUE(_peer.send({0xAA}));
+
+   EXPECT_THAT(read(1, 10s), ElementsAre(0xAA));
+}
+
+TEST_F(PtySerialPort, AFailedReopenLeavesThePortClosed)
+{
+   EXPECT_THROW(_port.open(kMissingPort, 115200), SerialError);
+
+   EXPECT_THROW((void)_port.drain(10s), SerialError);
+}
+
 TEST_F(PtySerialPort, ReadReturnsWhatArrivedByItsTimeout)
 {
    const auto start = std::chrono::steady_clock::now();
@@ -181,6 +223,21 @@ TEST_F(PtySerialPort, ReadRaisesWhenThePeerHangsUp)
    EXPECT_THAT([&] { (void)read(64, 500ms); },
                ThrowsMessage<SerialError>(
                   AnyOf(HasSubstr("waiting for serial input"), HasSubstr("reading from the serial port"))));
+}
+
+TEST_F(PtySerialPort, ReadRaisesWhenThePeerHangsUpAfterAChunk)
+{
+   ASSERT_TRUE(_peer.send({0x09, 0x03}));
+   ASSERT_THAT(read(1, 10s), ElementsAre(0x09));
+   // The pause lets read() take 0x03 and wait before the hang-up; it raises
+   // whichever comes first.
+   std::thread peer([this] {
+      std::this_thread::sleep_for(20ms);
+      _peer.hangUp();
+   });
+
+   EXPECT_THROW((void)read(4, 10s), SerialError);
+   peer.join();
 }
 
 TEST_F(PtySerialPort, ReadSomeReturnsWhatIsBufferedWithoutWaitingForTheFullCount)
