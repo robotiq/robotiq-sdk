@@ -374,7 +374,7 @@ curve towards them. Leave them out in three steps:
 3. Fit the curve again to the points that are left.
 
 <p align="center">
-  <img src="images/fit-outliers.png" width="900" alt="Finger 1 taxel 13: first fit, gap of each point to it, the ±4σ limit of 60 counts, 9 points left out and the final fit">
+  <img src="images/fit-outliers.png" width="900" alt="Finger 0 taxel 13: first fit, gap of each point to it, the ±4σ limit of 60 counts, 9 points left out and the final fit">
 </p>
 
 Example of a taxel fitted on one-line data:
@@ -461,9 +461,9 @@ Spread σ between taxels, before → after calibration:
 
 | Method | Below 5 N per taxel | Above 5 N per taxel |
 | --- | --- | --- |
-| M1 | 30 % → 17 %: reduced a little | 13 % → 21 %: increased |
-| M2 | 30 % → 9 %: reduced well | 13 % → 18 %: increased |
-| M3 | 30 % → 23 %: reduced a little | 13 % → 1 %: reduced well |
+| M1 | 30 % → 18 %: reduced a little | 13 % → 22 %: increased |
+| M2 | 30 % → 10 %: reduced well | 13 % → 19 %: increased |
+| M3 | 30 % → 22 %: reduced a little | 13 % → 1 %: reduced well |
 
 Each method reduces the spread for the loading it was calibrated with, and only
 M3 covers most of the measurement range of the TSF.
