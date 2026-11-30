@@ -29,10 +29,12 @@ if(GRIPPERS_BUILD_FAKE)
     fake_gripper_fixture.hpp
     fake_gripper_fixture.cpp
     gripper_test_helpers.hpp
+    gripper_test_helpers.cpp
     test_gripper.cpp
     test_wait_for_exchange.cpp
     test_fake_gripper_server.cpp
     test_make_fake_gripper.cpp
+    test_control.cpp
   )
 endif()
 target_link_libraries(grippers_tests PRIVATE

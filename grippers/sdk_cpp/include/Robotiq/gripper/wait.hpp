@@ -24,7 +24,13 @@ inline std::chrono::steady_clock::time_point deadlineAfter(std::chrono::millisec
 {
    using namespace std::chrono;
    constexpr auto longest = duration_cast<milliseconds>(steady_clock::duration::max()) / 2;
-   return steady_clock::now() + std::min(timeout, longest);
+   return steady_clock::now() + std::clamp(timeout, milliseconds::zero(), longest);
+}
+
+inline std::chrono::milliseconds remainingUntil(std::chrono::steady_clock::time_point deadline)
+{
+   const auto now = std::chrono::steady_clock::now();
+   return deadline > now ? std::chrono::ceil<std::chrono::milliseconds>(deadline - now) : std::chrono::milliseconds(0);
 }
 
 template <typename Predicate>
@@ -37,10 +43,7 @@ std::optional<StampedExchange> waitForExchangeAfter(const Gripper& gripper,
    uint64_t desired = afterCount + 1;
    while(true)
    {
-      const auto now = std::chrono::steady_clock::now();
-      const auto remaining =
-         deadline > now ? std::chrono::ceil<std::chrono::milliseconds>(deadline - now) : std::chrono::milliseconds(0);
-      std::optional<StampedExchange> exchange = gripper.waitForExchangeCount(desired, remaining);
+      std::optional<StampedExchange> exchange = gripper.waitForExchangeCount(desired, remainingUntil(deadline));
       if(!exchange || predicate(std::as_const(*exchange)))
       {
          return exchange;

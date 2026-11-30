@@ -18,6 +18,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 
 #include <Robotiq/gripper/command.hpp>
@@ -43,7 +44,10 @@ public:
 
    //! Pin the reported status regardless of the command — a gripper stuck in
    //! some state, e.g. never finishing its activation.
-   std::optional<GripperStatus> pinnedStatus;
+   void pinStatus(const GripperStatus& status);
+
+   //! Back to the status the model computes from the command.
+   void unpinStatus();
 
    void setActivated();
    void setFault(GripperFault fault);
@@ -63,11 +67,36 @@ public:
    //! thread and the caller gets there first decides what activate() sees.
    void setActivationHighButIncomplete();
 
+   //! An object sits between the fingers at \p position: a motion asked to
+   //! close past it stops there and reports DetectedWhileClosing.
+   void setObjectAt(uint8_t position);
+
+   //! Something blocks the fingers at \p position on their way open: a motion
+   //! asked to open past it stops there and reports DetectedWhileOpening.
+   void setOpeningBlockedAt(uint8_t position);
+
+   //! The fingers never stop: every motion keeps reporting Moving, from
+   //! wherever they were. Overrides setObjectAt() and setOpeningBlockedAt().
+   void setNeverArrives();
+
    void read(uint16_t address, uint16_t quantity, uint16_t* out) const override;
    void write(uint16_t address, uint16_t quantity, const uint16_t* values) override;
 
 protected:
    GripperStatus processCommand(const GripperCommand& command, const GripperStatus& currentStatus) override;
+
+private:
+   std::optional<GripperStatus> pinnedStatus() const;
+   GripperStatus withObstacles(const GripperStatus& modelled, const GripperStatus& currentStatus) const;
+
+   static constexpr int kNoObstacle = -1;
+
+   std::atomic<int> _objectAt{kNoObstacle};
+   std::atomic<int> _openingBlockedAt{kNoObstacle};
+   std::atomic<bool> _neverArrives{false};
+
+   mutable std::mutex _pinMutex;
+   std::optional<GripperStatus> _pinnedStatus;
 };
 
 //! An instrumented model and the Modbus server in front of it, as one object,

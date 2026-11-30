@@ -35,8 +35,6 @@ namespace Robotiq::test {
 namespace {
 namespace mc = Robotiq::detail::modbus_constants;
 
-constexpr std::chrono::seconds kWait{2};
-
 GripperCommand activateCommand()
 {
    GripperCommand command;
@@ -330,7 +328,7 @@ TEST(TestGripperPlatform, activate_waits_on_the_grippers_own_platform)
    GripperStatus stuck;
    fake::setActivated(stuck, true);
    fake::setActivationState(stuck, ActivationState::InProgress);
-   fakeServer.model.pinnedStatus = stuck;
+   fakeServer.model.pinStatus(stuck);
    const auto platform = std::make_shared<InstrumentedPlatform>();
    Gripper gripper(std::make_unique<fake::GripperSerial>(fakeServer.server),
                    kSlaveAddress,
@@ -492,7 +490,7 @@ TEST(TestGripperActivateFailure, times_out_when_activation_never_completes)
    GripperStatus stuck;
    fake::setActivated(stuck, true);
    fake::setActivationState(stuck, ActivationState::InProgress);
-   fakeServer.model.pinnedStatus = stuck;
+   fakeServer.model.pinStatus(stuck);
    Gripper gripper(std::make_unique<fake::GripperSerial>(fakeServer.server),
                    kSlaveAddress,
                    kFastPeriod,
