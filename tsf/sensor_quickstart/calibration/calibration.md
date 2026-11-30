@@ -367,9 +367,10 @@ curve towards them. Leave them out in three steps:
 
 1. Fit the curve to all the points.
 2. Measure the gap between each point and this first curve. Take the median
-   of the gaps (in absolute value) and multiply it by 1.4826: this gives σ, a
-   standard deviation that the few far points cannot inflate. Leave out the
-   points more than 4σ from the curve.
+   distance of the gaps to their median and multiply it by 1.4826: this gives
+   σ, a standard deviation that the few far points cannot inflate. Use at
+   least 5 counts, so that a near-perfect fit does not leave out good points.
+   Leave out the points more than 4σ from the curve.
 3. Fit the curve again to the points that are left.
 
 <p align="center">
@@ -399,7 +400,7 @@ def fit(F, c):
 # F: force per loaded taxel (N), c: taxel counts, one entry per grip (numpy arrays)
 Cmax, K = fit(F, c)                                   # 1. first fit, all points
 gap = c - response(F, Cmax, K)                        # 2. gap of each point
-sigma = 1.4826 * np.median(np.abs(gap - np.median(gap)))
+sigma = max(5, 1.4826 * np.median(np.abs(gap - np.median(gap))))
 keep = np.abs(gap) <= 4 * sigma
 Cmax, K = fit(F[keep], c[keep])                       # 3. fit again, kept points
 ```
