@@ -32,12 +32,14 @@
 // Based on Robotiq Tactile Sensor UI.
 
 #include "RobotiqTactileSensor.h"
+#include <cassert>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <exception>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 #include <Robotiq/common/serial_error.hpp>
 #include <Robotiq/common/serial_port.hpp>
@@ -265,19 +267,16 @@ static void parseSensors(UsbPacket *packet, Fingers *fingers)
 RobotiqTactileSensor::RobotiqTactileSensor(const char* portName,
                                            void (*dataCallback)(const Fingers&),
                                            unsigned int period_ms)
-    : m_running(false)
-    , m_connected(false)
-    , m_readThreadId(std::thread::id())
+    : m_readThreadId(std::thread::id())
     , m_dataCallback(dataCallback)
     , m_period(0)
     , m_portName(portName)
     , m_receiveBuffer(1024)
-    , m_portLost(false)
     , m_dataRate(0)
     , m_calculatingBaseline(false)
-    , m_versionReady(false)
+    , m_state(State::Closed)
     , m_versionRequested(false)
-    , m_collecting(false)
+    , m_versionReady(false)
 {
     // The start command carries the period in one byte, where 0 stops.
     if (period_ms < 1 || period_ms > 255)
@@ -299,11 +298,7 @@ RobotiqTactileSensor::RobotiqTactileSensor(const char* portName,
     }
     m_port = std::move(port);
 
-    m_connected = true;
-    m_running = true;
-    m_collecting = true;
-
-    // Start data collection thread
+    m_state = State::Collecting;
     m_thread = std::thread(&RobotiqTactileSensor::threadLoop, this);
 }
 
@@ -315,24 +310,28 @@ RobotiqTactileSensor::~RobotiqTactileSensor()
         std::terminate();
     }
 
-    // Signal thread to stop
-    m_running = false;
-
-    // Wait for thread to finish
+    stop();
     if (m_thread.joinable())
         m_thread.join();
 }
 
 bool RobotiqTactileSensor::isConnected() const
 {
-    return m_connected;
+    std::unique_lock<std::mutex> lk(m_mutex);
+    return isConnected(lk);
+}
+
+bool RobotiqTactileSensor::isConnected(const std::unique_lock<std::mutex>& lock) const
+{
+    assert(lock.owns_lock() && lock.mutex() == &m_mutex);
+    (void)lock;
+    return m_state == State::Collecting || m_state == State::Stopped;
 }
 
 const char* RobotiqTactileSensor::getLastError() const
 {
-    if (m_portLost)
-        return m_portError.c_str();
-    return m_lastError.c_str();
+    std::lock_guard<std::mutex> lk(m_mutex);
+    return m_state == State::Lost ? m_lossCause.c_str() : m_lastError.c_str();
 }
 
 uint64_t RobotiqTactileSensor::getDataRate() const
@@ -342,35 +341,46 @@ uint64_t RobotiqTactileSensor::getDataRate() const
 
 void RobotiqTactileSensor::stop()
 {
-    m_running = false;
+    {
+        std::lock_guard<std::mutex> lk(m_mutex);
+        if (m_state != State::Collecting)
+            return;
+        m_state = State::Stopped;
+    }
+    m_stateChanged.notify_all();
 }
 
 void RobotiqTactileSensor::start()
 {
     if (onReadThread())
     {
-        if (m_running)
-            return;
+        {
+            std::lock_guard<std::mutex> lk(m_mutex);
+            if (m_state == State::Collecting)
+                return;
+        }
         // After stop(): ends collection, through threadLoop(), as the
         // thread cannot join itself.
         throw std::logic_error("start() called from the data callback after stop()");
     }
 
-    if (m_running || !m_connected)
-        return;
-
+    {
+        std::lock_guard<std::mutex> lk(m_mutex);
+        if (m_state != State::Stopped)
+            return;
+    }
     // The old thread's stop command goes out before the new start command.
-    // It can lose the sensor meanwhile.
+    // It can lose the sensor meanwhile (#65); untested, as a pty cannot
+    // time the loss to that command.
     if (m_thread.joinable())
         m_thread.join();
-    if (!m_connected)
-        return;
     {
-        std::lock_guard<std::mutex> lk(m_versionMutex);
-        m_collecting = true;
+        std::lock_guard<std::mutex> lk(m_mutex);
+        if (m_state != State::Stopped)
+            return;
+        m_state = State::Collecting;
         m_versionRequested = false;
     }
-    m_running = true;
     m_thread = std::thread(&RobotiqTactileSensor::threadLoop, this);
 }
 
@@ -379,28 +389,26 @@ bool RobotiqTactileSensor::getFirmwareVersion(std::string& version, unsigned int
     // Only the read thread delivers the reply.
     if (onReadThread())
         throw std::logic_error("getFirmwareVersion() called from the data callback");
-    if (!m_connected)
+    std::unique_lock<std::mutex> lk(m_mutex);
+    if (!isConnected(lk))
     {
         m_lastError = "Cannot query firmware version: sensor not connected";
         return false;
     }
-
-    if (!m_running)
+    if (m_state == State::Stopped)
     {
         m_lastError = "Cannot query firmware version: data collection is stopped";
         return false;
     }
-
-    std::unique_lock<std::mutex> lk(m_versionMutex);
 
     m_versionReady = false;
     m_versionError.clear();
     m_firmwareVersion.clear();
     m_versionRequested = true;
 
-    if (!m_versionCv.wait_for(lk,
-                              std::chrono::milliseconds(timeout_ms),
-                              [this] { return m_versionReady || !m_versionError.empty() || !m_collecting; }))
+    if (!m_stateChanged.wait_for(lk, std::chrono::milliseconds(timeout_ms), [this] {
+            return m_versionReady || !m_versionError.empty() || m_state != State::Collecting;
+        }))
     {
         m_lastError = "Timeout waiting for firmware version reply";
         return false;
@@ -416,15 +424,29 @@ bool RobotiqTactileSensor::getFirmwareVersion(std::string& version, unsigned int
     return false;
 }
 
+void RobotiqTactileSensor::setLastError(const std::string& error)
+{
+    std::lock_guard<std::mutex> lk(m_mutex);
+    m_lastError = error;
+}
+
 bool RobotiqTactileSensor::findBaseline(Fingers& baseline)
 {
     // Only the read thread delivers the samples.
     if (onReadThread())
         throw std::logic_error("findBaseline() called from the data callback");
-    if (!m_connected)
     {
-        m_lastError = "Cannot calculate baseline: sensor not connected";
-        return false;
+        std::unique_lock<std::mutex> lk(m_mutex);
+        if (!isConnected(lk))
+        {
+            m_lastError = "Cannot calculate baseline: sensor not connected";
+            return false;
+        }
+        if (m_state == State::Stopped)
+        {
+            m_lastError = "Cannot calculate baseline: data collection is stopped";
+            return false;
+        }
     }
 
     // Initialize baseline to zero
@@ -464,10 +486,10 @@ bool RobotiqTactileSensor::findBaseline(Fingers& baseline)
         }
 
         // Check if still connected
-        if (!m_connected)
+        if (!isConnected())
         {
             m_calculatingBaseline = false;
-            m_lastError = "Connection lost during baseline calculation";
+            setLastError("Connection lost during baseline calculation");
             return false;
         }
 
@@ -480,7 +502,7 @@ bool RobotiqTactileSensor::findBaseline(Fingers& baseline)
             snprintf(errBuf, sizeof(errBuf),
                     "Timeout during baseline calculation (collected %zu/1000 samples)",
                     sampleCount);
-            m_lastError = errBuf;
+            setLastError(errBuf);
             return false;
         }
     }
@@ -547,11 +569,10 @@ void RobotiqTactileSensor::threadLoop()
     }
 
     {
-        std::lock_guard<std::mutex> lk(m_versionMutex);
-        m_collecting = false;
+        std::lock_guard<std::mutex> lk(m_mutex);
         m_versionRequested = false;
     }
-    m_versionCv.notify_all();
+    m_stateChanged.notify_all();
     // A later thread may reuse the id.
     m_readThreadId = std::thread::id();
 }
@@ -573,14 +594,13 @@ void RobotiqTactileSensor::endCollection(const std::string& cause)
 {
     // Closed so a re-plugged sensor gets its name back.
     m_port->close();
-    if (!m_portLost)
-    {
-        m_portError = cause;
-        m_portLost = true;
-    }
     m_dataRate = 0;
-    m_connected = false;
-    m_running = false;
+    std::lock_guard<std::mutex> lk(m_mutex);
+    if (m_state != State::Lost)
+    {
+        m_lossCause = cause;
+        m_state = State::Lost;
+    }
 }
 
 void RobotiqTactileSensor::collectData()
@@ -602,9 +622,16 @@ void RobotiqTactileSensor::collectData()
         throw Robotiq::common::SerialError("the sensor did not take the start command");
 
     uint8_t* buffer = reinterpret_cast<uint8_t*>(m_receiveBuffer.data());
-    while (m_running)
+    while (true)
     {
-        if (m_versionRequested.exchange(false))
+        bool versionRequested = false;
+        {
+            std::lock_guard<std::mutex> lk(m_mutex);
+            if (m_state != State::Collecting)
+                break;
+            std::swap(versionRequested, m_versionRequested);
+        }
+        if (versionRequested)
             sendVersionRequest();
 
         int64_t available = static_cast<int64_t>(m_port->readSome(
@@ -632,13 +659,13 @@ void RobotiqTactileSensor::collectData()
                 if (recv.command == USB_COMMAND_GET_VERSION)
                 {
                     {
-                        std::lock_guard<std::mutex> lk(m_versionMutex);
+                        std::lock_guard<std::mutex> lk(m_mutex);
                         m_firmwareVersion.assign(
                             reinterpret_cast<const char *>(recv.data),
                             recv.data_length);
                         m_versionReady = true;
                     }
-                    m_versionCv.notify_all();
+                    m_stateChanged.notify_all();
                     continue;
                 }
 
@@ -701,8 +728,8 @@ void RobotiqTactileSensor::sendVersionRequest()
     if (usbSend(*m_port, USB_COMMAND_GET_VERSION))
         return;
     {
-        std::lock_guard<std::mutex> lk(m_versionMutex);
+        std::lock_guard<std::mutex> lk(m_mutex);
         m_versionError = "Failed to send GET_VERSION command";
     }
-    m_versionCv.notify_all();
+    m_stateChanged.notify_all();
 }

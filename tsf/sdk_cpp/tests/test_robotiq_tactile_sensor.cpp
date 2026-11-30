@@ -343,6 +343,16 @@ TEST_F(TactileSensorOverPty, AFirmwareVersionQueryNeedsCollectionRunning)
     EXPECT_STREQ(m_sdk->getLastError(), "Cannot query firmware version: data collection is stopped");
 }
 
+TEST_F(TactileSensorOverPty, FindBaselineNeedsCollectionRunning)
+{
+    connect();
+    m_sdk->stop();
+
+    Fingers baseline = {};
+    EXPECT_FALSE(m_sdk->findBaseline(baseline));
+    EXPECT_STREQ(m_sdk->getLastError(), "Cannot calculate baseline: data collection is stopped");
+}
+
 TEST_F(TactileSensorOverPty, AFirmwareVersionQueryTimesOutWithoutAReply)
 {
     connect();
