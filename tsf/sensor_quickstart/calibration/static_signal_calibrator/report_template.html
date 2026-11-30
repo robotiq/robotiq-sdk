@@ -109,7 +109,7 @@ code { font-family: var(--f-mono); font-size: .92em; }
       <div class="chart"><canvas id="cf"></canvas></div>
       <div class="legend" id="cfLeg"></div>
       <div class="tbl"><table>
-        <thead><tr><th class="n">A</th><th class="n">Cmax</th><th class="n">K (N)</th><th class="n">f_min (N)</th><th class="n">f_max (N)</th><th class="n">rms (counts)</th><th class="n">Points</th></tr></thead>
+        <thead><tr><th class="n">Cmax</th><th class="n">K (N)</th><th class="n">f_min (N)</th><th class="n">f_max (N)</th><th class="n">rms (counts)</th><th class="n">Points</th></tr></thead>
         <tbody id="fitRow"></tbody>
       </table></div>
 
@@ -126,7 +126,7 @@ code { font-family: var(--f-mono); font-size: .92em; }
 
   <section class="panel" aria-label="Fitted curves">
     <h2>Fitted curves of all taxels</h2>
-    <div class="sub">count = A(1 − e<sup>−F/0.14</sup>) + Cmax·F / (F + K) for each taxel, drawn from 0 N. Shaded: below the lowest measured force, extrapolated.</div>
+    <div class="sub">count = Cmax·F / (F + K) for each taxel, drawn from 0 N. Shaded: below the lowest measured force, extrapolated.</div>
     <div class="two">
       <div><div class="cap" style="margin-bottom:4px" id="envCap0">Finger 0</div><div class="chart short"><canvas id="env0"></canvas></div></div>
       <div><div class="cap" style="margin-bottom:4px" id="envCap1">Finger 1</div><div class="chart short"><canvas id="env1"></canvas></div></div>
@@ -155,7 +155,7 @@ code { font-family: var(--f-mono); font-size: .92em; }
 <script>
 const D = /*__REPORT_DATA__*/null;
 const $ = id => document.getElementById(id), css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const F1 = 0.14, model = (f, F) => F <= 0 ? 0 : f.A * (1 - Math.exp(-F / F1)) + f.Cmax * F / (F + f.K);
+const model = (f, F) => F <= 0 ? 0 : f.Cmax * F / (F + f.K);
 const S = { pad: 0, t: 0, cell: "force" };
 const ses = D.session, tm = D.timing, speeds = D.force_table.map(r => r[0]);
 const fOf = s => { const r = D.force_table.find(x => x[0] === s); return r ? r[1] : NaN; };
@@ -216,7 +216,7 @@ function header() {
   $("envCap0").textContent = `Finger 0 · ${ses.fingers[0] || ""}`; $("envCap1").textContent = `Finger 1 · ${ses.fingers[1] || ""}`;
   $("notes").innerHTML = `
     <li>Force per taxel = grip force ÷ ${nLoaded} loaded taxels on the pad. Grip force from the speed → force table: ${D.force_table.map(r => `${r[0]} → ${r[1].toFixed(1)} N`).join(", ")}.</li>
-    <li>Fit by least squares on every point of the taxel, F1 = 0.14 N, 0 ≤ A ≤ 2000, Cmax ≥ 0, 0.01 ≤ K ≤ 10 000 N. Same values as the calibration .csv and .inc files.</li>
+    <li>Fit by least squares on every point of the taxel, Cmax ≥ 0, 0.01 ≤ K ≤ 10 000 N. Same values as the calibration .csv and .inc files.</li>
     <li>After opening, each grip waits at least ${tm.wait_min_s ?? 2} s, then until every loaded taxel is back within 30 counts of its baseline and falling less than 15 counts/s, at most ${tm.wait_max_s ?? 5} s.</li>
     <li>Left out of the fit: grips without contact, and grips that started while the previous grip's counts were not back. Then, per taxel, points further than 4 robust standard deviations from a first fit; the taxel is fitted again without them. All are listed in <code>grips.csv</code> and <code>points.csv</code>.</li>
     <li>Rebuild this report from the raw files with <code>static_signal_calibrator.py --rebuild &lt;folder&gt;</code>.</li>`;
@@ -262,7 +262,7 @@ function drawTaxel() {
     if (p[3]) { ctx.strokeStyle = "#d2463c"; ctx.lineWidth = 1.6; ctx.stroke(); }
     else { ctx.fillStyle = shade(css("--load"), p[2]); ctx.strokeStyle = css("--panel"); ctx.lineWidth = 1; ctx.fill(); ctx.stroke(); } }
   $("cfLeg").innerHTML = `<span><i class="dot" style="background:${shade(css("--load"), 0)}"></i><i class="dot" style="background:${shade(css("--load"), 255)}"></i>Grips, light = rSP ${speeds[0]}, dark = rSP ${speeds[speeds.length - 1]}</span><span><i style="background:var(--fit)"></i>Fitted formula</span><span><i class="band" style="background:var(--grid)"></i>Below f_min, extrapolated</span>` + (tx.points.some(p => p[3]) ? `<span><i class="dot" style="background:transparent;border:1.6px solid #d2463c"></i>Outlier, left out of the fit</span>` : "");
-  $("fitRow").innerHTML = f ? `<tr><td class="n">${fmt(f.A)}</td><td class="n">${fmt(f.Cmax)}</td><td class="n">${fmt(f.K, 3)}</td><td class="n">${fmt(f.f_min, 2)}</td><td class="n">${fmt(f.f_max, 2)}</td><td class="n">${fmt(f.rms)}</td><td class="n">${tx.points.length}${f.n_out ? ` (${f.n_out} left out)` : ""}</td></tr>` : `<tr><td colspan="7">No fit</td></tr>`;
+  $("fitRow").innerHTML = f ? `<tr><td class="n">${fmt(f.Cmax)}</td><td class="n">${fmt(f.K, 3)}</td><td class="n">${fmt(f.f_min, 2)}</td><td class="n">${fmt(f.f_max, 2)}</td><td class="n">${fmt(f.rms)}</td><td class="n">${tx.points.length}${f.n_out ? ` (${f.n_out} left out)` : ""}</td></tr>` : `<tr><td colspan="6">No fit</td></tr>`;
 
   ({ ctx, w, h } = fitCanvas($("ct"))); b = { L: 56, T: 10, W: w - 70, H: h - 50 };
   let ymax = 0; for (const s in tx.speeds) for (const v of tx.speeds[s].curve) ymax = Math.max(ymax, v);

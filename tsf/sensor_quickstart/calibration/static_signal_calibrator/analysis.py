@@ -6,10 +6,12 @@ Pure logic and file I/O, no device: the calibrator calls it after each grip and
 at the end, and `static_signal_calibrator.py --rebuild <folder>` calls it on a folder of raw
 files, so a session can be analysed again without the gripper.
 
-Model, per taxel (calibration.md, section 2.1, and the controller's
-tactile_calibration.hpp):
+Model, per taxel (calibration.md, section 2.1):
 
-    counts = A * (1 - exp(-F / F1)) + Cmax * F / (F + K)
+    counts = Cmax * F / (F + K)
+
+The controller's tactile_calibration.hpp also has a contact term A; the
+calibration files keep its column, always 0.
 
 F is the force on the taxel: the grip force (from the speed -> force table)
 shared evenly by the taxels the socks load on that pad.
@@ -26,20 +28,14 @@ import numpy as np
 
 TAXELS = 28
 PADS = 2
-F1 = 0.14                     # N, contact-step force scale, the same for every taxel
 FORCE_PARAM = 1               # rFR, standard for this test
 SPEEDS = list(range(0, 251, 25))   # rSP 0, 25, ..., 250
 OPEN_SPEED = 255              # opening speed: fast, the opening is not measured
 LINES = 7
 
-# Fit bounds, as in the Python fits behind the calibration documentation
-A_MAX = 2000.0
+# Fit bounds, as in calibration.md 2.8
 K_MIN, K_MAX = 0.01, 10000.0
 MIN_POINTS = 6
-# The contact step A is done by 3·F1 (0.42 N). Without a point below this force
-# nothing measures it, and a free A turns into a jump at 0 N that the sensor does
-# not have: A is then 0, and the curve rises smoothly from 0 (calibration.md 2.8).
-A_FIT_BELOW_N = 0.5
 
 # Event timing (s), calibration.md 2.4. After the open command the next grip
 # waits at least wait_min_s, then until the counts are back (settled()), at
@@ -158,69 +154,44 @@ def load_force_profile(name: str, folder=PROFILE_DIR) -> ForceTable:
 
 # ---------------------------------------------------------------- model ---
 
-def model(A, Cmax, K, F):
+def model(Cmax, K, F):
     F = np.asarray(F, dtype=float)
-    return A * (1 - np.exp(-F / F1)) + Cmax * F / (F + K)
+    return Cmax * F / (F + K)
 
 
 def fit_taxel(F, y) -> Optional[dict]:
-    """Least squares fit of the model, F1 fixed, 0 <= A <= A_MAX, Cmax >= 0,
-    K_MIN <= K <= K_MAX.
+    """Least squares fit of the model, Cmax >= 0, K_MIN <= K <= K_MAX.
 
-    For a given K the model is linear in A and Cmax, so each K is a bounded
-    2x2 least squares (the unconstrained solution, or the best one with a
-    parameter on a bound). K is searched on a log grid, then refined by golden
-    section around the best grid point. None with fewer than MIN_POINTS.
-    A is fitted only with a point below A_FIT_BELOW_N, otherwise A = 0.
+    For a given K the model is linear in Cmax, so each K has a closed-form
+    best Cmax. K is searched on a log grid, then refined by golden section
+    around the best grid point. None with fewer than MIN_POINTS.
     """
     F = np.asarray(F, dtype=float)
     y = np.asarray(y, dtype=float)
     if len(F) < MIN_POINTS:
         return None
-    # without low-force points: g = 0 leaves A out, the model is Cmax·F/(F+K)
-    g = 1 - np.exp(-F / F1) if F.min() < A_FIT_BELOW_N else np.zeros_like(F)
-    gg, gy = g @ g, g @ y
 
     def solve(K):
         h = F / (F + K)
-        hh, gh, hy = h @ h, g @ h, h @ y
-        cands = []
-        det = gg * hh - gh * gh
-        if det > 1e-12:
-            cands.append(((gy * hh - hy * gh) / det, (hy * gg - gy * gh) / det))
-        if hh > 0:
-            cands.append((0.0, hy / hh))
-            if gg > 0:
-                cands.append((A_MAX, (hy - A_MAX * gh) / hh))
-        if gg > 0:
-            cands.append((min(A_MAX, max(0.0, gy / gg)), 0.0))
-        best = None
-        for A, C in cands:
-            if not (-1e-9 <= A <= A_MAX + 1e-9 and C >= -1e-9):
-                continue
-            A = min(A_MAX, max(0.0, A))
-            C = max(0.0, C)
-            r = A * g + C * h - y
-            sse = float(r @ r)
-            if best is None or sse < best[3]:
-                best = (A, C, K, sse)
-        return best
+        hh = h @ h
+        C = max(0.0, (h @ y) / hh) if hh > 0 else 0.0
+        r = C * h - y
+        return C, K, float(r @ r)
 
     grid = np.logspace(math.log10(K_MIN), math.log10(K_MAX), 151)
     sols = [solve(K) for K in grid]
-    i = int(np.argmin([s[3] for s in sols]))
+    i = int(np.argmin([s[2] for s in sols]))
     lo, hi = math.log(grid[max(0, i - 1)]), math.log(grid[min(len(grid) - 1, i + 1)])
     r = (math.sqrt(5) - 1) / 2
     for _ in range(40):
         x1, x2 = hi - r * (hi - lo), lo + r * (hi - lo)
-        if solve(math.exp(x1))[3] < solve(math.exp(x2))[3]:
+        if solve(math.exp(x1))[2] < solve(math.exp(x2))[2]:
             hi = x2
         else:
             lo = x1
     s = solve(math.exp((lo + hi) / 2))
-    best = s if s[3] < sols[i][3] else sols[i]
-    A, C, K, sse = best
-    return {"A": A, "Cmax": C, "K": K, "rms": math.sqrt(sse / len(F)), "n": int(len(F)),
+    C, K, sse = s if s[2] < sols[i][2] else sols[i]
+    return {"Cmax": C, "K": K, "rms": math.sqrt(sse / len(F)), "n": int(len(F)),
             "f_min": float(F.min()), "f_max": float(F.max())}
 
 
@@ -418,7 +389,7 @@ def fit_all(results: List[GripResult]):
         f = fit_taxel(a[:, 0], a[:, 1])
         if f is None:
             continue
-        res = a[:, 1] - model(f["A"], f["Cmax"], f["K"], a[:, 0])
+        res = a[:, 1] - model(f["Cmax"], f["K"], a[:, 0])
         sigma = max(OUTLIER_FLOOR, 1.4826 * float(np.median(np.abs(res - np.median(res)))))
         keep = np.abs(res) <= OUTLIER_SIGMAS * sigma
         if not keep.all() and keep.sum() >= MIN_POINTS:
@@ -439,7 +410,7 @@ def complete_fits(fits):
         ok = [f for f in out[pad] if f]
         if not ok:
             continue
-        med = {k: float(np.median([f[k] for f in ok])) for k in ("A", "Cmax", "K", "f_min", "f_max")}
+        med = {k: float(np.median([f[k] for f in ok])) for k in ("Cmax", "K", "f_min", "f_max")}
         for tx in range(TAXELS):
             if out[pad][tx] is None:
                 out[pad][tx] = {**med, "rms": math.nan, "n": 0, "filled": True}
@@ -454,14 +425,15 @@ def slug(text: str) -> str:
 
 
 def write_calibration_csv(path, sensor: str, fits):
-    """The file the controller reads with loadSensorCalibration()."""
+    """The file the controller reads with loadSensorCalibration(). Its A
+    column (contact term of the controller's model) is always 0."""
     with open(path, "w", newline="") as fh:
         fh.write(f"# serial: {sensor}\n")
         fh.write("pad,taxel,A,Cmax,K,f_min,f_max\n")
         for pad in range(PADS):
             for tx in range(TAXELS):
                 f = fits[pad][tx]
-                fh.write(f"{pad},{tx},{f['A']:.4f},{f['Cmax']:.4f},{f['K']:.6f},{f['f_min']:.4f},{f['f_max']:.4f}\n")
+                fh.write(f"{pad},{tx},0.0000,{f['Cmax']:.4f},{f['K']:.6f},{f['f_min']:.4f},{f['f_max']:.4f}\n")
 
 
 def write_inc(path, sensor: str, fingers: List[str], fits, note: str):
@@ -478,7 +450,7 @@ def write_inc(path, sensor: str, fingers: List[str], fits, note: str):
         f"// Pad 0 = finger {fingers[0] or '?'}, pad 1 = {fingers[1] or '?'}.",
         "// Taxel index = row * 4 + column. Columns: A, Cmax, K, f_min (N), f_max (N).",
         "//",
-        "//     counts = A * (1 - exp(-F / F1)) + Cmax * F / (F + K),  F1 = 0.14 N",
+        "//     counts = Cmax * F / (F + K)    (A, the contact term, is always 0)",
         "",
         f"const SensorCalibration {name}{{",
         f'   "{sensor}",',
@@ -488,7 +460,7 @@ def write_inc(path, sensor: str, fingers: List[str], fits, note: str):
         lines.append("      {{")
         for tx in range(TAXELS):
             f = fits[pad][tx]
-            lines.append(f"         {{{f['A']:.1f}, {f['Cmax']:.1f}, {f['K']:.3f}, {f['f_min']:.3f}, {f['f_max']:.3f}}},")
+            lines.append(f"         {{0.0, {f['Cmax']:.1f}, {f['K']:.3f}, {f['f_min']:.3f}, {f['f_max']:.3f}}},")
         lines.append("      }}," if pad == 0 else "      }},")
     lines += ["   }}", "};", ""]
     Path(path).write_text("\n".join(lines))

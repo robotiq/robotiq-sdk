@@ -50,17 +50,13 @@ A taxel typically has a hyperbolic response to a static force. The response
 can be modelled by the following equation:
 
 $$
-c(F) = A\left(1 - e^{-F/F_1}\right) + C_{max}\,\frac{F}{F + K}
+c(F) = C_{max}\,\frac{F}{F + K}
 $$
 
-- **Term 1, contact:** A·(1 − e^(−F/F₁)). The first light touch closes air gaps
-  in the sensor material. It changes the count quickly, then stops once the air
-  gaps are closed. The step is 63 % done at F₁ and 95 % done at 3·F₁ ≈ 0.42 N.
-- **Term 2, compression:** Cₘₐₓ·F / (F + K). Once in contact, more force
-  squeezes the dielectric elastomer of the sensor. The elastomer stiffens as it is
-  squeezed, so each newton closes the gap less than the one before. A
-  hyperbola has exactly that shape: it starts as a line of slope Cₘₐₓ/K,
-  reaches half its ceiling at F = K, and tends to Cₘₐₓ.
+More force squeezes the dielectric elastomer of the sensor. The elastomer
+stiffens as it is squeezed, so each newton changes the count less than the one
+before. A hyperbola has that shape: it starts as a line of slope Cₘₐₓ/K,
+reaches half its ceiling at F = K, and tends to Cₘₐₓ.
 
 Where:
 
@@ -68,10 +64,26 @@ Where:
 | --- | --- |
 | F | Force on the taxel, in N |
 | c(F) | Taxel reading minus its at-rest baseline, in counts |
-| A | Height of the contact step, in counts (fitted per taxel) |
-| F₁ | Force scale of the contact step, ≈ 0.14 N; a constant of the sensor type, shared by all taxels |
-| Cₘₐₓ | Ceiling of the compression term, in counts (fitted per taxel); A + Cₘₐₓ is the highest reading the taxel can give |
-| K | Half-force of the compression, in N (fitted per taxel); a small K rises fast and saturates early |
+| Cₘₐₓ | Ceiling of the response, in counts (fitted per taxel): the highest reading the taxel can give |
+| K | Half-force, in N (fitted per taxel); a small K rises fast and saturates early |
+
+This is an empirical model, not one derived from the sensor physics. It was
+chosen on a taxel-by-taxel indentation of one TSF pad with a force gauge
+(28 taxels, each loaded from 0 to about 70 N), and checked on full-pad loads
+from a production test bench.
+
+The model is static: it gives one count per force. It does not capture:
+
+- **hysteresis:** for the same force, loading and unloading give different
+  counts;
+- **relaxation:** at constant force the count keeps creeping (see
+  [section 2.4](#24-read-the-count-at-a-given-grip-force))
+
+Below the lowest calibrated force, the curve runs from 0 counts at 0 N to the
+lowest point: it still gives a useful estimate, but a less precise one (see
+[section 2.10](#210-comparison-of-calibration-methods)). Above the highest
+calibrated force, the curve goes beyond the data and should not be trusted.
+
 
 The sensitivity range of the sensor is roughly 0 to 50 N:
 
@@ -346,17 +358,8 @@ Each grip gives one calibration point per loaded taxel:
   loaded taxels on the pad (4 for a line);
 - **c**, the taxel count at the end of the hold, minus its at-rest baseline.
 
-Fit the static response model to the points of each taxel by least squares,
-with F₁ fixed at 0.14 N and A, Cₘₐₓ and K free (bounds: 0 ≤ A ≤ 2000,
-Cₘₐₓ ≥ 0, 0.01 N ≤ K ≤ 10 000 N). Each taxel gets its own A, Cₘₐₓ and K.
-Fit A only when there are points below 0.5 N. Otherwise nothing measures the
-contact step, and a free A becomes a jump at 0 N: set A = 0, so the curve rises
-smoothly from 0. With line indentation the lowest point is about 4 N, so A is
-always 0.
-
-<p align="center">
-  <img src="images/fit-a-zero.png" width="480" alt="One-line points of finger 2 taxel 0: with A free the curve jumps by 294 counts at 0 N, with A = 0 it rises smoothly from 0">
-</p>
+Fit the static response model to the points of each taxel by least squares
+(bounds: Cₘₐₓ ≥ 0, 0.01 N ≤ K ≤ 10 000 N). Each taxel gets its own Cₘₐₓ and K.
 
 A few grips can read far from the others at the same force, and they pull the
 curve towards them. Leave them out in three steps:
@@ -384,27 +387,20 @@ A minimal fit in Python:
 import numpy as np
 from scipy.optimize import curve_fit
 
-F1 = 0.14  # N, shared by all taxels
-
-def response(F, A, Cmax, K):
-    return A * (1 - np.exp(-F / F1)) + Cmax * F / (F + K)
+def response(F, Cmax, K):
+    return Cmax * F / (F + K)
 
 def fit(F, c):
-    if F.min() < 0.5:   # points on the contact step: fit A
-        (A, Cmax, K), _ = curve_fit(response, F, c, p0=[50, 1200, 6],
-                                    bounds=([0, 0, 0.01], [2000, np.inf, 1e4]))
-    else:               # no point on it: A = 0
-        A = 0.0
-        (Cmax, K), _ = curve_fit(lambda F, Cmax, K: response(F, 0, Cmax, K), F, c,
-                                 p0=[1200, 6], bounds=([0, 0.01], [np.inf, 1e4]))
-    return A, Cmax, K
+    (Cmax, K), _ = curve_fit(response, F, c, p0=[1200, 6],
+                             bounds=([0, 0.01], [np.inf, 1e4]))
+    return Cmax, K
 
 # F: force per loaded taxel (N), c: taxel counts, one entry per grip (numpy arrays)
-A, Cmax, K = fit(F, c)                                # 1. first fit, all points
-gap = c - response(F, A, Cmax, K)                     # 2. gap of each point
+Cmax, K = fit(F, c)                                   # 1. first fit, all points
+gap = c - response(F, Cmax, K)                        # 2. gap of each point
 sigma = 1.4826 * np.median(np.abs(gap - np.median(gap)))
 keep = np.abs(gap) <= 4 * sigma
-A, Cmax, K = fit(F[keep], c[keep])                    # 3. fit again, kept points
+Cmax, K = fit(F[keep], c[keep])                       # 3. fit again, kept points
 ```
 
 ### 2.9 Convert the taxel response to a standard response
@@ -415,13 +411,7 @@ baseline:
 
 1. **Count → newtons, with the fitted formula of the taxel:**
 
-   $$F = K\,\frac{c - A}{A + C_{max} - c} \qquad (A \le c < A + C_{max})$$
-
-   With A = 0, it simplifies to F = K · c / (Cₘₐₓ − c).
-
-   For counts below A (forces under about 0.42 N, in the contact step), solve
-   c(F) = c numerically, for example by bisection. The formula always
-   increases with F, so there is a single solution.
+   $$F = K\,\frac{c}{C_{max} - c} \qquad (0 \le c < C_{max})$$
 
 2. **Newtons → standard count, with the same formula for every taxel:**
 

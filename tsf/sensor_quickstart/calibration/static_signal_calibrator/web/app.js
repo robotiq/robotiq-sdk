@@ -89,7 +89,7 @@ function axes(ctx, box, xMax, yMax, xl, yl, opts = {}) {
   if (xl) ctx.fillText(xl, L + W / 2, T + H + 18);
   if (yl) { ctx.save(); ctx.translate(11, T + H / 2); ctx.rotate(-Math.PI / 2); ctx.textBaseline = "middle"; ctx.fillText(yl, 0, 0); ctx.restore(); }
 }
-const model = (f, F) => F <= 0 ? 0 : f.A * (1 - Math.exp(-F / 0.14)) + f.Cmax * F / (F + f.K);
+const model = (f, F) => F <= 0 ? 0 : f.Cmax * F / (F + f.K);
 
 /* -------------------------------------------------------------- setup --- */
 function cfgFromForm() {
@@ -302,7 +302,7 @@ function drawCountTime() {
   $("ctSub").textContent = grip ? `grip ${grip.index + 1} · ${posName(grip.position)} · rSP ${grip.speed} · count above the grip's baseline` : "last grip · count above the grip's baseline";
 }
 
-function fitQuick(pts) {          // A = 0 hyperbola, live preview only; the real fit runs at the end
+function fitQuick(pts) {          // live preview only; the real fit runs at the end
   if (pts.length < 4) return null; let best = null;
   for (let k = 0; k <= 60; k++) { const K = Math.pow(10, -0.5 + 2.6 * k / 60); let hh = 0, hy = 0; for (const p of pts) { const h = p.F / (p.F + K); hh += h * h; hy += h * p.c; } const C = hy / hh; let e = 0; for (const p of pts) { const d = C * p.F / (p.F + K) - p.c; e += d * d; } if (!best || e < best.e) best = { K, C, e }; }
   return best;
@@ -422,7 +422,7 @@ function drawMaps() {
   for (const pad of [0, 1]) $("map" + pad).innerHTML = S.fits[pad].map((f, t) => {
     if (!f) return `<div style="background:#333">T${t}<b>–</b></div>`;
     const v = f[key], u = v == null || hi === lo ? 0 : (v - lo) / (hi - lo);
-    return `<div class="${f.filled ? "filled" : ""}" style="background:hsl(${210 - u * 170} 65% ${62 + u * 6}%)" title="Taxel ${t}: A ${f.A.toFixed(0)}, Cmax ${f.Cmax.toFixed(0)}, K ${f.K.toFixed(2)} N, rms ${f.rms == null ? "–" : f.rms.toFixed(1)}${f.filled ? " · no fit, pad median" : ""}">T${t}<b>${v == null ? "–" : key === "K" ? v.toFixed(1) : Math.round(v)}</b></div>`;
+    return `<div class="${f.filled ? "filled" : ""}" style="background:hsl(${210 - u * 170} 65% ${62 + u * 6}%)" title="Taxel ${t}: Cmax ${f.Cmax.toFixed(0)}, K ${f.K.toFixed(2)} N, rms ${f.rms == null ? "–" : f.rms.toFixed(1)}${f.filled ? " · no fit, pad median" : ""}">T${t}<b>${v == null ? "–" : key === "K" ? v.toFixed(1) : Math.round(v)}</b></div>`;
   }).join("");
 }
 
@@ -461,7 +461,7 @@ async function loadSession(name, fresh = true) {
     try {
       const fits = [Array(28).fill(null), Array(28).fill(null)];
       for (const r of parseCsv(await (await fetch(base + encodeURIComponent(s.calibration), { cache: "no-store" })).text()))
-        fits[+r.pad][+r.taxel] = { A: +r.A, Cmax: +r.Cmax, K: +r.K, f_min: +r.f_min, f_max: +r.f_max };
+        fits[+r.pad][+r.taxel] = { Cmax: +r.Cmax, K: +r.K, f_min: +r.f_min, f_max: +r.f_max };
       D.fits = fits;
     } catch (e) { D.fits = null; }
   }
@@ -556,7 +556,7 @@ function drawDataTaxel() {
   const rms = f && kept.length ? Math.sqrt(kept.reduce((a, p) => a + (p.c - model(f, p.F)) ** 2, 0) / kept.length) : null;
   $("dTaxT").textContent = `Finger ${pad}, taxel ${taxel} (row ${taxel >> 2}, column ${taxel & 3})`;
   $("dTaxP").textContent = !f ? "no fit" : f.filled ? "no points: pad median used"
-    : `A ${f.A.toFixed(0)} · Cmax ${f.Cmax.toFixed(0)} · K ${f.K.toFixed(2)} N · rms ${rms == null ? "–" : rms.toFixed(0)} · ${kept.length} kept, ${out.length} left out`;
+    : `Cmax ${f.Cmax.toFixed(0)} · K ${f.K.toFixed(2)} N · rms ${rms == null ? "–" : rms.toFixed(0)} · ${kept.length} kept, ${out.length} left out`;
 }
 $("dSession").onchange = e => loadSession(e.target.value);
 $("dRefresh").onclick = () => loadSessions();

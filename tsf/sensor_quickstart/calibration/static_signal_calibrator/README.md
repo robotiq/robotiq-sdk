@@ -126,7 +126,7 @@ To analyse a session again from its raw files:
 `tsf_calibration_<sensor>.csv` holds the fitted response formula of each of
 the 56 taxels ([calibration.md](../calibration.md), section 2.1):
 
-$$c(F) = A\left(1 - e^{-F/F_1}\right) + C_{max}\,\frac{F}{F + K}, \qquad F_1 = 0.14\ \text{N}$$
+$$c(F) = C_{max}\,\frac{F}{F + K}$$
 
 with c the count minus its at-rest baseline and F the force on the taxel.
 The first line names the sensor, the second is the header, then one row per
@@ -145,16 +145,16 @@ pad,taxel,A,Cmax,K,f_min,f_max
 | --- | --- |
 | `pad` | 0 or 1: the finger, in the order of `session.json` (`fingers`) |
 | `taxel` | 0 to 27, = row × 4 + column (7 rows of 4 columns, the rows are the lines L0 to L6) |
-| `A` | Height of the contact step, in counts. 0 when no point is below 0.5 N, always the case with the line indenter |
-| `Cmax` | Ceiling of the compression term, in counts. A + Cmax is the highest count the taxel can give |
-| `K` | Force at which the compression term reaches half of Cmax, in N |
+| `A` | Always 0. Kept for the controller, whose model has a contact term |
+| `Cmax` | Ceiling of the response, in counts: the highest count the taxel can give |
+| `K` | Force at which the response reaches half of Cmax, in N |
 | `f_min`, `f_max` | Lowest and highest force per taxel among the points used in the fit, in N: the range where the formula is measured. Outside it, the formula is extrapolated |
 
-A taxel with fewer than 6 points left after the fit gets the median A, Cmax,
+A taxel with fewer than 6 points left after the fit gets the median Cmax,
 K, f_min and f_max of its pad's fitted taxels, so the file always has 56 rows.
 The report and the Results tab list these taxels.
 
-To turn a count into a force, invert the formula; with A = 0,
+To turn a count into a force, invert the formula:
 F = K · c / (Cmax − c). Section 2.9 of [calibration.md](../calibration.md)
 then maps the force to the standard count, the same for every taxel.
 

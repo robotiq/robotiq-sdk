@@ -180,7 +180,7 @@ class GripperLink:
 # ----------------------------------------------------------- simulation ---
 
 def _response(p, F):
-    return 0.0 if F <= 0 else p["A"] * (1 - math.exp(-F / 0.14)) + p["Cmax"] * F / (F + p["K"])
+    return 0.0 if F <= 0 else p["Cmax"] * F / (F + p["K"])
 
 
 class SimRig:
@@ -204,7 +204,6 @@ class SimRig:
         corner = lambda t: t in (0, 3, 24, 27)
         edge = lambda t: t >> 2 in (0, 6) or t & 3 in (0, 3)
         self.params = [[{
-            "A": 120 + 120 * rnd.random() if rnd.random() < .15 else 0.0,
             "Cmax": (950 + 380 * rnd.random()) * (.82 if corner(t) else .95 if edge(t) else 1.1),
             "K": 5.5 + 7 * rnd.random(), "tau": .38 + .45 * rnd.random(),
             "base": 2500 + 900 * rnd.random()} for t in range(TAXELS)] for _ in range(PADS)]

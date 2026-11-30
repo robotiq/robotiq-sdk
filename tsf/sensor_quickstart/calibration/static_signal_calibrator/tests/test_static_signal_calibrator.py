@@ -37,13 +37,12 @@ def test_force_table_file_loads():
     assert t(50) - t(0) < 6 and t(150) > t(100) > t(50)
 
 
-@pytest.mark.parametrize("A,Cmax,K,low", [(0, 1200, 8.0, False), (180, 1000, 5.5, True), (0, 900, 12.0, False)])
-def test_fit_recovers_parameters(A, Cmax, K, low):
+@pytest.mark.parametrize("Cmax,K,divisor", [(1200, 8.0, 4), (1000, 5.5, 28), (900, 12.0, 4)])
+def test_fit_recovers_parameters(Cmax, K, divisor):
+    # divisor: loaded taxels per pad, 4 for a line, 28 for the full pad
     rng = np.random.default_rng(1)
-    F = np.repeat([FORCE(s) / 4 for s in an.SPEEDS], 10)
-    if low:        # the contact step is only measured with points below 0.5 N
-        F = np.concatenate([np.repeat([0.1, 0.2, 0.3, 0.45], 5), F])
-    y = an.model(A, Cmax, K, F) * (1 + rng.normal(0, .01, len(F)))
+    F = np.repeat([FORCE(s) / divisor for s in an.SPEEDS], 10)
+    y = an.model(Cmax, K, F) * (1 + rng.normal(0, .01, len(F)))
     f = an.fit_taxel(F, y)
     assert f["Cmax"] == pytest.approx(Cmax, rel=.08)
     assert f["K"] == pytest.approx(K, rel=.12)
@@ -53,17 +52,6 @@ def test_fit_recovers_parameters(A, Cmax, K, low):
 
 def test_fit_needs_enough_points():
     assert an.fit_taxel([1, 2, 3], [10, 20, 30]) is None
-
-
-def test_no_contact_step_without_low_force_points():
-    # line data from 4 N: a free A would put a jump at 0 N; the fit keeps A = 0
-    F = np.repeat([4.15, 4.3, 5.2, 8.1, 9.5, 13.5, 15.6, 20.3, 22.7, 27.4, 31.0], 10)
-    y = an.model(320, 1200, 8.8, F)
-    f = an.fit_taxel(F, y)
-    assert f["A"] == 0
-    at = lambda x: float(an.model(f["A"], f["Cmax"], f["K"], x))
-    assert at(0.2) < 0.25 * at(4.15)          # rises from 0, no step
-    assert f["rms"] < 25
 
 
 def _synthetic_grip(position=2, speed=125, level=800.0):
@@ -106,7 +94,7 @@ def test_extract_flags_no_contact():
 
 
 def test_calibration_files(tmp_path):
-    fits = [[{"A": 0.0, "Cmax": 1000.0 + t, "K": 8.0, "f_min": 3.75, "f_max": 34.4, "rms": 5.0, "n": 110}
+    fits = [[{"Cmax": 1000.0 + t, "K": 8.0, "f_min": 3.75, "f_max": 34.4, "rms": 5.0, "n": 110}
              for t in range(28)] for _ in range(2)]
     fits[1][5] = None
     full, filled = an.complete_fits(fits)
@@ -161,7 +149,7 @@ def test_grip_after_a_time_out_is_left_out():
 
 def test_outlier_points_are_left_out():
     F = np.repeat([FORCE(s) / 4 for s in an.SPEEDS], 10)
-    y = an.model(0, 1100, 8.0, F) + np.random.default_rng(3).normal(0, 6, len(F))
+    y = an.model(1100, 8.0, F) + np.random.default_rng(3).normal(0, 6, len(F))
     y[17] -= 300                                       # one bad point
     res = []
     for i, (f, c) in enumerate(zip(F, y)):
@@ -220,8 +208,8 @@ def test_full_pad_session_on_the_simulator(tmp_path):
     for pad in range(2):
         for t in range(28):
             f, p = runner.fits[pad][t], runner.tsf.params[pad][t]
-            fitted = an.model(f["A"], f["Cmax"], f["K"], F)
-            true = np.array([an.model(p["A"], p["Cmax"], p["K"], x) for x in F]) * 1.0
+            fitted = an.model(f["Cmax"], f["K"], F)
+            true = an.model(p["Cmax"], p["K"], F)
             assert np.all(np.abs(fitted - true) < .12 * true + 25)
     # the session can be analysed again from the raw files alone
     files = rebuild(out)
