@@ -361,3 +361,16 @@ def test_unknown_profile_stops_before_the_session(tmp_path):
         time.sleep(.01)
     assert runner.phase == "error" and "broken" in runner.prompt["text"]
     assert runner.out_dir is None and not (tmp_path / "out").exists()
+
+
+def test_data_path_stays_in_the_data_folder(tmp_path):
+    from static_signal_calibrator import data_path
+    root = tmp_path / "data"
+    (root / "calib_a").mkdir(parents=True)
+    assert data_path(root, "calib_a/report.html") == (root / "calib_a" / "report.html").resolve()
+    outside = [r"..\..\secret.txt", "../secret.txt", r"calib_a\..\..\secret.txt"]
+    if sys.platform == "win32":
+        outside += ["C:/Windows/win.ini", r"C:\Windows\win.ini"]
+    for rel in outside:
+        p = data_path(root, rel)
+        assert p.is_relative_to(root.resolve()) and not p.exists(), rel

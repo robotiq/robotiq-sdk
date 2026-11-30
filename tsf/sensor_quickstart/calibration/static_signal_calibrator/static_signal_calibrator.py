@@ -158,8 +158,7 @@ class Server:
                 # /data/<session>/... serves the saved sessions (reports), the rest the page
                 clean = path.split("?", 1)[0].split("#", 1)[0]
                 if clean.startswith("/data/"):
-                    rel = Path(*[p for p in clean[len("/data/"):].split("/") if p not in ("", ".", "..")])
-                    return str(out_root / rel)
+                    return str(data_path(out_root, clean[len("/data/"):]))
                 return super().translate_path(path)
 
         class HTTPServer(ThreadingHTTPServer):
@@ -178,6 +177,15 @@ class Server:
             if open_browser:
                 webbrowser.open(url)
             await self.broadcast()
+
+
+def data_path(out_root, rel: str) -> Path:
+    """The file a /data/<rel> request serves, inside out_root. A path that
+    leaves out_root (.., or on Windows ..\\ and C:) maps to a file that does
+    not exist, so the request gets a 404."""
+    root = Path(out_root).resolve()
+    target = root.joinpath(*[p for p in rel.split("/") if p not in ("", ".", "..")]).resolve()
+    return target if target.is_relative_to(root) else root / "__outside__"
 
 
 def list_sessions(out_root):
