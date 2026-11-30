@@ -12,4 +12,5 @@ NB_MODULE(_core, m)
    bindStatus(m);
    bindGripper(m);
    bindGripperFactory(m);
+   bindControl(m);
 }

@@ -26,6 +26,7 @@ nanobind_add_module(_core STABLE_ABI NB_STATIC
   src/motion_outcome.cpp
   src/fault_status.cpp
   src/status.cpp
+  src/control.cpp
   src/gripper_factory.cpp
 )
 target_link_libraries(_core PRIVATE Robotiq::grippers)

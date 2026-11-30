@@ -90,8 +90,10 @@ def test_other_errors_are_not_gripper_errors():
 
 def test_every_public_name_of_the_module_is_exported():
     public = {name for name in dir(_core) if not name.startswith("_")}
-    assert public == set(rg.__all__)
+    assert public - {"open", "close"} == set(rg.__all__)
     assert all(hasattr(rg, name) for name in rg.__all__)
+    assert rg.open is _core.open
+    assert rg.close is _core.close
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a pty")
