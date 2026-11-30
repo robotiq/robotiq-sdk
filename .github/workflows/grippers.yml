@@ -276,7 +276,8 @@ jobs:
   # dependency failed; anything but success — failure, cancelled, skipped —
   # fails the gate.
   #
-  #   build-and-test  host build + unit tests on Linux, macOS, Windows
+  #   build-and-test  host build + unit tests on Linux, Windows (macOS: the
+  #                   dev/ aggregate in common.yml)
   #   arm             cortex-m55 cross-compile, then a link against real ThreadX
   #   install         installed package found and linked by a consumer, in the
   #                   freestanding and default profiles
