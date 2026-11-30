@@ -1,0 +1,27 @@
+[build-system]
+requires = ["scikit-build-core>=0.11", "nanobind>=2.2"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "robotiq-grippers"
+dynamic = ["version"]
+description = "Python bindings of the Robotiq grippers SDK"
+requires-python = ">=3.12"
+license = "BSD-3-Clause"
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+cmake.version = ">=3.26"
+wheel.py-api = "cp312"
+wheel.packages = ["robotiq_grippers"]
+
+[tool.scikit-build.metadata.version]
+provider = "scikit_build_core.metadata.regex"
+input = "../../VERSION"
+regex = '(?P<value>\d+\.\d+\.\d+)'
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
