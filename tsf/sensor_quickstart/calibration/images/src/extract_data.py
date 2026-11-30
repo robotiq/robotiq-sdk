@@ -8,7 +8,9 @@ Sources: test sessions of the mechatronics_toolbox (Robotiq internal), all on
 the same sensor (TSF85 TH100054, fingers TP222009 = pad 0 and TP222011 =
 pad 1) and gripper (2F-85 C-61811):
 
-- tsf85_indenter_20261117_085913: indenter test, configs B01 to B11;
+- tsf85_indenter_20261117_085913: indenter test, configs B01 to B11: a jig
+  presses chosen taxels with 4 x 4 mm flat tips (bridged when two pressed
+  taxels are side by side);
 - tsf85_split_sock_20261125_094808: split-sock test, config F1 = all 28
   taxels flat (the full-pad points);
 - tsf85_line_20261126_114458: line test, configs L0 to L6, one row of 4
@@ -26,6 +28,8 @@ Files written:
   loaded taxel and grip;
 - grip_force_points.csv: grip force of every grip at force parameter 0, all
   configs of the three tests;
+- indenter_grips.csv: indenter test, configs B02 to B11, one row per grip
+  with the count of all 56 taxels (the unloaded ones show the load spread);
 - grip_signals_L3_S255_F255_r1.csv: one line-test grip (line 3, speed 255,
   force 255) against time, resampled every 10 ms: probe force and the sum of
   the 4 loaded taxels of each finger minus the open-finger baseline.
@@ -125,6 +129,24 @@ def grip_signals(root):
               list(out), rows)
 
 
+def indenter_grips(root):
+    """Indenter configs B02 to B11 (B01 loads every taxel): grip force and the
+    count of all 56 taxels of each grip, loaded or not."""
+    rows = []
+    for folder in configs(root, INDENTER):
+        meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+        if len(meta["taxels_loaded"]) >= 28:
+            continue
+        for r in grid_rows(folder):
+            row = {"config": meta["config"], "grip": r["name"], "grip_force_N": r["grip_force_N"],
+                   "loaded_taxels": " ".join(str(t) for t in meta["taxels_loaded"])}
+            row.update({f"f{pad}_t{t}": r[f"f{pad}_t{t}_end"] for pad in (0, 1) for t in range(28)})
+            rows.append(row)
+    write_csv("indenter_grips.csv", f"Indenter test {INDENTER}, configs B02-B11, the same taxels loaded on both pads "
+              "by 4 x 4 mm flat tips (bridged when two loaded taxels are side by side).",
+              list(rows[0]), rows)
+
+
 def calibrator_points(session: Path):
     rows = [r for r in csv.DictReader(open(session / "points.csv", newline="")) if r["pad"] == "0" and r["taxel"] == "13"]
     write_csv("calibrator_points_pad0_taxel13.csv", f"Static signal calibrator session {session.name}, pad 0, taxel 13.",
@@ -136,5 +158,6 @@ if __name__ == "__main__":
     calibration_points(root)
     grip_force_points(root)
     grip_signals(root)
+    indenter_grips(root)
     if len(sys.argv) > 2:
         calibrator_points(Path(sys.argv[2]))

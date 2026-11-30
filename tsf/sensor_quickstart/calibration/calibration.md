@@ -114,14 +114,16 @@ dielectric elastomer and the skin of the sensor. A force applied on one taxel
 also raises the count of the surrounding taxels (load spread). A side
 neighbour of a loaded taxel reads up to about 10 % of the loaded taxel's
 count, for 3 to 40 N per loaded taxel. The share is higher at low force
-(about 12 % below 10 N) and lower at high force (about 9 % above 20 N): the
-neighbour's count levels off while the loaded taxel's count keeps rising.
+(about 14 % below 10 N) and lower at high force (about 9.5 % above 20 N):
+the neighbour's count levels off while the loaded taxel's count keeps rising.
 
 Typical load spread to neighbouring taxels, in % of the loaded taxel's count
-(median over 3 to 40 N per loaded taxel):
+(median over 3 to 40 N per loaded taxel). Each loaded taxel was pressed by a
+4 × 4 mm flat indenter tip, centred on the taxel (taxels about 5 × 5 mm,
+5.25 mm apart across the pad and 5.5 mm along it):
 
 <p align="center">
-  <img src="images/load-spread.png" width="760" alt="Typical load spread to neighbouring taxels for a corner, edge and inner loaded taxel">
+  <img src="images/load-spread.png" width="760" alt="Load spread to the neighbours of a loaded corner, edge and inner taxel, drawn to scale with the 4 × 4 mm indenter tip on the loaded taxel">
 </p>
 
 The way you apply the force to set your count-to-force reference has an

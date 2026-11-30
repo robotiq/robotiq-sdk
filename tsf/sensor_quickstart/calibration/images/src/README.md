@@ -14,6 +14,7 @@ python fitted_response_one_line.py
 | Image | Script | Data |
 | --- | --- | --- |
 | fitted-response-one-line.png | fitted_response_one_line.py | calibration_points.csv |
+| load-spread.png | load_spread.py | indenter_grips.csv |
 | grip-force-vs-speed.png | grip_force_vs_speed.py | grip_force_points.csv |
 | grip-timing-v2.png, release-baseline-v2.png | grip_signals.py | grip_signals_L3_S255_F255_r1.csv |
 | fit-outliers.png | fit_outliers.py | calibrator_points_pad0_taxel13.csv |
@@ -29,5 +30,5 @@ each value is measured. The first line of each data file names its source.
 Images without a script: the photos and renders of the socks and indenters
 (from the CAD files in `calibration_accessories/`), the indenter position
 diagrams (`indenter-*.png`), the taxel load maps
-(`taxel-load-with-socks.png`, `taxel-load-without-socks.png`) and
-`load-spread.png`, pasted from earlier internal reports.
+(`taxel-load-with-socks.png`, `taxel-load-without-socks.png`), pasted
+from earlier internal reports.
