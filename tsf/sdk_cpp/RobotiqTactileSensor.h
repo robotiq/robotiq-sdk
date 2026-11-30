@@ -59,8 +59,11 @@ public:
      * @brief Constructor - Opens serial port and starts data collection
      * @param portName Serial port path (e.g., "/dev/ttyACM0" or the udev alias
      *        "/dev/rq_tsf85_0" on Linux, "COM3" on Windows)
-     * @param dataCallback Function pointer called when new sensor data arrives
-     * @param period_ms Sampling period in milliseconds (default: 1ms for 1KHz)
+     * @param dataCallback Function pointer called when new sensor data
+     *        arrives, on the read thread. An exception it throws ends
+     *        collection and disconnects; getLastError() reports it.
+     * @param period_ms Sampling period in milliseconds, 1 to 255 (default:
+     *        1 ms for 1 kHz); outside that range the port is not opened
      */
     RobotiqTactileSensor(const char* portName,
                          void (*dataCallback)(const Fingers&),
@@ -69,7 +72,8 @@ public:
     /**
      * @brief Destructor - Stops thread and closes port
      *
-     * Never call from the data callback, which runs on the thread it joins.
+     * Never call from the data callback, which runs on the thread it joins:
+     * that terminates the program.
      */
     ~RobotiqTactileSensor();
 
@@ -102,14 +106,16 @@ public:
     /**
      * @brief Manually start data collection (after stop)
      *
-     * Never call from the data callback.
+     * Called from the data callback, it does nothing while collecting;
+     * after stop(), it ends collection instead.
      */
     void start();
 
     /**
      * @brief Query the firmware version string from the sensor
      *
-     * Needs data collection running.
+     * Needs data collection running. Called from the data callback, it
+     * ends collection instead.
      *
      * @param version Output parameter receiving the ASCII firmware version
      * @param timeout_ms Maximum time to wait for a reply (default 2000 ms)
@@ -123,6 +129,7 @@ public:
      * This function collects 1000 samples from the sensor and calculates
      * the average value for each taxel. These baseline values are stored
      * in the Fingers structure and can be subtracted from future readings.
+     * Called from the data callback, it ends collection instead.
      *
      * @param baseline Reference to Fingers structure to store baseline values
      * @return true if baseline calculated successfully, false otherwise
@@ -136,7 +143,15 @@ private:
     // Throws Robotiq::common::SerialError when the port fails.
     void collectData();
 
+    // So a sensor left streaming does not fill the next open's input.
+    void sendStopCommand() noexcept;
+
+    // Closes the port and disconnects; the first cause is kept.
+    void endCollection(const std::string& cause);
+
     void sendVersionRequest();
+
+    bool onReadThread() const;
 
     // A Robotiq::common::SerialPort, whose versioned namespace stays out of
     // this header.
@@ -150,12 +165,15 @@ private:
     std::thread m_thread;
     std::atomic<bool> m_running;
     std::atomic<bool> m_connected;
+    // Set by threadLoop() itself: start() may still be assigning m_thread.
+    std::atomic<std::thread::id> m_readThreadId;
 
     // Callback
     void (*m_dataCallback)(const Fingers&);
 
     // Configuration
-    unsigned int m_period_ms;
+    // As the start command sends it; set once checked.
+    uint8_t m_period;
     std::string m_portName;
 
     // Buffers
