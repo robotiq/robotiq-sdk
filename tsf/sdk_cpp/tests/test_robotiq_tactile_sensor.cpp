@@ -66,11 +66,35 @@ void throwOnSample(const Fingers&)
     throw std::runtime_error("the callback failed");
 }
 
+void throwAnythingOnSample(const Fingers&)
+{
+    throw 42;
+}
+
 std::atomic<RobotiqTactileSensor*> g_sensorToRestart(nullptr);
 
-void restartOnSample(const Fingers&)
+void startOnSample(const Fingers& fingers)
 {
     g_sensorToRestart.load()->start();
+    onSample(fingers);
+}
+
+void stopThenStartOnSample(const Fingers&)
+{
+    g_sensorToRestart.load()->stop();
+    g_sensorToRestart.load()->start();
+}
+
+void queryVersionOnSample(const Fingers&)
+{
+    std::string version;
+    (void)g_sensorToRestart.load()->getFirmwareVersion(version);
+}
+
+void findBaselineOnSample(const Fingers&)
+{
+    Fingers baseline = {};
+    (void)g_sensorToRestart.load()->findBaseline(baseline);
 }
 
 template <typename Condition>
@@ -155,6 +179,11 @@ TEST_F(TactileSensorOverPty, StartsAndStopsStreaming)
     EXPECT_EQ(stopFrame.get(), autosend(0));
 }
 
+TEST_F(TactileSensorOverPty, AcceptsTheLongestPeriodTheStartCommandCarries)
+{
+    connect(255);
+}
+
 TEST_F(TactileSensorOverPty, DeliversSamples)
 {
     connect();
@@ -165,25 +194,74 @@ TEST_F(TactileSensorOverPty, DeliversSamples)
     EXPECT_EQ(g_temperature, 0x0123);
 }
 
-TEST_F(TactileSensorOverPty, AnExceptionFromTheCallbackEndsCollection)
+TEST_F(TactileSensorOverPty, AnExceptionFromTheCallbackEndsCollectionAndStopsTheSensor)
 {
     connect(1, throwOnSample);
+    std::future<std::vector<uint8_t> > stopFrame = hubReceiveAsync(5);
 
     ASSERT_TRUE(m_hub.send(temperature(1)));
 
+    EXPECT_EQ(stopFrame.get(), autosend(0));
     EXPECT_TRUE(waitFor([this] { return !m_sdk->isConnected(); }));
     EXPECT_STREQ(m_sdk->getLastError(), "Data collection stopped: the callback failed");
 }
 
-TEST_F(TactileSensorOverPty, StartFromTheCallbackEndsCollection)
+TEST_F(TactileSensorOverPty, ANonStandardExceptionFromTheCallbackEndsCollectionAndStopsTheSensor)
 {
-    connect(1, restartOnSample);
+    connect(1, throwAnythingOnSample);
+    std::future<std::vector<uint8_t> > stopFrame = hubReceiveAsync(5);
+
+    ASSERT_TRUE(m_hub.send(temperature(1)));
+
+    EXPECT_EQ(stopFrame.get(), autosend(0));
+    EXPECT_TRUE(waitFor([this] { return !m_sdk->isConnected(); }));
+    EXPECT_STREQ(m_sdk->getLastError(), "Data collection stopped: unknown exception");
+}
+
+TEST_F(TactileSensorOverPty, StartFromTheCallbackWhileCollectingDoesNothing)
+{
+    connect(1, startOnSample);
+    g_sensorToRestart = m_sdk.get();
+
+    ASSERT_TRUE(m_hub.send(temperature(1)));
+    ASSERT_TRUE(m_hub.send(temperature(2)));
+
+    // The second sample proves collection outlived the first start().
+    EXPECT_TRUE(waitFor([] { return g_samples == 2; }));
+    EXPECT_TRUE(m_sdk->isConnected()) << m_sdk->getLastError();
+}
+
+TEST_F(TactileSensorOverPty, StartFromTheCallbackAfterStopEndsCollection)
+{
+    connect(1, stopThenStartOnSample);
     g_sensorToRestart = m_sdk.get();
 
     ASSERT_TRUE(m_hub.send(temperature(1)));
 
     EXPECT_TRUE(waitFor([this] { return !m_sdk->isConnected(); }));
-    EXPECT_STREQ(m_sdk->getLastError(), "Data collection stopped: start() called from the data callback");
+    EXPECT_STREQ(m_sdk->getLastError(), "Data collection stopped: start() called from the data callback after stop()");
+}
+
+TEST_F(TactileSensorOverPty, AFirmwareVersionQueryFromTheCallbackEndsCollection)
+{
+    connect(1, queryVersionOnSample);
+    g_sensorToRestart = m_sdk.get();
+
+    ASSERT_TRUE(m_hub.send(temperature(1)));
+
+    EXPECT_TRUE(waitFor([this] { return !m_sdk->isConnected(); }));
+    EXPECT_STREQ(m_sdk->getLastError(), "Data collection stopped: getFirmwareVersion() called from the data callback");
+}
+
+TEST_F(TactileSensorOverPty, FindBaselineFromTheCallbackEndsCollection)
+{
+    connect(1, findBaselineOnSample);
+    g_sensorToRestart = m_sdk.get();
+
+    ASSERT_TRUE(m_hub.send(temperature(1)));
+
+    EXPECT_TRUE(waitFor([this] { return !m_sdk->isConnected(); }));
+    EXPECT_STREQ(m_sdk->getLastError(), "Data collection stopped: findBaseline() called from the data callback");
 }
 
 TEST_F(TactileSensorOverPty, ReadsTheFirmwareVersion)

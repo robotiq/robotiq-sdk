@@ -106,14 +106,16 @@ public:
     /**
      * @brief Manually start data collection (after stop)
      *
-     * Called from the data callback, it ends collection instead.
+     * Called from the data callback, it does nothing while collecting;
+     * after stop(), it ends collection instead.
      */
     void start();
 
     /**
      * @brief Query the firmware version string from the sensor
      *
-     * Needs data collection running.
+     * Needs data collection running. Called from the data callback, it
+     * ends collection instead.
      *
      * @param version Output parameter receiving the ASCII firmware version
      * @param timeout_ms Maximum time to wait for a reply (default 2000 ms)
@@ -127,6 +129,7 @@ public:
      * This function collects 1000 samples from the sensor and calculates
      * the average value for each taxel. These baseline values are stored
      * in the Fingers structure and can be subtracted from future readings.
+     * Called from the data callback, it ends collection instead.
      *
      * @param baseline Reference to Fingers structure to store baseline values
      * @return true if baseline calculated successfully, false otherwise
@@ -139,6 +142,9 @@ private:
 
     // Throws Robotiq::common::SerialError when the port fails.
     void collectData();
+
+    // So a sensor left streaming does not fill the next open's input.
+    void sendStopCommand() noexcept;
 
     // Closes the port and disconnects; the first cause is kept.
     void endCollection(const std::string& cause);
@@ -166,7 +172,8 @@ private:
     void (*m_dataCallback)(const Fingers&);
 
     // Configuration
-    unsigned int m_period_ms;
+    // As the start command sends it; set once checked.
+    uint8_t m_period;
     std::string m_portName;
 
     // Buffers

@@ -46,10 +46,10 @@ public:
 
    // Block until the bytes written have left; false when the timeout passed
    // first. It bounds the driver's output queue, not the final tcdrain().
-   // On Windows it only checks the port is open: write() already waited,
-   // within its timeout, for the driver to take the bytes, and
-   // FlushFileBuffers() would wait for a stalled device without bound. A
-   // zero timeout never times out.
+   // On Windows it only checks the port is open, without waiting for the
+   // wire: write() already waited, within its timeout, for the driver to
+   // take the bytes, and FlushFileBuffers() would wait for a stalled device
+   // without bound. A zero timeout never times out.
    [[nodiscard]] bool drain(std::chrono::milliseconds timeout);
 
 private:

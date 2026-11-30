@@ -101,6 +101,15 @@ TEST(WaitForEmptyQueue, GivesUpOnAStuckQueueAtTheDeadlineInShortSleeps)
    EXPECT_LE(clock.longestSleep(), detail::kMaxDrainPoll);
 }
 
+TEST(WaitForEmptyQueue, CapsTheLastSleepAtTheDeadline)
+{
+   FakeDrainClock clock;
+
+   // 4 bytes' time does not divide 50 ms: an uncapped last sleep overshoots.
+   EXPECT_FALSE(waitForEmptyQueue(clock, [] { return 4; }, 50ms));
+   EXPECT_EQ(clock.slept(), 50ms);
+}
+
 TEST(WaitForEmptyQueue, ReturnsOnceTheQueueEmpties)
 {
    FakeDrainClock clock;
