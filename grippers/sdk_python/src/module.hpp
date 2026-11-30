@@ -8,3 +8,6 @@ void bindExceptions(nb::module_& m);
 void bindActivationResult(nb::module_& m);
 void bindConnectionState(nb::module_& m);
 void bindConnectionConfig(nb::module_& m);
+void bindDeviceProfile(nb::module_& m);
+void bindGripper(nb::module_& m);
+void bindGripperFactory(nb::module_& m);

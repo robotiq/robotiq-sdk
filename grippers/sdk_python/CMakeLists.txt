@@ -18,9 +18,12 @@ find_package(nanobind CONFIG REQUIRED)
 nanobind_add_module(_core STABLE_ABI NB_STATIC
   src/module.cpp
   src/connection_config.cpp
+  src/gripper.cpp
   src/activation_result.cpp
   src/connection_state.cpp
+  src/device_profile.cpp
   src/exceptions.cpp
+  src/gripper_factory.cpp
 )
 target_link_libraries(_core PRIVATE Robotiq::grippers)
 install(TARGETS _core LIBRARY DESTINATION robotiq_grippers)
