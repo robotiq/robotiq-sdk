@@ -36,7 +36,7 @@ from analysis import GripRecord
 
 LIVE_DT = 0.04        # s between frames kept for the live plot
 SOCK_MOVE_GUESS = 45  # s per sock move until one has been timed
-NO_DATA_S = 1.0       # TSF silent this long before a grip: pause
+NO_DATA_S = 1.0       # real s of TSF silence before a grip: pause (see _tsf_silent)
 CONTACT_TIMEOUT = 12  # s after the close command without gOBJ = 2
 
 
@@ -157,7 +157,7 @@ class Runner:
                 "tsf": {"ok": tsf is not None, "port": getattr(tsf, "port", None),
                         "firmware": getattr(tsf, "firmware", ""), "sensor": getattr(tsf, "sensor", ""),
                         "fingers": getattr(tsf, "fingers", ["", ""]),
-                        "streaming": bool(tsf and tsf.last_frame is not None and now - tsf.last_frame < NO_DATA_S),
+                        "streaming": bool(tsf and not self._tsf_silent(tsf, now)),
                         "error": self.conn_errors.get("tsf") or getattr(tsf, "error", None)},
                 "gripper": {"ok": g is not None, "port": getattr(g, "port", None),
                             "activated": bool(g and g.activated), "activating": self.activating,
@@ -414,12 +414,17 @@ class Runner:
             i += 1
         self.phase = "running"
 
+    def _tsf_silent(self, tsf, now):
+        # in real seconds: the simulator runs the clock faster than real time,
+        # and a short stall of its stream thread must not look like a cut cable
+        return tsf.last_frame is None or now - tsf.last_frame > NO_DATA_S * self.clock.scale
+
     def _device_problem(self):
         now = self.clock.now()
         t = self.tsf
         if t.error:
             return f"The TSF stream stopped ({t.error}). Check the cable, restart the calibrator to reconnect."
-        if t.last_frame is None or now - t.last_frame > NO_DATA_S:
+        if self._tsf_silent(t, now):
             return "No data from the TSF. Check the finger and hub cables, then press Resume."
         g = self.gripper
         if g.error:

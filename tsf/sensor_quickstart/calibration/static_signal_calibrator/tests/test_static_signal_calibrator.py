@@ -21,6 +21,21 @@ from devices import Clock, SimRig  # noqa: E402
 from runner import Runner, rebuild  # noqa: E402
 
 FORCE = an.ForceTable([(0, 15.0), (255, 140.0)])
+_rigs = []
+
+
+def _sim_rig(clock, *args, **kwargs):
+    rig = SimRig(clock, *args, **kwargs)
+    _rigs.append(rig)
+    return rig
+
+
+@pytest.fixture(autouse=True)
+def _stop_sim_rigs():
+    # a rig left streaming at 60x real time takes the CPU from the next tests
+    yield
+    while _rigs:
+        _rigs.pop().stop()
 
 
 def test_force_table_interpolates():
@@ -164,7 +179,7 @@ def test_outlier_points_are_left_out():
 
 def _run_session(tmp_path, socks, repeats, scale=60.0, slow_taxel=None, profiles_dir=None, **cfg):
     clock = Clock(scale)
-    rig = SimRig(clock, FORCE)
+    rig = _sim_rig(clock, FORCE)
     if slow_taxel:
         rig.params[slow_taxel[0]][slow_taxel[1]]["tau"] = 8.0
     rig.open()
@@ -176,7 +191,7 @@ def _run_session(tmp_path, socks, repeats, scale=60.0, slow_taxel=None, profiles
         time.sleep(.01)
     runner.command("start", socks=socks, repeats=repeats, sensor="TSF140-SIM01", **cfg)
     positions_done = 0
-    while runner.phase not in ("done", "stopped", "error") and time.time() < deadline + 300:
+    while runner.phase not in ("done", "stopped", "error", "paused") and time.time() < deadline + 300:
         if runner.phase == "waiting" and runner.pos_index == positions_done:
             positions_done += 1
             runner.command("continue")
@@ -242,7 +257,7 @@ def wait_for(cond, timeout=120):
 
 def test_line_session_redo_and_stop(tmp_path):
     clock = Clock(60.0)
-    rig = SimRig(clock, FORCE)
+    rig = _sim_rig(clock, FORCE)
     rig.open()
     runner = Runner(clock, rig, rig, FORCE, tmp_path)
     threading.Thread(target=runner.run, daemon=True).start()
@@ -271,7 +286,7 @@ def test_line_session_redo_and_stop(tmp_path):
 
 def test_redo_line_saves_the_grips_under_the_redone_line(tmp_path):
     clock = Clock(60.0)
-    rig = SimRig(clock, FORCE)
+    rig = _sim_rig(clock, FORCE)
     rig.open()
     runner = Runner(clock, rig, rig, FORCE, tmp_path)
     threading.Thread(target=runner.run, daemon=True).start()
@@ -351,7 +366,7 @@ def test_session_uses_the_profile_chosen_on_the_setup_page(tmp_path):
 
 def test_unknown_profile_stops_before_the_session(tmp_path):
     clock = Clock(60.0)
-    rig = SimRig(clock, FORCE)
+    rig = _sim_rig(clock, FORCE)
     rig.open()
     runner = Runner(clock, rig, rig, FORCE, tmp_path / "out", profiles_dir=_profiles(tmp_path))
     threading.Thread(target=runner.run, daemon=True).start()

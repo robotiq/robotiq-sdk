@@ -230,6 +230,7 @@ class SimRig:
         self.frames = 0
         self._callback = None
         self._lock = threading.Lock()
+        self._stopped = threading.Event()
 
     # TSF interface
     def open(self, *a, **k):
@@ -242,12 +243,16 @@ class SimRig:
         self.position = position
 
     def close(self):
-        pass
+        pass  # Detect closes then reuses the same rig: keep streaming
+
+    def stop(self):
+        """End the stream thread for good (tests: one rig per test)."""
+        self._stopped.set()
 
     def _stream(self):
         period = 1.0 / self.RATE_HZ
         t_next = self.clock.now()
-        while True:
+        while not self._stopped.is_set():
             now = self.clock.now()
             while t_next <= now:
                 frame = self._frame(t_next)
