@@ -1,7 +1,6 @@
 #include "module.hpp"
 
 #include <nanobind/stl/chrono.h>
-#include <nanobind/stl/shared_ptr.h>
 
 #include <Robotiq/gripper.hpp>
 

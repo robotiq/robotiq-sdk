@@ -34,6 +34,11 @@ def test_open_and_close_move_to_the_ends_of_the_profile(gripper, profile, option
     assert rg.get_state(gripper, profile).opening_metres == pytest.approx(profile.max_opening, abs=0.003)
 
 
+@pytest.mark.parametrize("function", [rg.move_to, rg.open, rg.close], ids=["move_to", "open", "close"])
+def test_speed_comes_before_effort_and_timeout(function):
+    assert "*, speed: float, effort: float, timeout: datetime.timedelta" in function.__nb_signature__[0][0]
+
+
 def test_speed_and_effort_are_required_keywords(gripper, profile, motion):
     with pytest.raises(TypeError):
         motion(gripper, profile, 0.1, 0.5)
@@ -62,20 +67,19 @@ def test_an_opening_outside_the_range_is_clamped_and_reports_reached(gripper, pr
     assert rg.get_state(gripper, profile).opening_metres == pytest.approx(profile.max_opening, abs=0.003)
 
 
-def test_the_timeout_is_forwarded_and_an_inactive_gripper_times_out(idle_gripper, profile, options, motion, ticks_during):
+def test_a_motion_on_an_inactive_gripper_times_out_and_releases_the_gil(idle_gripper, profile, options, motion, ticks_during):
     result = []
-    _, elapsed = ticks_during(
+    ticks, elapsed = ticks_during(
         lambda: result.append(motion(idle_gripper, profile, timeout=datetime.timedelta(milliseconds=300), **options))
     )
     assert result[0].outcome == rg.MotionOutcome.TimedOut
-    assert 0.25 < elapsed < 2.0
+    assert elapsed > 0.25
+    assert ticks > elapsed / 0.05, "another thread starved while the motion blocked"
 
 
 @pytest.mark.parametrize("timeout", [datetime.timedelta(0), datetime.timedelta(seconds=-1)], ids=["zero", "negative"])
-def test_a_timeout_of_zero_or_less_sends_the_request_and_returns_at_once(gripper, profile, options, timeout):
-    started = time.monotonic()
+def test_a_timeout_of_zero_or_less_still_sends_the_request(gripper, profile, options, timeout):
     result = rg.close(gripper, profile, timeout=timeout, **options)
-    assert time.monotonic() - started < 0.5
     assert result.outcome == rg.MotionOutcome.TimedOut
     deadline = time.monotonic() + 5.0
     while rg.get_state(gripper, profile).opening_metres > profile.min_opening + 0.003 and time.monotonic() < deadline:

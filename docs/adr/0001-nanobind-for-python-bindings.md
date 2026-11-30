@@ -96,6 +96,10 @@ with one `pip install` on Linux, Windows and macOS.
   binary, and declares them as `BSD-3-Clause AND MIT`. `tools/check_wheel.py`
   checks this, the stable-ABI module and the metadata in CI.
 - Windows and macOS wheels and their publication are a separate, later step.
+  The release preflight decides the version bump from the public headers only, so
+  it must also watch `grippers/sdk_python/` (or the diff of `_core.pyi`) before a
+  wheel is published: a change to `Robotiq/detail/` or to the Python API is
+  invisible to it today.
 - The process image (`getStatus`, `setCommand`, `waitForExchange`) is not
   exposed: Python gets the high-level control functions of the SDK instead.
 
