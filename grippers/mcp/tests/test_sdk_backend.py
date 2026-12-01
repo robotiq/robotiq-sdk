@@ -8,7 +8,9 @@ import robotiq_grippers as sdk
 
 from robotiq_mcp import sdk_backend
 from robotiq_mcp.backend import GripperBackend
+from robotiq_mcp.config import GRIPPER_NAME
 from robotiq_mcp.sdk_backend import SdkBackend
+from robotiq_mcp.service import GripperService
 
 PROFILE = sdk.profile_named("2f_85")
 GRIPPER = object()
@@ -358,6 +360,27 @@ def test_calls_arriving_together_share_one_connection():
         asker.join()
 
     assert connections == [1]
+
+
+def test_end_to_end_on_the_simulated_gripper():
+    backend = SdkBackend("2f_85", PROFILE, sdk.make_fake_gripper)
+    service = GripperService(lambda: {GRIPPER_NAME: backend})
+
+    assert (backend.health().reachable, backend.health().active) == (True, False)
+    assert backend.read_state().opening_mm is None
+    assert backend.health().active is False
+
+    middle = service.move_to_opening(GRIPPER_NAME, 40.0)
+    assert (middle.outcome, middle.achieved_opening_mm) == ("reached", pytest.approx(40.0, abs=1.0))
+    assert backend.health().active is True
+
+    closed = service.close_fully(GRIPPER_NAME)
+    assert (closed.outcome, closed.achieved_opening_mm) == ("reached", pytest.approx(0.0, abs=1.0))
+
+    refusal = service.recover(GRIPPER_NAME)
+    assert refusal.outcome == "refused"
+
+    assert service.open_fully(GRIPPER_NAME, effort=5.0, speed_mm_s=1.0).outcome == "reached"
 
 
 def test_an_activation_that_timed_out_says_a_calibration_may_still_run_and_no_motion_was_sent(
