@@ -1,16 +1,26 @@
+import math
 import threading
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 
 from robotiq_mcp.backend import GripperBackend
+from robotiq_mcp.config import (
+    DEFAULT_EFFORT,
+    MAX_EFFORT,
+    MIN_EFFORT,
+    MOTION_TIMEOUT_S,
+)
 from robotiq_mcp.errors import UnknownGripperError
 from robotiq_mcp.models import (
     GripperHealth,
     GripperInfo,
+    GripperMotionResult,
     GripperState,
 )
 
 MM_DECIMALS = 2
+DISPLAY_TOLERANCE = 1e-6
+OBJECT_FLAGS = {"stopped_on_object": True, "reached": False}
 
 
 class GripperService:
@@ -50,6 +60,49 @@ class GripperService:
             measured_at=datetime.now(UTC),
         )
 
+    def open_fully(
+        self,
+        gripper_name: str,
+        effort: float | None = None,
+        speed_mm_s: float | None = None,
+    ) -> GripperMotionResult:
+        widest_mm = self._backend(gripper_name).opening_range_mm()[1]
+        return self.move_to_opening(gripper_name, widest_mm, effort, speed_mm_s)
+
+    def close_fully(
+        self,
+        gripper_name: str,
+        effort: float | None = None,
+        speed_mm_s: float | None = None,
+    ) -> GripperMotionResult:
+        narrowest_mm = self._backend(gripper_name).opening_range_mm()[0]
+        return self.move_to_opening(gripper_name, narrowest_mm, effort, speed_mm_s)
+
+    def move_to_opening(
+        self,
+        gripper_name: str,
+        opening_mm: float,
+        effort: float | None = None,
+        speed_mm_s: float | None = None,
+    ) -> GripperMotionResult:
+        backend = self._backend(gripper_name)
+        narrowest_mm, widest_mm = backend.opening_range_mm()
+        slowest_mm_s, fastest_mm_s = backend.speed_range_mm_s()
+        target_mm = clamp(opening_mm, narrowest_mm, widest_mm)
+        applied_effort = clamp(DEFAULT_EFFORT if effort is None else effort, MIN_EFFORT, MAX_EFFORT)
+        applied_speed = clamp(fastest_mm_s if speed_mm_s is None else speed_mm_s, slowest_mm_s, fastest_mm_s)
+        motion = backend.move_to(target_mm, applied_effort, applied_speed, MOTION_TIMEOUT_S)
+        return GripperMotionResult(
+            gripper_name=gripper_name,
+            commanded_opening_mm=round(target_mm, MM_DECIMALS),
+            achieved_opening_mm=round_mm(motion.final_opening_mm),
+            object_detected=OBJECT_FLAGS.get(motion.outcome),
+            outcome=motion.outcome,
+            detail=describe_limits(opening_mm, target_mm, effort, applied_effort, speed_mm_s, applied_speed)
+            + motion.detail,
+            backend=backend.name,
+        )
+
     def get_health(self, gripper_name: str) -> GripperHealth:
         backend = self._backend(gripper_name)
         health = backend.health()
@@ -78,5 +131,31 @@ class GripperService:
         return known[gripper_name]
 
 
+def clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
+
+
 def round_mm(value: float | None) -> float | None:
     return None if value is None else round(value, MM_DECIMALS)
+
+
+def differs(requested: float, applied: float) -> bool:
+    return not math.isclose(requested, applied, rel_tol=0.0, abs_tol=DISPLAY_TOLERANCE)
+
+
+def describe_limits(
+    opening_mm: float,
+    target_mm: float,
+    effort: float | None,
+    applied_effort: float,
+    speed_mm_s: float | None,
+    applied_speed: float,
+) -> str:
+    notes = []
+    if differs(opening_mm, target_mm):
+        notes.append(f"Requested {opening_mm:g} mm, clamped to {target_mm:g} mm.")
+    if effort is not None and differs(effort, applied_effort):
+        notes.append(f"Requested effort {effort:g}, clamped to {applied_effort:g}.")
+    if speed_mm_s is not None and differs(speed_mm_s, applied_speed):
+        notes.append(f"Requested speed {speed_mm_s:g} mm/s, clamped to {applied_speed:g} mm/s.")
+    return "".join(f"{note} " for note in notes)

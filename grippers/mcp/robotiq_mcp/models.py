@@ -2,6 +2,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
+from robotiq_mcp.backend import Outcome
+
 
 class GripperInfo(BaseModel):
     gripper_name: str
@@ -33,6 +35,26 @@ class GripperState(BaseModel):
     measured_at: datetime = Field(
         description="UTC time at which this server answered; it is not the time of the gripper's own reading"
     )
+
+
+class GripperMotionResult(BaseModel):
+    gripper_name: str
+    commanded_opening_mm: float = Field(
+        description=(
+            "The target after clamping to the model's range; a refused motion still carries it, but nothing was sent"
+        )
+    )
+    achieved_opening_mm: float | None = None
+    object_detected: bool | None = Field(
+        description=(
+            "The fingers stopped on something before the commanded position; null when the motion did not "
+            "finish or was refused. False does not prove that nothing is held: a thin or flat part near the "
+            "closed end may not be detected, and the opening cannot reveal it either"
+        )
+    )
+    outcome: Outcome
+    detail: str
+    backend: str
 
 
 class GripperHealth(BaseModel):

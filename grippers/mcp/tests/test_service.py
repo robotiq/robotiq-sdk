@@ -6,7 +6,7 @@ import pytest
 from fakes.gripper import MockGripperBackend
 from fastmcp.exceptions import ToolError
 
-from robotiq_mcp.backend import BackendHealth, BackendState
+from robotiq_mcp.backend import BackendHealth, BackendMotion, BackendState
 from robotiq_mcp.config import GRIPPER_NAME
 from robotiq_mcp.errors import UnknownGripperError
 from robotiq_mcp.service import GripperService
@@ -104,6 +104,13 @@ def test_the_first_calls_arriving_together_search_for_the_backends_once():
         asker.join()
 
     assert searches == [1]
+
+
+@pytest.mark.parametrize("value", [38.7000001, 38.7000009])
+def test_the_millimetres_of_a_result_are_rounded(service, gripper, value):
+    gripper.next_motion = BackendMotion("reached", value)
+
+    assert service.open_fully(GRIPPER_NAME).achieved_opening_mm == 38.7
 
 
 def test_a_gripper_that_is_not_reachable_is_reported_as_such(service, gripper):
