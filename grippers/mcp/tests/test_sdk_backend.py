@@ -1,10 +1,12 @@
 import threading
 import time
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
 import robotiq_grippers as sdk
 
+from robotiq_mcp import sdk_backend
 from robotiq_mcp.sdk_backend import SdkBackend
 
 PROFILE = sdk.profile_named("2f_85")
@@ -58,6 +60,22 @@ def backend(calls):
     return SdkBackend("2f_85", PROFILE, lambda: GRIPPER)
 
 
+def test_health_of_a_gripper_that_is_not_active_and_reports_action_delayed_says_it_looks_like_a_power_cycle(
+    backend, monkeypatch
+):
+    monkeypatch.setattr(
+        sdk,
+        "get_health",
+        lambda gripper: health_of(active=False, gripper_fault=sdk.GripperFault.ActionDelayed),
+    )
+
+    health = backend.health()
+
+    assert health.fault == "gripper fault ActionDelayed"
+    assert health.fault_needs_recover is False
+    assert "powered off and on again" in health.detail
+
+
 def test_the_ranges_come_from_the_profile_in_millimetres_without_connecting():
     connections = []
     backend = SdkBackend("2f_85", PROFILE, lambda: connections.append(1))
@@ -65,6 +83,62 @@ def test_the_ranges_come_from_the_profile_in_millimetres_without_connecting():
     assert backend.opening_range_mm() == (0.0, 85.0)
     assert backend.speed_range_mm_s() == (20.0, 150.0)
     assert connections == []
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected"),
+    [
+        (sdk.MotionOutcome.Reached, "reached"),
+        (sdk.MotionOutcome.StoppedOnObject, "stopped_on_object"),
+        (sdk.MotionOutcome.TimedOut, "incomplete"),
+        (sdk.MotionOutcome.NotSent, "refused"),
+    ],
+)
+def test_each_motion_outcome_of_the_sdk_maps_to_one_of_the_server(backend, calls, outcome, expected):
+    calls.outcome = outcome
+
+    assert backend.move_to(40.0, 0.2, 150.0, 10.0).outcome == expected
+
+
+def test_a_motion_is_sent_in_metres_with_the_profile_speed_effort_and_timeout(backend, calls):
+    backend.move_to(40.0, 0.3, 60.0, 7.0)
+
+    ((gripper, opening_metres, profile, options),) = calls.moves
+    assert (gripper, opening_metres, profile) == (GRIPPER, 0.04, PROFILE)
+    assert options == {"speed": 0.06, "effort": 0.3, "timeout": timedelta(seconds=7)}
+
+
+def test_a_timeout_says_the_request_stays_in_force_and_there_is_no_stop(backend, calls):
+    calls.outcome = sdk.MotionOutcome.TimedOut
+
+    detail = backend.move_to(40.0, 0.2, 150.0, 10.0).detail
+
+    assert "not cancelled" in detail
+    assert "stays in force" in detail
+    assert "no stop command" in detail
+    assert "gripper_get_health" in detail
+
+
+def test_a_motion_that_sent_nothing_says_so_and_has_no_final_opening(backend, calls):
+    calls.outcome = sdk.MotionOutcome.NotSent
+
+    motion = backend.move_to(40.0, 0.2, 150.0, 10.0)
+
+    assert (motion.final_opening_mm, "Nothing was sent" in motion.detail) == (None, True)
+    assert "timeout" not in motion.detail
+
+
+def test_the_final_opening_is_read_back_after_a_motion(backend, monkeypatch):
+    monkeypatch.setattr(sdk, "get_state", lambda gripper, profile: state_of(opening_metres=0.0387))
+
+    assert backend.move_to(40.0, 0.2, 150.0, 10.0).final_opening_mm == pytest.approx(38.7)
+
+
+def test_the_final_opening_is_unknown_when_the_link_dropped_during_the_motion(backend, calls, monkeypatch):
+    monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of(reachable=not calls.moves))
+    calls.outcome = sdk.MotionOutcome.TimedOut
+
+    assert backend.move_to(40.0, 0.2, 150.0, 10.0).final_opening_mm is None
 
 
 @pytest.mark.parametrize(
@@ -257,6 +331,25 @@ def test_a_state_read_on_a_gripper_that_is_not_active_says_so(backend, monkeypat
     assert "not activated" in state.detail
 
 
+def test_every_outcome_and_detection_of_the_sdk_has_a_mapping():
+    assert set(sdk_backend.OUTCOMES) == set(sdk.MotionOutcome)
+    assert set(sdk_backend.DETECTIONS) == set(sdk.ObjectDetection)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "fragment"),
+    [
+        (sdk.MotionOutcome.Reached, "reached the commanded"),
+        (sdk.MotionOutcome.StoppedOnObject, "stopped before"),
+        (sdk.MotionOutcome.TimedOut, "after 10 s"),
+    ],
+)
+def test_each_outcome_carries_its_own_detail(backend, calls, outcome, fragment):
+    calls.outcome = outcome
+
+    assert fragment in backend.move_to(40.0, 0.2, 150.0, 10.0).detail
+
+
 def test_a_healthy_gripper_says_all_is_well(backend):
     assert "reachable, active and reports no fault" in backend.health().detail
 
@@ -291,3 +384,21 @@ def test_a_stale_latched_fault_on_a_link_that_is_down_does_not_invite_a_recovery
     assert (health.reachable, health.fault_needs_recover) == (False, True)
     assert "can try to reset it" not in health.detail
     assert "refused until the link is back" in health.detail
+
+
+@pytest.mark.parametrize("outcome", [sdk.MotionOutcome.NotSent])
+def test_a_motion_that_sent_nothing_takes_its_outcome_and_detail_from_the_tables(backend, calls, monkeypatch, outcome):
+    calls.outcome = outcome
+    monkeypatch.setitem(sdk_backend.OUTCOMES, outcome, "incomplete")
+    monkeypatch.setitem(sdk_backend.DETAILS, outcome, "From the table.")
+
+    motion = backend.move_to(40.0, 0.2, 150.0, 10.0)
+
+    assert (motion.outcome, motion.detail) == ("incomplete", "From the table.")
+
+
+def test_a_timed_out_motion_still_reports_where_the_fingers_are(backend, calls, monkeypatch):
+    calls.outcome = sdk.MotionOutcome.TimedOut
+    monkeypatch.setattr(sdk, "get_state", lambda gripper, profile: state_of(opening_metres=0.0387))
+
+    assert backend.move_to(40.0, 0.2, 150.0, 10.0).final_opening_mm == pytest.approx(38.7)

@@ -1,5 +1,6 @@
 import threading
 from collections.abc import Callable
+from datetime import timedelta
 
 import robotiq_grippers as sdk
 from robotiq_grippers import (
@@ -8,16 +9,25 @@ from robotiq_grippers import (
     FaultSeverity,
     Gripper,
     GripperFault,
+    MotionOutcome,
     ObjectDetection,
 )
 
 from robotiq_mcp.backend import (
     BackendHealth,
+    BackendMotion,
     BackendState,
+    Outcome,
 )
 
 MM_PER_M = 1000.0
 
+OUTCOMES: dict[MotionOutcome, Outcome] = {
+    MotionOutcome.Reached: "reached",
+    MotionOutcome.StoppedOnObject: "stopped_on_object",
+    MotionOutcome.TimedOut: "incomplete",
+    MotionOutcome.NotSent: "refused",
+}
 DETECTIONS: dict[ObjectDetection, bool | None] = {
     ObjectDetection.DetectedWhileOpening: True,
     ObjectDetection.DetectedWhileClosing: True,
@@ -26,6 +36,20 @@ DETECTIONS: dict[ObjectDetection, bool | None] = {
 }
 NOT_A_FAULT = {GripperFault.None_, GripperFault.NoCommunication}
 
+REACHED = "The fingers reached the commanded opening."
+STOPPED = "The fingers stopped before the commanded opening: the gripper detected something in their way."
+TIMED_OUT = (
+    "The call stopped waiting after {timeout:g} s but the motion was not cancelled: the request stays in "
+    "force and the fingers may still move later, for example when a lost link comes back. There is no "
+    "stop command; another motion replaces it. Read gripper_get_health, then gripper_get_state, before acting."
+)
+NOT_SENT = "Nothing was sent: the SDK could not convert the request for this gripper's profile."
+DETAILS: dict[MotionOutcome, str] = {
+    MotionOutcome.Reached: REACHED,
+    MotionOutcome.StoppedOnObject: STOPPED,
+    MotionOutcome.TimedOut: TIMED_OUT,
+    MotionOutcome.NotSent: NOT_SENT,
+}
 NOT_REACHABLE_STATE = "The gripper is not reachable: its link is down, so there is no fresh reading."
 CHECK_THE_CAUSE = (
     "With the user's agreement, gripper_recover can try to reset it; if the fault stays, ask the user to "
@@ -42,6 +66,10 @@ NOT_ACTIVE = (
     "next motion starts or waits for the calibration, which moves the fingers through their full range."
 )
 FAULT_LATCHED_HEALTH = "A major fault is latched ({fault}). " + CHECK_THE_CAUSE
+AFTER_POWER_CYCLE = (
+    "A gripper that is not activated and reports ActionDelayed has usually been powered off and on again: "
+    "it lost its calibration and does nothing by itself."
+)
 STALE_FAULT = (
     "The last status received showed a major fault ({fault}), which may be stale. Motions and recoveries "
     "are refused until the link is back."
@@ -73,6 +101,23 @@ class SdkBackend:
     def read_state(self) -> BackendState:
         gripper = self._connected()
         return self._state_of(gripper, sdk.get_health(gripper))
+
+    def move_to(self, opening_mm: float, effort: float, speed_mm_s: float, timeout_s: float) -> BackendMotion:
+        gripper = self._connected()
+        result = sdk.move_to(
+            gripper,
+            opening_mm / MM_PER_M,
+            self._profile,
+            speed=speed_mm_s / MM_PER_M,
+            effort=effort,
+            timeout=timedelta(seconds=timeout_s),
+        )
+        if result.outcome == MotionOutcome.NotSent:
+            return BackendMotion(OUTCOMES[result.outcome], None, DETAILS[result.outcome].format(timeout=timeout_s))
+        health = sdk.get_health(gripper)
+        final_opening_mm = self._state_of(gripper, health).opening_mm
+        detail = DETAILS[result.outcome].format(timeout=timeout_s)
+        return BackendMotion(OUTCOMES[result.outcome], final_opening_mm, detail)
 
     def health(self) -> BackendHealth:
         health = sdk.get_health(self._connected())
@@ -131,4 +176,6 @@ def describe_health(health: sdk.Health, fault: str | None, latched: bool) -> str
         notes.append(FAULT_LATCHED_HEALTH.format(fault=fault))
     elif fault is not None:
         notes.append(FAULT_REPORTED.format(fault=fault))
+    if health.reachable and not health.active and health.fault.gripper_fault() == GripperFault.ActionDelayed:
+        notes.append(AFTER_POWER_CYCLE)
     return " ".join(notes) or ALL_WELL
