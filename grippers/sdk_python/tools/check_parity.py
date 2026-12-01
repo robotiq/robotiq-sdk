@@ -17,9 +17,9 @@ the bare name for a free function.
 * or listed in not_exposed.txt: one C++ function per line (`Class::name`, or the
   bare name of a free function), `#` starts a comment.
 
-An entry of not_exposed.txt that names no public function is also a failure,
-so the list cannot rot. Names are compared, signatures are not: an overload
-that is not bound is not seen.
+An entry of not_exposed.txt that names no public function, or names one that is bound,
+is also a failure, so an entry cannot outlive the reason it was written. Names are
+compared, signatures are not: an overload that is not bound is not seen.
 
 The enumerators of every C++ enum that has a binding must also be the members of
 the bound enum (`None` becomes `None_`; `ReservedN` members stand for codes the
@@ -281,6 +281,8 @@ def check(headers, src_dir, not_exposed_file):
     for entry in sorted(not_exposed):
         if entry not in public:
             problems.append(f"{entry}: listed in not_exposed.txt but names no public function")
+        elif binding_spelling(entry) in bound:
+            problems.append(f"{entry}: listed in not_exposed.txt but bound: remove the entry")
     bound_members = bound_enumerators(binding_text)
     for name, members in sorted(bound_members.items()):
         if name not in header_enums:

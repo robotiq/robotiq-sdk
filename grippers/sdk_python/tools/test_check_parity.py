@@ -339,6 +339,12 @@ class Check(unittest.TestCase):
             binding = self.FULL.replace('.value("Low", Level::Low)', f'.value("Low", Level::Low, {docstring})') + other
             self.assertEqual([], self.run_check(binding, ""), docstring)
 
+    def test_fails_on_an_entry_for_a_function_that_is_bound(self):
+        for entry in ("Widget::spinSpeed", "doThing"):
+            problems = self.run_check(self.FULL, entry + "\n")
+            self.assertEqual(1, len(problems), entry)
+            self.assertIn(f"{entry}: listed in not_exposed.txt but bound", problems[0])
+
     def test_fails_when_the_header_names_an_enumerator_the_binding_lacks(self):
         problems = self.run_check(self.FULL.replace('.value("High", Level::High)', ""), "")
         self.assertEqual(1, len(problems))
