@@ -2,18 +2,22 @@ import asyncio
 import json
 import math
 import re
+import threading
 from pathlib import Path
 
 import pytest
-from fakes.gripper import LATCHED, MockGripperBackend, instant, service_of
+import robotiq_grippers as sdk
+from fakes.gripper import HEALTHY, LATCHED, MockGripperBackend, instant, service_of
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from pydantic import TypeAdapter, ValidationError
 
 from robotiq_mcp import __version__
+from robotiq_mcp.backend import BackendState
 from robotiq_mcp.config import DEFAULT_EFFORT, GRIPPER_NAME, MOTION_TIMEOUT_S
 from robotiq_mcp.errors import DiscoveryError
 from robotiq_mcp.models import GripperMotionResult
+from robotiq_mcp.sdk_backend import SdkBackend
 from robotiq_mcp.server import INSTRUCTIONS, Finite, build_mcp
 from robotiq_mcp.service import GripperService
 
@@ -194,6 +198,15 @@ def test_an_unknown_gripper_comes_back_as_an_error_listing_the_known_ones(mcp, g
     assert gripper.calls == []
 
 
+def test_a_name_is_checked_before_a_command_is_queued(monkeypatch, mcp):
+    checked = []
+    monkeypatch.setattr(GripperService, "require_known", lambda self, name: checked.append(name))
+
+    call(mcp, "gripper_close", gripper_name=GRIPPER_NAME)
+
+    assert checked == [GRIPPER_NAME]
+
+
 def test_a_discovery_failure_reaches_the_model_in_words():
     def find_nothing():
         raise DiscoveryError("The gripper model is not set. Ask the user which model they have.")
@@ -242,6 +255,34 @@ def test_an_open_and_a_close_take_an_effort_and_a_speed(mcp, gripper, tool):
     call(mcp, tool, gripper_name=GRIPPER_NAME, effort=0.5, speed_mm_s=80.0)
 
     assert (gripper.calls[0].effort, gripper.calls[0].speed_mm_s) == (0.5, 80.0)
+
+
+def test_a_motion_cancelled_while_it_waits_never_reaches_the_gripper():
+    started, release = threading.Event(), threading.Event()
+
+    def block(_seconds):
+        started.set()
+        release.wait(5)
+
+    gripper = MockGripperBackend(sleep_fn=block)
+    mcp = mcp_of(gripper)
+
+    async def run():
+        async with Client(mcp) as client:
+            first = asyncio.create_task(client.call_tool("gripper_close", {"gripper_name": GRIPPER_NAME}))
+            await asyncio.to_thread(started.wait, 5)
+            second = asyncio.create_task(client.call_tool("gripper_open", {"gripper_name": GRIPPER_NAME}))
+            await asyncio.sleep(0.2)
+            second.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await second
+            release.set()
+            await first
+            await asyncio.sleep(0.3)
+
+    asyncio.run(run())
+
+    assert [call.opening_mm for call in gripper.calls] == [0.0]
 
 
 def test_the_motion_descriptions_say_which_opening_a_repeated_request_means(tools):
@@ -316,6 +357,97 @@ def test_the_four_annotation_hints_of_every_tool(tools, name, hints):
     ) == hints
 
 
+def test_a_recovery_cancelled_while_it_waits_never_runs():
+    started, release = threading.Event(), threading.Event()
+
+    def block(_seconds):
+        started.set()
+        release.wait(5)
+
+    gripper = MockGripperBackend(sleep_fn=block, health=LATCHED)
+    mcp = mcp_of(gripper)
+
+    async def run():
+        async with Client(mcp) as client:
+            first = asyncio.create_task(client.call_tool("gripper_close", {"gripper_name": GRIPPER_NAME}))
+            await asyncio.to_thread(started.wait, 5)
+            second = asyncio.create_task(client.call_tool("gripper_recover", {"gripper_name": GRIPPER_NAME}))
+            await asyncio.sleep(0.2)
+            second.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await second
+            release.set()
+            await first
+            await asyncio.sleep(0.3)
+
+    asyncio.run(run())
+
+    assert gripper.recoveries == 0
+
+
+def test_a_call_cancelled_while_it_runs_keeps_the_gripper_and_a_queued_one_never_starts():
+    started, release = threading.Event(), threading.Event()
+
+    def block(_seconds):
+        started.set()
+        release.wait(5)
+
+    gripper = MockGripperBackend(sleep_fn=block)
+    mcp = mcp_of(gripper)
+
+    async def run():
+        async with Client(mcp) as client:
+            first = asyncio.create_task(client.call_tool("gripper_close", {"gripper_name": GRIPPER_NAME}))
+            await asyncio.to_thread(started.wait, 5)
+            first.cancel()
+            second = asyncio.create_task(client.call_tool("gripper_open", {"gripper_name": GRIPPER_NAME}))
+            await asyncio.sleep(0.2)
+            second.cancel()
+            await asyncio.sleep(0.2)
+            release.set()
+            await asyncio.sleep(0.5)
+
+    asyncio.run(run())
+
+    assert [call.opening_mm for call in gripper.calls] == [0.0]
+
+
+@pytest.mark.parametrize("read", ["gripper_get_state", "gripper_get_health"])
+def test_a_read_is_answered_while_a_motion_is_running(read):
+    started, release = threading.Event(), threading.Event()
+
+    def block(_seconds):
+        started.set()
+        release.wait(5)
+
+    mcp = mcp_of(MockGripperBackend(sleep_fn=block))
+
+    async def run():
+        async with Client(mcp) as client:
+            motion = asyncio.create_task(client.call_tool("gripper_close", {"gripper_name": GRIPPER_NAME}))
+            await asyncio.to_thread(started.wait, 5)
+            try:
+                await asyncio.wait_for(client.call_tool(read, {"gripper_name": GRIPPER_NAME}), 1)
+            finally:
+                release.set()
+                await motion
+
+    asyncio.run(run())
+
+
+def test_the_tools_over_the_sdk_backend_on_the_simulated_gripper():
+    backend = SdkBackend("2f_85", sdk.profile_named("2f_85"), sdk.make_fake_gripper)
+    mcp = build_mcp(service_of(backend))
+
+    moved = call(mcp, "gripper_move_to", gripper_name=GRIPPER_NAME, position_mm=40.0)
+    closed = call(mcp, "gripper_close", gripper_name=GRIPPER_NAME)
+    refusal = call(mcp, "gripper_recover", gripper_name=GRIPPER_NAME)
+
+    assert (moved.outcome, moved.achieved_opening_mm) == ("reached", pytest.approx(40.0, abs=1.0))
+    assert (closed.outcome, closed.object_detected) == ("reached", False)
+    assert refusal.outcome == "refused"
+
+
 def test_the_instructions_say_what_a_refusal_and_an_incomplete_motion_mean():
     assert "refused means nothing was sent" in INSTRUCTIONS
     assert "after incomplete they can still move" in INSTRUCTIONS
@@ -351,6 +483,62 @@ def test_every_argument_of_every_tool_is_described(tools):
     for name, tool in tools.items():
         for argument in tool.parameters.get("properties", {}):
             assert f"{argument}:" in tool.description, (name, argument)
+
+
+@pytest.mark.parametrize("read", ["gripper_get_state", "gripper_get_health"])
+def test_a_read_blocked_in_the_backend_does_not_freeze_the_server(read):
+    release = threading.Event()
+    released = []
+    gripper = MockGripperBackend()
+
+    def slow_state():
+        released.append(release.wait(5))
+        return BackendState(1.0, False)
+
+    def slow_health():
+        released.append(release.wait(5))
+        return HEALTHY
+
+    gripper.read_state = slow_state
+    gripper.health = slow_health
+    mcp = mcp_of(gripper)
+
+    async def run():
+        async with Client(mcp) as client:
+            blocked = asyncio.create_task(client.call_tool(read, {"gripper_name": GRIPPER_NAME}))
+            try:
+                await asyncio.sleep(0.2)
+                await client.list_tools()
+            finally:
+                release.set()
+                await blocked
+
+    asyncio.run(run())
+
+    assert released == [True]
+
+
+def test_a_tool_call_that_fails_does_not_stop_the_next_one_from_running():
+    gripper = MockGripperBackend(sleep_fn=instant)
+    real = gripper.move_to
+    attempts = []
+
+    def flaky(*arguments):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise RuntimeError("transport error")
+        return real(*arguments)
+
+    gripper.move_to = flaky
+    mcp = mcp_of(gripper)
+
+    async def run():
+        async with Client(mcp) as client:
+            with pytest.raises(ToolError):
+                await client.call_tool("gripper_close", {"gripper_name": GRIPPER_NAME})
+            return await asyncio.wait_for(client.call_tool("gripper_close", {"gripper_name": GRIPPER_NAME}), 2)
+
+    assert asyncio.run(run()).data.outcome == "reached"
 
 
 def test_no_output_schema_offers_a_backend_that_only_the_tests_use(mcp):

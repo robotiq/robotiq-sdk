@@ -1,6 +1,9 @@
+import asyncio
+from collections.abc import Callable
 from inspect import cleandoc
-from typing import Annotated
+from typing import Annotated, Any
 
+import anyio.to_thread
 from fastmcp import FastMCP
 from pydantic import Field
 
@@ -91,6 +94,12 @@ def motion_description(summary: str, *args: str) -> str:
 
 def build_mcp(service: GripperService) -> FastMCP:
     mcp = FastMCP("robotiq_gripper_mcp", instructions=INSTRUCTIONS, version=__version__)
+    command_locks: dict[str, asyncio.Lock] = {}
+
+    async def run_command[T](call: Callable[..., T], gripper_name: str, *arguments: Any) -> T:
+        await anyio.to_thread.run_sync(service.require_known, gripper_name)
+        async with command_locks.setdefault(gripper_name, asyncio.Lock()):
+            return await anyio.to_thread.run_sync(call, gripper_name, *arguments)
 
     @mcp.tool(
         name="gripper_list_grippers",
@@ -143,12 +152,12 @@ def build_mcp(service: GripperService) -> FastMCP:
             "force and speed."
         ),
     )
-    def gripper_open(
+    async def gripper_open(
         gripper_name: str,
         effort: Finite | None = None,
         speed_mm_s: Finite | None = None,
     ) -> GripperMotionResult:
-        return service.open_fully(gripper_name, effort, speed_mm_s)
+        return await run_command(service.open_fully, gripper_name, effort, speed_mm_s)
 
     @mcp.tool(
         name="gripper_close",
@@ -158,12 +167,12 @@ def build_mcp(service: GripperService) -> FastMCP:
             'A full close with nothing between the fingers is outcome="reached".'
         ),
     )
-    def gripper_close(
+    async def gripper_close(
         gripper_name: str,
         effort: Finite | None = None,
         speed_mm_s: Finite | None = None,
     ) -> GripperMotionResult:
-        return service.close_fully(gripper_name, effort, speed_mm_s)
+        return await run_command(service.close_fully, gripper_name, effort, speed_mm_s)
 
     @mcp.tool(
         name="gripper_move_to",
@@ -174,13 +183,13 @@ def build_mcp(service: GripperService) -> FastMCP:
             POSITION_ARG,
         ),
     )
-    def gripper_move_to(
+    async def gripper_move_to(
         gripper_name: str,
         position_mm: Finite,
         effort: Finite | None = None,
         speed_mm_s: Finite | None = None,
     ) -> GripperMotionResult:
-        return service.move_to_opening(gripper_name, position_mm, effort, speed_mm_s)
+        return await run_command(service.move_to_opening, gripper_name, position_mm, effort, speed_mm_s)
 
     @mcp.tool(
         name="gripper_get_health",
@@ -223,7 +232,7 @@ def build_mcp(service: GripperService) -> FastMCP:
             """
         ),
     )
-    def gripper_recover(gripper_name: str) -> GripperRecoveryResult:
-        return service.recover(gripper_name)
+    async def gripper_recover(gripper_name: str) -> GripperRecoveryResult:
+        return await run_command(service.recover, gripper_name)
 
     return mcp
