@@ -202,6 +202,40 @@ class Check(unittest.TestCase):
         self.assertEqual(1, len(problems))
         self.assertIn("vanished", problems[0])
 
+    def test_an_enum_bound_with_extra_arguments_keeps_its_members_checked(self):
+        arithmetic = 'nb::enum_<Level>(m, "Level", nb::is_arithmetic())'
+        binding = self.FULL.replace('nb::enum_<Level>(m, "Level")', arithmetic)
+        self.assertEqual([], self.run_check(binding, ""))
+        self.assertEqual(1, len(self.run_check(binding.replace('.value("High", Level::High)', ""), "")))
+
+    def test_a_semicolon_in_an_enum_member_docstring_does_not_cut_the_chain(self):
+        binding = self.FULL.replace('.value("Low", Level::Low)', '.value("Low", Level::Low, "low; not high")')
+        self.assertEqual([], self.run_check(binding, ""))
+
+    def test_a_character_literal_in_an_enum_chain_does_not_merge_the_next_chain(self):
+        binding = self.FULL.replace('.value("Low", Level::Low)', ".value(\"Low\", Level::Low, nb::arg('('))")
+        binding += ' nb::enum_<Other>(m, "Other").value("Zed", Other::Zed);'
+        self.assertEqual([], self.run_check(binding, ""))
+
+    def test_an_enum_whose_statement_does_not_start_with_nb_enum_is_still_checked(self):
+        missing = self.FULL.replace('.value("High", Level::High)', "")
+        for opener in ('auto level = nb::enum_<Level>(m, "Level")', 'nanobind::enum_<Level>(m, "Level")'):
+            binding = missing.replace('nb::enum_<Level>(m, "Level")', opener)
+            problems = self.run_check(binding, "")
+            self.assertEqual(1, len(problems), opener)
+            self.assertIn("High", problems[0])
+
+    def test_a_value_the_check_cannot_place_is_reported(self):
+        problems = self.run_check(self.FULL + ' level.value("Extra", Level::High);', "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("Extra", problems[0])
+
+    def test_an_unbalanced_parenthesis_in_a_docstring_does_not_merge_the_next_chain(self):
+        other = ' nb::enum_<Other>(m, "Other").value("Zed", Other::Zed);'
+        for docstring in ('"returns 1) the speed"', '"smile :("', '"a \\" b) c"'):
+            binding = self.FULL.replace('.value("Low", Level::Low)', f'.value("Low", Level::Low, {docstring})') + other
+            self.assertEqual([], self.run_check(binding, ""), docstring)
+
     def test_fails_when_the_header_names_an_enumerator_the_binding_lacks(self):
         problems = self.run_check(self.FULL.replace('.value("High", Level::High)', ""), "")
         self.assertEqual(1, len(problems))

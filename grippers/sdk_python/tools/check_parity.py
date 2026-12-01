@@ -41,7 +41,8 @@ BOUND_DETAIL_HEADERS = ("detail/control.hpp", "detail/motion_outcome.hpp")
 
 TOKEN = re.compile(r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\\n])*\"|'(?:\\[^\n]|[^'\\\n])'", re.S)
 ENUM = re.compile(r"\benum\s+class\s+(\w+)\s*(?::[^{;]*)?\{([^}]*)\}")
-BOUND_ENUM = re.compile(r'enum_<[^>]*>\s*\(\s*\w+\s*,\s*"(\w+)"\s*\)([^;]*);')
+BOUND_MEMBER = re.compile(r'\.value\(\s*"(\w+)"')
+ENUM_OWNER = re.compile(r"\benum_\s*<\s*([\w:]+)")
 
 
 def blank_tokens(text, keep_strings):
@@ -49,7 +50,9 @@ def blank_tokens(text, keep_strings):
         token = match.group(0)
         if token.startswith("/"):
             return " "
-        return token if keep_strings else token[0] * 2
+        if keep_strings and token[0] == '"':
+            return re.sub(r"[;{}()]", " ", token)
+        return token[0] * 2
 
     return TOKEN.sub(replace, text)
 
@@ -71,11 +74,38 @@ def enumerators(text):
     return found
 
 
+def enum_chains(text):
+    for statement in statements(without_comments(text)):
+        owner = ENUM_OWNER.search(statement)
+        if owner:
+            yield owner.group(1).split("::")[-1], statement
+
+
+def unplaced_enum_values(text):
+    return [
+        statement
+        for statement in statements(without_comments(text))
+        if BOUND_MEMBER.search(statement) and not ENUM_OWNER.search(statement)
+    ]
+
+
 def bound_enumerators(text):
-    return {
-        name: set(re.findall(r'\.value\(\s*"(\w+)"', chain))
-        for name, chain in BOUND_ENUM.findall(without_comments(text))
-    }
+    return {name: set(BOUND_MEMBER.findall(chain)) for name, chain in enum_chains(text)}
+
+
+def statements(text):
+    found = []
+    start = depth = 0
+    for i, char in enumerate(text):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif char in ";{}" and depth == 0:
+            found.append(text[start:i])
+            start = i + 1
+    found.append(text[start:])
+    return found
 
 
 def skip_parens(text, i):
@@ -202,6 +232,12 @@ def check(headers, src_dir, not_exposed_file):
             problems.append(f"enum {name}: the header names {member} but the binding has no such member")
         for member in sorted(named - header_enums[name]):
             problems.append(f"enum {name}: the binding has {member} but the header does not name it")
+    for statement in unplaced_enum_values(binding_text):
+        member = BOUND_MEMBER.search(statement).group(1)
+        problems.append(
+            f'.value("{member}") outside an nb::enum_ statement: the check cannot tell which enum it binds; '
+            "chain it onto nb::enum_<T>(...) or teach check_parity.py"
+        )
     return problems
 
 
