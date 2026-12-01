@@ -85,6 +85,7 @@ class GripperService:
         effort: float | None = None,
         speed_mm_s: float | None = None,
     ) -> GripperMotionResult:
+        require_finite(opening_mm=opening_mm, effort=effort, speed_mm_s=speed_mm_s)
         backend = self._backend(gripper_name)
         narrowest_mm, widest_mm = backend.opening_range_mm()
         slowest_mm_s, fastest_mm_s = backend.speed_range_mm_s()
@@ -137,6 +138,12 @@ def clamp(value: float, low: float, high: float) -> float:
 
 def round_mm(value: float | None) -> float | None:
     return None if value is None else round(value, MM_DECIMALS)
+
+
+def require_finite(**values: float | None) -> None:
+    for name, value in values.items():
+        if value is not None and not math.isfinite(value):
+            raise ValueError(f"{name} must be a finite number, got {value}.")
 
 
 def differs(requested: float, applied: float) -> bool:

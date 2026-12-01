@@ -1,3 +1,5 @@
+import math
+
 import pytest
 
 from robotiq_mcp.backend import BackendMotion
@@ -60,6 +62,17 @@ def test_a_speed_outside_the_range_of_the_gripper_is_clamped(service, gripper, r
 
     assert gripper.calls[0].speed_mm_s == sent
     assert ("clamped" in result.detail) == (requested != sent)
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+@pytest.mark.parametrize("argument", ["opening_mm", "effort", "speed_mm_s"])
+def test_a_number_that_is_not_finite_is_refused_before_the_backend_sees_it(service, gripper, argument, bad):
+    arguments = {"opening_mm": 40.0, "effort": None, "speed_mm_s": None} | {argument: bad}
+
+    with pytest.raises(ValueError, match=argument):
+        service.move_to_opening(GRIPPER_NAME, **arguments)
+
+    assert gripper.calls == []
 
 
 def test_a_motion_that_met_something_reports_an_object(service, gripper):
