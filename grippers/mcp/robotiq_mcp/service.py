@@ -27,6 +27,7 @@ class GripperService:
     def __init__(self, find_backends: Callable[[], Mapping[str, GripperBackend]]) -> None:
         self._find_backends = find_backends
         self._backends: dict[str, GripperBackend] | None = None
+        self._command_locks: dict[str, threading.Lock] = {}
         self._search_lock = threading.Lock()
 
     def list_grippers(self) -> list[GripperInfo]:
@@ -92,7 +93,8 @@ class GripperService:
         target_mm = clamp(opening_mm, narrowest_mm, widest_mm)
         applied_effort = clamp(DEFAULT_EFFORT if effort is None else effort, MIN_EFFORT, MAX_EFFORT)
         applied_speed = clamp(fastest_mm_s if speed_mm_s is None else speed_mm_s, slowest_mm_s, fastest_mm_s)
-        motion = backend.move_to(target_mm, applied_effort, applied_speed, MOTION_TIMEOUT_S)
+        with self._command_locks[gripper_name]:
+            motion = backend.move_to(target_mm, applied_effort, applied_speed, MOTION_TIMEOUT_S)
         return GripperMotionResult(
             gripper_name=gripper_name,
             commanded_opening_mm=round(target_mm, MM_DECIMALS),
@@ -121,6 +123,7 @@ class GripperService:
         with self._search_lock:
             if self._backends is None:
                 backends = dict(self._find_backends())
+                self._command_locks = {name: threading.Lock() for name in backends}
                 self._backends = backends
             return self._backends
 
