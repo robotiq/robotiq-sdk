@@ -43,18 +43,11 @@ void bindControl(nb::module_& m)
          nb::call_guard<nb::gil_scoped_release>(),
          "Move the fingers to an opening in metres and block until the motion ends.\n\n"
          "speed is in metres per second and effort is 0 to 1; both are required and keyword-only, and timeout is "
-         "a datetime.timedelta.\n\n"
-         "The gripper must be activated first: one that is not does not move, and the call reports TimedOut after "
-         "the timeout. An opening outside the profile's range is clamped to the nearest end and still reports "
-         "Reached. A speed outside the profile's range is brought to the nearest end (a speed of zero becomes "
-         "the slowest speed, not a stop) and an effort above 1 saturates; an effort of 0 is the gripper's minimum "
-         "force, not none. NotSent means nothing was sent because the opening, speed or effort is NaN, infinite, "
-         "or a negative speed or effort. A timeout of zero or less does not stop the request being sent: the call "
-         "returns TimedOut at once and the fingers move. Asking again for the opening the fingers already hold "
-         "starts no motion and ignores a new speed or effort.\n\n"
+         "a datetime.timedelta. Returns a MotionResult. How the arguments convert, and what each outcome means, is "
+         "documented on Robotiq::detail::moveTo in the C++ SDK.\n\n"
          "TimedOut means the call stopped waiting, not that the motion was cancelled: the request stays in force, "
-         "so the fingers may still move afterwards, for example when a lost link comes back. Send another command "
-         "to replace it; there is no stop call. After a TimedOut, read get_health and then get_state.");
+         "so the fingers may still move afterwards. There is no stop call: send another command to replace it. "
+         "After a TimedOut, read get_health and then get_state.");
 
    m.def("open",
          &detail::open,
@@ -86,14 +79,13 @@ void bindControl(nb::module_& m)
          nb::arg("gripper"),
          nb::arg("profile"),
          "Read the opening in metres and the object detection from the latest status. Non-blocking.\n\n"
-         "Only valid while get_health(gripper).reachable is true: after a dropped link it keeps returning the last "
-         "values. opening_metres is None when the profile cannot convert the position.");
+         "Only current while get_health(gripper).reachable is true. opening_metres is None when the profile cannot "
+         "convert the position.");
 
    m.def("get_health",
          &getHealth,
          nb::arg("gripper"),
          "Read the link, activation and fault state from the latest status. Non-blocking.\n\n"
-         "When reachable is false every other field is the last status received and may be stale. needs_recover "
-         "is true only for a major gripper fault, which only recover_from_fault clears; it does not cover "
-         "controller faults, so also check severity(health.fault.controller_fault()).");
+         "See Robotiq::detail::getHealth in the C++ SDK for when the fields are stale and what needs_recover "
+         "covers.");
 }

@@ -34,10 +34,8 @@ void bindGripper(nb::module_& m)
          nb::call_guard<nb::gil_scoped_release>(),
          "Make sure the gripper is activated and block until it reports completion. timeout is a "
          "datetime.timedelta.\n\n"
-         "A gripper that is not active runs its calibration sweep, moving the fingers through their full range; "
-         "one that is already active is left alone. Returns FaultLatched without acting when a major fault is "
-         "latched; only recover_from_fault clears one. Returns Timeout when completion did not arrive in time, "
-         "which includes a link that is down.");
+         "A gripper that is not active runs its calibration sweep, moving the fingers through their full range. "
+         "Returns an ActivationResult; see Robotiq::activate in the C++ SDK for what each result means.");
 
    m.def("recover_from_fault",
          &recoverFromFault,
@@ -45,6 +43,6 @@ void bindGripper(nb::module_& m)
          nb::arg("timeout") = defaultActivationTimeout,
          nb::call_guard<nb::gil_scoped_release>(),
          "Run the fault-recovery handshake, whether or not a fault is latched. Releases any grip and moves the "
-         "fingers through their full range. Returns Activated, or Timeout when completion did not arrive in "
-         "time. timeout is a datetime.timedelta.");
+         "fingers through their full range. Returns an ActivationResult, Activated or Timeout; see "
+         "Robotiq::recoverFromFault in the C++ SDK. timeout is a datetime.timedelta.");
 }

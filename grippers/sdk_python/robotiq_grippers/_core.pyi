@@ -266,17 +266,17 @@ def activate(gripper: Gripper, timeout: datetime.timedelta = ...) -> ActivationR
     """
     Make sure the gripper is activated and block until it reports completion. timeout is a datetime.timedelta.
 
-    A gripper that is not active runs its calibration sweep, moving the fingers through their full range; one that is already active is left alone. Returns FaultLatched without acting when a major fault is latched; only recover_from_fault clears one. Returns Timeout when completion did not arrive in time, which includes a link that is down.
+    A gripper that is not active runs its calibration sweep, moving the fingers through their full range. Returns an ActivationResult; see Robotiq::activate in the C++ SDK for what each result means.
     """
 
 def recover_from_fault(gripper: Gripper, timeout: datetime.timedelta = ...) -> ActivationResult:
     """
-    Run the fault-recovery handshake, whether or not a fault is latched. Releases any grip and moves the fingers through their full range. Returns Activated, or Timeout when completion did not arrive in time. timeout is a datetime.timedelta.
+    Run the fault-recovery handshake, whether or not a fault is latched. Releases any grip and moves the fingers through their full range. Returns an ActivationResult, Activated or Timeout; see Robotiq::recoverFromFault in the C++ SDK. timeout is a datetime.timedelta.
     """
 
 def make_fake_gripper(config: ConnectionConfig = ...) -> Gripper:
     """
-    Create a gripper backed by an in-process simulated device, for tests and bring-up without hardware. Only the Modbus slave address and connection_frequency of config apply (the frequency is limited to 0.1 to 1000 Hz); the serial settings are ignored. Motion is instant, and there is no object detection and no fault injection.
+    Create a gripper backed by an in-process simulated device, for tests and bring-up without hardware. Only the Modbus slave address and connection_frequency of config apply; the serial settings are ignored. Motion is instant, and there is no object detection and no fault injection. See Robotiq::makeFakeGripper in the C++ SDK for the frequency range and the errors.
     """
 
 class MotionResult:
@@ -310,11 +310,9 @@ def move_to(gripper: Gripper, opening_metres: float, profile: DeviceProfile, *, 
     """
     Move the fingers to an opening in metres and block until the motion ends.
 
-    speed is in metres per second and effort is 0 to 1; both are required and keyword-only, and timeout is a datetime.timedelta.
+    speed is in metres per second and effort is 0 to 1; both are required and keyword-only, and timeout is a datetime.timedelta. Returns a MotionResult. How the arguments convert, and what each outcome means, is documented on Robotiq::detail::moveTo in the C++ SDK.
 
-    The gripper must be activated first: one that is not does not move, and the call reports TimedOut after the timeout. An opening outside the profile's range is clamped to the nearest end and still reports Reached. A speed outside the profile's range is brought to the nearest end (a speed of zero becomes the slowest speed, not a stop) and an effort above 1 saturates; an effort of 0 is the gripper's minimum force, not none. NotSent means nothing was sent because the opening, speed or effort is NaN, infinite, or a negative speed or effort. A timeout of zero or less does not stop the request being sent: the call returns TimedOut at once and the fingers move. Asking again for the opening the fingers already hold starts no motion and ignores a new speed or effort.
-
-    TimedOut means the call stopped waiting, not that the motion was cancelled: the request stays in force, so the fingers may still move afterwards, for example when a lost link comes back. Send another command to replace it; there is no stop call. After a TimedOut, read get_health and then get_state.
+    TimedOut means the call stopped waiting, not that the motion was cancelled: the request stays in force, so the fingers may still move afterwards. There is no stop call: send another command to replace it. After a TimedOut, read get_health and then get_state.
     """
 
 def open(gripper: Gripper, profile: DeviceProfile, *, speed: float, effort: float, timeout: datetime.timedelta = ...) -> MotionResult:
@@ -331,12 +329,12 @@ def get_state(gripper: Gripper, profile: DeviceProfile) -> State:
     """
     Read the opening in metres and the object detection from the latest status. Non-blocking.
 
-    Only valid while get_health(gripper).reachable is true: after a dropped link it keeps returning the last values. opening_metres is None when the profile cannot convert the position.
+    Only current while get_health(gripper).reachable is true. opening_metres is None when the profile cannot convert the position.
     """
 
 def get_health(gripper: Gripper) -> Health:
     """
     Read the link, activation and fault state from the latest status. Non-blocking.
 
-    When reachable is false every other field is the last status received and may be stale. needs_recover is true only for a major gripper fault, which only recover_from_fault clears; it does not cover controller faults, so also check severity(health.fault.controller_fault()).
+    See Robotiq::detail::getHealth in the C++ SDK for when the fields are stale and what needs_recover covers.
     """
