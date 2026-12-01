@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 
 from robotiq_mcp import __version__
+from robotiq_mcp.config import DEFAULT_EFFORT, MOTION_TIMEOUT_S
+from robotiq_mcp.two_finger import MODEL_VARIABLE, PORT_VARIABLE, TESTED_MODELS
 
 REPOSITORY_VERSION = (Path(__file__).parents[3] / "VERSION").read_text().strip()
 
@@ -35,3 +37,11 @@ def test_the_licence_shipped_with_the_package_is_the_repository_licence():
     shipped = (Path(__file__).parents[1] / "LICENSE").read_text()
 
     assert shipped == (Path(__file__).parents[3] / "LICENSE").read_text()
+
+
+def test_the_readme_states_the_values_the_code_uses():
+    readme = (Path(__file__).parents[1] / "README.md").read_text()
+
+    assert f"{DEFAULT_EFFORT:g} when omitted" in readme
+    assert f"after {MOTION_TIMEOUT_S:g} s" in readme
+    assert all(name in readme for name in (*TESTED_MODELS, MODEL_VARIABLE, PORT_VARIABLE))

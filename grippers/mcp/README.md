@@ -1,4 +1,143 @@
 # robotiq-mcp
 
 MCP server that lets Claude open, close, move, read and recover a Robotiq 2F
-gripper over USB serial, on the `robotiq-grippers` Python bindings of the SDK.
+gripper over USB serial. It speaks MCP over stdio and drives it through the
+`robotiq-grippers` Python bindings of the SDK (`grippers/sdk_python`).
+
+## Requirements
+
+- Linux. The bindings are built and tested on Linux only so far.
+- Python 3.12 or later.
+- Until `robotiq-grippers` is published: `uv`, a C++ toolchain and CMake 3.26 or later,
+  to build it from `grippers/sdk_python`.
+
+## Try it in Claude Code
+
+From the root of the repository:
+
+```
+claude mcp add robotiq -e ROBOTIQ_GRIPPER_MODEL=2f_85 -- uv run --directory grippers/mcp robotiq-mcp
+```
+
+`robotiq-grippers` is pinned to the repository's version, the same one as this
+package. It is not published yet, so `grippers/mcp/pyproject.toml` also points `uv` at
+`grippers/sdk_python` by path (`[tool.uv.sources]`), which it builds with a C++
+toolchain. Once the package is published, the path source is dropped and the pin
+stays. The first start builds the bindings, which takes about a minute: run
+`uv sync --directory grippers/mcp` once beforehand so that the client does not wait for it.
+
+## Configuration
+
+| Variable | Meaning |
+|---|---|
+| `ROBOTIQ_GRIPPER_MODEL` | Required. `2f_85` or `2f_140`. The Hand-E names `hand_e`, `hand_e_100` and `hand_e_c10` are accepted and not tested. |
+| `ROBOTIQ_GRIPPER_PORT` | Optional. The serial port of the gripper. Without it, the one FTDI USB serial port found is used; zero or several is an error that lists the ports. |
+
+A change to either variable applies once the server is reconnected (in Claude Code, run
+`/mcp`) or the client is restarted.
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `gripper_list_grippers` | Name, model, fully-open width and finger speed range. Does not contact the gripper. |
+| `gripper_get_state` | Opening in millimetres and the gripper's own object detection. |
+| `gripper_get_health` | Reachable, active, fault, and whether a recovery is needed. |
+| `gripper_open`, `gripper_close`, `gripper_move_to` | Move the fingers. Return an `outcome`: `reached`, `stopped_on_object`, `incomplete` or `refused`. |
+| `gripper_recover` | Reset a gripper that reports a latched major fault. Refused when no fault is latched. |
+
+## Example prompts
+
+- "What is the opening of the gripper right now, and is it healthy?"
+- "Open the gripper fully, then close it on the part and tell me if it stopped on something."
+- "Close the gripper at half effort and slowly, then tell me how it ended."
+
+## Behaviour to know
+
+- The connection opens at the first tool that needs it. Reads never activate the
+  gripper: the first motion on a gripper that is not active runs its calibration,
+  which moves the fingers through their full range; until then `gripper_get_state`
+  reports no opening.
+- Opening, speed and effort are limited by the server whatever the model asks for:
+  the opening to the model's range, the speed to the model's speed range (full
+  speed when omitted), the effort to 0.0 to 1.0 (0.2 when omitted). Every clamp is
+  said in the result's `detail`.
+- `incomplete` means the call stopped waiting (after 10 s, or when the activation of
+  an inactive gripper timed out) or that a major fault latched during the motion.
+  Nothing is cancelled: a timed-out motion stays in force and the fingers may still
+  move later; after an activation timeout no motion was sent, and a calibration sweep
+  or an earlier request may still move them. There is no stop command; another motion
+  replaces it.
+- `reached` with `object_detected: false` does not prove that nothing is held: a thin
+  or flat part near the closed end may not be detected, and the opening cannot reveal
+  it either. `object_detected` is null when the motion did not finish or was refused.
+- Openings assume the parallel-finger mode of a 2F: around a round object they are not
+  an object width.
+- One motion at a time per gripper; parallel tool calls wait for each other. A call
+  that the client cancels while it waits never starts; a call already running is not
+  stopped.
+- Closing the client during a call does not stop the fingers. The server exits once the
+  call returns, which can take up to about 25 s (a 15 s activation and a 10 s motion).
+- Logs go to stderr.
+
+## Troubleshooting
+
+A connection that failed is tried again at the next tool call, so fixing the cause is
+enough, except for the two variables, which need a reconnect.
+
+| Message or symptom | What to do |
+|---|---|
+| The gripper model is not set | Set `ROBOTIQ_GRIPPER_MODEL` in the server's configuration, then reconnect. |
+| No Robotiq gripper port was found | Plug in the gripper's USB cable, or set `ROBOTIQ_GRIPPER_PORT`. |
+| Several FTDI USB serial ports were found | Set `ROBOTIQ_GRIPPER_PORT` to the gripper's port. |
+| The port is in use by another program | Close the other MCP server, Robotiq tool or serial terminal. |
+| Permission denied | On Linux, add the user to the group that owns the port, usually `dialout` (`uucp` on some distributions), then log out and back in. |
+| The port opened but no gripper answered | Check that the gripper is powered and plugged in, and that no other program is using the port. |
+| `reachable` is false | The link is down. It comes back by itself when the gripper answers; if the cable was unplugged and plugged back in, reconnect the server (`/mcp`) or restart the client. |
+
+## Safety
+
+The fingers can pinch and crush: keep hands, and anything that must not be pinched,
+clear of them while Claude is connected. Interrupting Claude does not stop a motion
+in progress and the SDK has no stop command. To stop the gripper, cut its 24 V
+supply; unplugging the USB cable sends no stop, and a request already sent may keep
+running. When Claude disconnects or the server exits, nothing is sent to the gripper: it
+is not opened, stopped or deactivated, the SDK only stops talking to it. After about a
+second without messages the gripper reports a minor communication fault that clears by
+itself; what the fingers do is not documented here. This is
+not a safety-rated function: the user stays present and able to cut the power. The
+limits the server applies are the gripper's own range, not a safe bound for a given
+part. Keep the motion tools on ask-each-time in the client and do not allow-list them.
+After a 24 V cut the gripper comes back not activated and does nothing by itself (seen on
+a 2F-85 after a short cut, with the server left running and no reconnect needed): the next
+motion activates it again, which sweeps the fingers through their full range, so clear the
+jaws first. A request already sent when the link is lost some other way may still be carried
+out when the link comes back.
+
+## Privacy Policy
+
+The server collects and stores no data, shares nothing with a third party and keeps
+nothing after it exits. It makes no network connection of its own: no name lookup and no
+outgoing connection (the update check of its framework is switched off). Usage: what a
+tool returns, including the USB serial ports found when none can be chosen, goes to Claude
+as the result of the call, and the server's logs go to stderr, which the client may keep.
+Contact: support@robotiq.com.
+
+## Versioning
+
+The version is the repository's `VERSION`. What counts as the documented API: the tool
+names and their arguments, the `outcome` values, the result field names and the two
+environment variables. The wording of the descriptions and of `detail` is for the model,
+not for parsers.
+
+## License
+
+BSD 3-Clause, the license of the repository (`LICENSE` at its root).
+
+## Tests
+
+```
+uv run --directory grippers/mcp pytest
+```
+
+They run without hardware, on the simulated gripper of the SDK and on a test double.
