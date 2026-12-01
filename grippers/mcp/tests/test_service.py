@@ -113,6 +113,25 @@ def test_the_millimetres_of_a_result_are_rounded(service, gripper, value):
     assert service.open_fully(GRIPPER_NAME).achieved_opening_mm == 38.7
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        lambda service, name: service.get_state(name),
+        lambda service, name: service.get_health(name),
+        lambda service, name: service.open_fully(name),
+        lambda service, name: service.close_fully(name),
+        lambda service, name: service.move_to_opening(name, 40.0),
+        lambda service, name: service.recover(name),
+    ],
+    ids=["state", "health", "open", "close", "move_to", "recover"],
+)
+def test_every_command_of_the_service_refuses_an_unknown_name(service, gripper, command):
+    with pytest.raises(UnknownGripperError, match="Unknown gripper 'left'"):
+        command(service, "left")
+
+    assert gripper.calls == []
+
+
 def test_a_gripper_that_is_not_reachable_is_reported_as_such(service, gripper):
     gripper.current_health = BackendHealth(False, True, None, False, "Link down.")
 

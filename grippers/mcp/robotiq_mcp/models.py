@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
-from robotiq_mcp.backend import Outcome
+from robotiq_mcp.backend import Outcome, RecoveryOutcome
 
 
 class GripperInfo(BaseModel):
@@ -65,5 +65,12 @@ class GripperHealth(BaseModel):
         description="The fault the gripper reports, null when none (a communication timeout is left out)"
     )
     fault_needs_recover: bool = Field(description="A major fault is latched; gripper_recover can try to reset it")
+    detail: str
+    backend: str
+
+
+class GripperRecoveryResult(BaseModel):
+    gripper_name: str
+    outcome: RecoveryOutcome
     detail: str
     backend: str

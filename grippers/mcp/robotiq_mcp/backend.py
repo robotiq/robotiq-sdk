@@ -1,6 +1,10 @@
 from dataclasses import dataclass
 from typing import Literal, Protocol, runtime_checkable
 
+REQUEST_STAYS = (
+    "If an earlier motion ended incomplete, its request is still in force: this refusal does not replace it, and "
+    "the fingers may still move when the link returns."
+)
 Outcome = Literal["reached", "stopped_on_object", "incomplete", "refused"]
 RecoveryOutcome = Literal["recovered", "incomplete", "refused"]
 

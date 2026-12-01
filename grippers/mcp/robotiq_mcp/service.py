@@ -3,7 +3,7 @@ import threading
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 
-from robotiq_mcp.backend import GripperBackend
+from robotiq_mcp.backend import REQUEST_STAYS, BackendRecovery, GripperBackend
 from robotiq_mcp.config import (
     DEFAULT_EFFORT,
     MAX_EFFORT,
@@ -15,12 +15,22 @@ from robotiq_mcp.models import (
     GripperHealth,
     GripperInfo,
     GripperMotionResult,
+    GripperRecoveryResult,
     GripperState,
 )
 
 MM_DECIMALS = 2
 DISPLAY_TOLERANCE = 1e-6
 OBJECT_FLAGS = {"stopped_on_object": True, "reached": False}
+NOT_REACHABLE = (
+    "The gripper is not reachable, so it cannot be recovered. "
+    f"{REQUEST_STAYS} Check the cable and the power, then read gripper_get_health."
+)
+NO_FAULT = (
+    "No major fault is latched, so nothing was done: a recovery would release anything the gripper holds "
+    "and move the fingers through their full range for no reason. "
+    "Use gripper_open or gripper_close to move the fingers."
+)
 
 
 class GripperService:
@@ -116,6 +126,23 @@ class GripperService:
             fault=health.fault,
             fault_needs_recover=health.fault_needs_recover,
             detail=health.detail,
+            backend=backend.name,
+        )
+
+    def recover(self, gripper_name: str) -> GripperRecoveryResult:
+        backend = self._backend(gripper_name)
+        with self._command_locks[gripper_name]:
+            health = backend.health()
+            if not health.reachable:
+                recovery = BackendRecovery("refused", NOT_REACHABLE)
+            elif not health.fault_needs_recover:
+                recovery = BackendRecovery("refused", NO_FAULT)
+            else:
+                recovery = backend.recover()
+        return GripperRecoveryResult(
+            gripper_name=gripper_name,
+            outcome=recovery.outcome,
+            detail=recovery.detail,
             backend=backend.name,
         )
 
