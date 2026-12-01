@@ -7,6 +7,7 @@ import pytest
 import robotiq_grippers as sdk
 
 from robotiq_mcp import sdk_backend
+from robotiq_mcp.backend import GripperBackend
 from robotiq_mcp.sdk_backend import SdkBackend
 
 PROFILE = sdk.profile_named("2f_85")
@@ -74,6 +75,11 @@ def test_health_of_a_gripper_that_is_not_active_and_reports_action_delayed_says_
     assert health.fault == "gripper fault ActionDelayed"
     assert health.fault_needs_recover is False
     assert "powered off and on again" in health.detail
+
+
+def test_the_sdk_backend_provides_what_a_backend_has_to(backend):
+    assert isinstance(backend, GripperBackend)
+    assert (backend.name, backend.model) == ("sdk", "2f_85")
 
 
 def test_the_ranges_come_from_the_profile_in_millimetres_without_connecting():
@@ -296,6 +302,17 @@ def test_a_link_that_is_down_says_to_reconnect_the_server_after_a_replug(backend
     assert "reconnect this MCP server" in health.detail
 
 
+@pytest.mark.parametrize(
+    ("result", "outcome"),
+    [(sdk.ActivationResult.Activated, "recovered"), (sdk.ActivationResult.Timeout, "incomplete")],
+)
+def test_a_recovery_reports_whether_the_handshake_completed(backend, calls, result, outcome):
+    calls.recovery = result
+
+    assert backend.recover().outcome == outcome
+    assert calls.recoveries == 1
+
+
 def test_the_connection_is_opened_by_the_first_call_that_needs_it_and_only_once():
     connections = []
     backend = SdkBackend("2f_85", PROFILE, lambda: connections.append(1) or sdk.make_fake_gripper())
@@ -356,6 +373,12 @@ def test_an_activation_that_timed_out_says_a_calibration_may_still_run_and_no_mo
     assert "earlier request" in detail
 
 
+def test_a_recovery_that_timed_out_says_the_fingers_may_still_sweep(backend, calls):
+    calls.recovery = sdk.ActivationResult.Timeout
+
+    assert "may still sweep" in backend.recover().detail
+
+
 def test_an_activation_that_timed_out_is_incomplete_not_refused(backend, calls, monkeypatch):
     monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of(active=False))
     calls.activation = sdk.ActivationResult.Timeout
@@ -386,6 +409,20 @@ def test_a_gripper_that_is_not_active_and_has_a_latched_fault_does_not_promise_a
     assert "gripper_recover" in detail
 
 
+def test_a_recovery_that_leaves_the_fault_latched_is_not_reported_as_recovered(backend, calls, monkeypatch):
+    monkeypatch.setattr(
+        sdk,
+        "get_health",
+        lambda gripper: health_of(needs_recover=True, gripper_fault=sdk.GripperFault.InternalFault),
+    )
+
+    recovery = backend.recover()
+
+    assert (recovery.outcome, calls.recoveries) == ("incomplete", 1)
+    assert "InternalFault" in recovery.detail
+    assert "Do not call gripper_recover again" in recovery.detail
+
+
 def test_a_state_read_on_a_gripper_that_is_not_active_says_so(backend, monkeypatch):
     monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of(active=False))
 
@@ -414,6 +451,13 @@ def test_each_outcome_carries_its_own_detail(backend, calls, outcome, fragment):
     assert fragment in backend.move_to(40.0, 0.2, 150.0, 10.0).detail
 
 
+def test_a_recovery_that_completed_says_so_and_nothing_else(backend):
+    detail = backend.recover().detail
+
+    assert "completed" in detail
+    assert "did not complete" not in detail
+
+
 def test_a_healthy_gripper_says_all_is_well(backend):
     assert "reachable, active and reports no fault" in backend.health().detail
 
@@ -435,6 +479,12 @@ def test_the_refusal_for_a_latched_fault_names_the_fault(backend, monkeypatch):
     )
 
     assert "InternalFault" in backend.move_to(40.0, 0.2, 150.0, 10.0).detail
+
+
+def test_the_real_recovery_of_the_sdk_completes_on_the_simulated_gripper():
+    backend = SdkBackend("2f_85", PROFILE, sdk.make_fake_gripper)
+
+    assert backend.recover().outcome == "recovered"
 
 
 def fault_latching_after_the_motion(monkeypatch, calls, **fault):
@@ -495,6 +545,20 @@ def test_a_stale_latched_fault_on_a_link_that_is_down_does_not_invite_a_recovery
     assert (health.reachable, health.fault_needs_recover) == (False, True)
     assert "can try to reset it" not in health.detail
     assert "refused until the link is back" in health.detail
+
+
+def test_a_recovery_whose_link_drops_before_the_fault_can_be_read_is_incomplete(backend, monkeypatch):
+    monkeypatch.setattr(
+        sdk,
+        "get_health",
+        lambda gripper: health_of(reachable=False, needs_recover=True, gripper_fault=sdk.GripperFault.InternalFault),
+    )
+
+    recovery = backend.recover()
+
+    assert recovery.outcome == "incomplete"
+    assert "link" in recovery.detail
+    assert "Do not call gripper_recover again" not in recovery.detail
 
 
 def test_a_latched_fault_read_while_the_link_is_down_does_not_downgrade_a_motion(backend, calls, monkeypatch):

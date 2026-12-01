@@ -18,6 +18,7 @@ from robotiq_mcp.backend import (
     REQUEST_STAYS,
     BackendHealth,
     BackendMotion,
+    BackendRecovery,
     BackendState,
     Outcome,
 )
@@ -99,6 +100,23 @@ FAULT_DURING_MOTION = (
 )
 FAULT_REPORTED = "The gripper reports {fault}."
 ALL_WELL = "The gripper is reachable, active and reports no fault."
+RECOVERED = (
+    "The recovery handshake completed: the gripper let go of anything it held "
+    "and moved its fingers through their full range."
+)
+RECOVERY_NOT_CLEARED = (
+    "The recovery handshake completed but the gripper still reports {fault}. Do not call gripper_recover "
+    "again: ask the user to check the cause (emergency stop, 24 V supply, overcurrent) or to power-cycle the gripper."
+)
+RECOVERY_LINK_LOST = (
+    "The recovery handshake completed but the link dropped before the fault could be read, so the gripper "
+    "may still be latched. Read gripper_get_health once the link is back, before acting."
+)
+RECOVERY_TIMEOUT = (
+    "The recovery handshake did not complete in time: the fingers may have swept their full range and may "
+    "still sweep, and an earlier request may still be in force, for example when a lost link comes back. "
+    "Read gripper_get_health, then gripper_get_state, before acting."
+)
 
 
 class SdkBackend:
@@ -156,6 +174,17 @@ class SdkBackend:
             fault_needs_recover=latched,
             detail=describe_health(health, fault, latched),
         )
+
+    def recover(self) -> BackendRecovery:
+        gripper = self._connected()
+        if sdk.recover_from_fault(gripper) != ActivationResult.Activated:
+            return BackendRecovery("incomplete", RECOVERY_TIMEOUT)
+        health = sdk.get_health(gripper)
+        if not health.reachable:
+            return BackendRecovery("incomplete", RECOVERY_LINK_LOST)
+        if has_latched_major_fault(health):
+            return BackendRecovery("incomplete", RECOVERY_NOT_CLEARED.format(fault=describe_fault(health.fault)))
+        return BackendRecovery("recovered", RECOVERED)
 
     def _state_of(self, gripper: Gripper, health: sdk.Health) -> BackendState:
         if not health.reachable:
