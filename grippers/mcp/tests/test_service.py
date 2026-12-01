@@ -1,0 +1,96 @@
+import threading
+import time
+from datetime import UTC, datetime
+
+import pytest
+from fakes.gripper import MockGripperBackend
+from fastmcp.exceptions import ToolError
+
+from robotiq_mcp.backend import BackendState
+from robotiq_mcp.config import GRIPPER_NAME
+from robotiq_mcp.errors import UnknownGripperError
+from robotiq_mcp.service import GripperService
+
+
+def test_the_listing_gives_the_name_model_and_ranges_of_the_backend(service):
+    (info,) = service.list_grippers()
+
+    assert (info.gripper_name, info.model, info.backend) == (GRIPPER_NAME, "mock_2f_85", "mock")
+    assert (info.max_opening_mm, info.min_speed_mm_s, info.max_speed_mm_s) == (85.0, 20.0, 150.0)
+
+
+def test_the_backends_are_found_at_the_first_call_and_not_before():
+    searches = []
+
+    def provider():
+        searches.append(1)
+        return {GRIPPER_NAME: MockGripperBackend()}
+
+    service = GripperService(provider)
+    assert searches == []
+
+    service.list_grippers()
+    service.list_grippers()
+
+    assert searches == [1]
+
+
+def test_a_search_that_failed_is_made_again_at_the_next_call():
+    searches = []
+
+    def provider():
+        searches.append(1)
+        if len(searches) == 1:
+            raise RuntimeError("no port")
+        return {GRIPPER_NAME: MockGripperBackend()}
+
+    service = GripperService(provider)
+    with pytest.raises(RuntimeError, match="no port"):
+        service.list_grippers()
+
+    assert [info.gripper_name for info in service.list_grippers()] == [GRIPPER_NAME]
+
+
+def test_an_unknown_gripper_name_lists_the_known_ones(service):
+    with pytest.raises(UnknownGripperError, match=f"Unknown gripper 'left'. Available: {GRIPPER_NAME}"):
+        service.get_state("left")
+
+
+def test_the_state_carries_the_reading_rounded_and_stamped(service, gripper):
+    gripper.opening_mm = 41.23456
+
+    state = service.get_state(GRIPPER_NAME)
+
+    assert (state.opening_mm, state.object_detected, state.backend) == (41.23, False, "mock")
+    assert abs((datetime.now(UTC) - state.measured_at).total_seconds()) < 5
+
+
+def test_a_reading_the_backend_could_not_take_stays_empty_with_its_reason(service, gripper):
+    gripper.read_state = lambda: BackendState(None, None, "The link is down.")
+
+    state = service.get_state(GRIPPER_NAME)
+
+    assert (state.opening_mm, state.object_detected, state.detail) == (None, None, "The link is down.")
+
+
+def test_the_first_calls_arriving_together_search_for_the_backends_once():
+    searches = []
+
+    def provider():
+        searches.append(1)
+        time.sleep(0.05)
+        return {GRIPPER_NAME: MockGripperBackend()}
+
+    service = GripperService(provider)
+    askers = [threading.Thread(target=service.list_grippers) for _ in range(4)]
+
+    for asker in askers:
+        asker.start()
+    for asker in askers:
+        asker.join()
+
+    assert searches == [1]
+
+
+def test_an_unknown_gripper_error_is_a_tool_error_so_that_its_text_is_never_masked():
+    assert issubclass(UnknownGripperError, ToolError)

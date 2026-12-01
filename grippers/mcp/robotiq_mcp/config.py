@@ -1,0 +1,1 @@
+GRIPPER_NAME = "gripper"

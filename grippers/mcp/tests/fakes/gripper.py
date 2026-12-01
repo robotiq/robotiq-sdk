@@ -7,7 +7,10 @@ from robotiq_mcp.backend import (
     BackendMotion,
     BackendRecovery,
     BackendState,
+    GripperBackend,
 )
+from robotiq_mcp.config import GRIPPER_NAME
+from robotiq_mcp.service import GripperService
 
 FINGERS = 2
 HEALTHY = BackendHealth(reachable=True, active=True, fault=None, fault_needs_recover=False)
@@ -19,6 +22,10 @@ LATCHED_BUT_UNREACHABLE = BackendHealth(
 
 def instant(_seconds: float) -> None:
     return None
+
+
+def service_of(gripper: GripperBackend) -> GripperService:
+    return GripperService(lambda: {GRIPPER_NAME: gripper})
 
 
 @dataclass(frozen=True)
