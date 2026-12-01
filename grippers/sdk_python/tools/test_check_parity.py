@@ -393,6 +393,34 @@ class Main(unittest.TestCase):
         self.assertEqual(1, result.returncode)
         self.assertIn("moveTo", result.stderr)
 
+    def mutate(self, source, *replacements):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self.copy_src(tmp)
+            path = src / source
+            text = path.read_text()
+            for old, new in replacements:
+                self.assertIn(old, text)
+                text = text.replace(old, new)
+            path.write_text(text)
+            return self.run_main(src)
+
+    def test_a_member_whose_name_is_bound_on_another_class_fails(self):
+        raw = ('.def("raw", &FaultStatus::raw)', '.def("renamed", &FaultStatus::raw)')
+        result = self.mutate("fault_status.cpp", raw)
+        self.assertEqual(1, result.returncode)
+        self.assertIn("FaultStatus::raw", result.stderr)
+
+    def test_a_member_whose_name_is_also_a_field_elsewhere_fails(self):
+        flags = ".def(\"%s\", &GripperStatusFlags::objectDetection)"
+        result = self.mutate("status.cpp", (flags % "object_detection", flags % "renamed"))
+        self.assertEqual(1, result.returncode)
+        self.assertIn("GripperStatusFlags::objectDetection", result.stderr)
+
+    def test_a_gripper_without_its_constructor_fails(self):
+        result = self.mutate("gripper.cpp", ('"__init__"', '"renamed"'))
+        self.assertEqual(1, result.returncode)
+        self.assertIn("Gripper::Gripper", result.stderr)
+
     def test_a_missing_enum_member_in_the_real_sources_fails_and_names_it(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = self.copy_src(tmp)
