@@ -23,7 +23,8 @@ that is not bound is not seen.
 
 The enumerators of every C++ enum that has a binding must also be the members of
 the bound enum (`None` becomes `None_`; `ReservedN` members stand for codes the
-header does not name).
+header does not name), and each member must be bound to the enumerator of its own
+name.
 
     python3 tools/check_parity.py
 """
@@ -47,6 +48,8 @@ TOKEN = re.compile(r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\\n])*\"|'(?:\\[^\n]|[^'\\
 ENUM = re.compile(r"\benum\s+class\s+(\w+)\s*(?::[^{;]*)?\{([^}]*)\}")
 BOUND_MEMBER = re.compile(r'\.value\(\s*"(\w+)"')
 ENUM_OWNER = re.compile(r"\benum_\s*<\s*([\w:]+)")
+BOUND_VALUE = re.compile(r'\.value\(\s*"(\w+)"\s*,\s*(?:::)?(\w+(?:::\w+)*)\s*[,)]')
+RESERVED = re.compile(r"Reserved\d+")
 
 
 def blank_tokens(text, keep_strings):
@@ -70,11 +73,15 @@ def strip(text):
     return re.sub(r"^\s*#[^\n]*(?:\\\n[^\n]*)*", " ", text, flags=re.M)
 
 
+def python_name(enumerator):
+    return enumerator + "_" if keyword.iskeyword(enumerator) else enumerator
+
+
 def enumerators(text):
     found = {}
     for name, body in ENUM.findall(strip(text)):
         names = [re.match(r"\s*(\w+)", piece).group(1) for piece in body.split(",") if piece.strip()]
-        found[name] = {member + "_" if keyword.iskeyword(member) else member for member in names}
+        found[name] = {python_name(member) for member in names}
     return found
 
 
@@ -95,6 +102,10 @@ def unplaced_enum_values(text):
 
 def bound_enumerators(text):
     return {name: set(BOUND_MEMBER.findall(chain)) for name, chain in enum_chains(text)}
+
+
+def bound_pairs(text):
+    return {name: BOUND_VALUE.findall(chain) for name, chain in enum_chains(text)}
 
 
 def statements(text):
@@ -270,14 +281,26 @@ def check(headers, src_dir, not_exposed_file):
     for entry in sorted(not_exposed):
         if entry not in public:
             problems.append(f"{entry}: listed in not_exposed.txt but names no public function")
-    for name, members in sorted(bound_enumerators(binding_text).items()):
+    bound_members = bound_enumerators(binding_text)
+    for name, members in sorted(bound_members.items()):
         if name not in header_enums:
             continue
-        named = {member for member in members if not re.fullmatch(r"Reserved\d+", member)}
+        named = {member for member in members if not RESERVED.fullmatch(member)}
         for member in sorted(header_enums[name] - named):
             problems.append(f"enum {name}: the header names {member} but the binding has no such member")
         for member in sorted(named - header_enums[name]):
             problems.append(f"enum {name}: the binding has {member} but the header does not name it")
+    for name, pairs in sorted(bound_pairs(binding_text).items()):
+        for member, enumerator in pairs:
+            if member != python_name(enumerator.split("::")[-1]):
+                problems.append(f"enum {name}: the member {member} is bound to {enumerator}")
+        plain = {member for member, _ in pairs}
+        for member in sorted(bound_members[name] - plain):
+            if not RESERVED.fullmatch(member):
+                problems.append(
+                    f"enum {name}: the member {member} is not bound to {name}::{member} itself "
+                    "(a cast or an expression hides which enumerator it carries)"
+                )
     for statement in unplaced_enum_values(binding_text):
         member = BOUND_MEMBER.search(statement).group(1)
         problems.append(

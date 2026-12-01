@@ -353,6 +353,12 @@ class Check(unittest.TestCase):
         binding = self.FULL.replace('.value("Low"', '.value("Reserved3", Level(3)).value("Low"')
         self.assertEqual([], self.run_check(binding, ""))
 
+    def test_a_member_bound_with_a_docstring_is_still_paired(self):
+        binding = self.FULL.replace('.value("Low", Level::Low)', '.value("Low", Level::High, "the low one")')
+        problems = self.run_check(binding, "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("Level::High", problems[0])
+
     def test_a_character_literal_does_not_hide_the_statements_after_it(self):
         binding = self.FULL.replace('.def("spin_speed", f)', ".def(\"spin_speed\", f, nb::arg('(')) ").replace(
             ' m.def("do_thing", f);', ""
@@ -368,6 +374,57 @@ class Check(unittest.TestCase):
             rest = body.replace(first, "")
             binding = source + "   " + first + "\n   " + rest.strip() + "\n}\n"
             self.assertEqual([], self.run_check(binding, ""), first)
+
+    def test_an_enum_bound_with_extra_arguments_keeps_its_pairs_checked(self):
+        arithmetic = 'nb::enum_<Level>(m, "Level", nb::is_arithmetic())'
+        binding = self.FULL.replace('nb::enum_<Level>(m, "Level")', arithmetic)
+        both = '.value("Low", Level::Low).value("High", Level::High)'
+        swapped = binding.replace(both, '.value("Low", Level::High).value("High", Level::Low)')
+        self.assertEqual(2, len(self.run_check(swapped, "")))
+
+    def test_a_named_member_bound_through_a_cast_is_reported(self):
+        binding = self.FULL.replace('.value("Low", Level::Low)', '.value("Low", static_cast<Level>(1))')
+        problems = self.run_check(binding, "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("Low", problems[0])
+        self.assertIn("Level::Low", problems[0])
+
+    def test_an_enum_bound_under_its_namespace_is_still_checked(self):
+        qualified = self.FULL.replace('nb::enum_<Level>(m, "Level")', 'nb::enum_<Robotiq::Level>(m, "Level")')
+        self.assertEqual([], self.run_check(qualified, ""))
+        problems = self.run_check(qualified.replace('.value("High", Level::High)', ""), "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("High", problems[0])
+        swapped = qualified.replace('.value("Low", Level::Low)', '.value("Low", Level::High)')
+        self.assertTrue(any("Level::High" in problem for problem in self.run_check(swapped, "")))
+
+    def test_an_enumerator_written_with_a_leading_scope_operator_is_paired(self):
+        binding = self.FULL.replace('.value("Low", Level::Low)', '.value("Low", ::Robotiq::Level::Low)')
+        self.assertEqual([], self.run_check(binding, ""))
+
+    def test_the_enums_of_every_header_are_compared(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "include").mkdir()
+            (root / "include" / "a.hpp").write_text(HEADER)
+            (root / "include" / "b.hpp").write_text("namespace Robotiq { enum class Other { Zed, Yak }; }\n")
+            (root / "src").mkdir()
+            other = ' nb::enum_<Other>(m, "Other").value("Zed", Other::Zed).value("Yak", Other::Yak);'
+            (root / "src" / "w.cpp").write_text(self.without('.value("High", Level::High)') + other)
+            (root / "not_exposed.txt").write_text("")
+            headers = [root / "include" / "a.hpp", root / "include" / "b.hpp"]
+            problems = cp.check(headers, root / "src", root / "not_exposed.txt")
+        self.assertEqual(1, len(problems))
+        self.assertIn("High", problems[0])
+
+    def test_fails_when_a_member_is_bound_to_another_enumerator(self):
+        swapped = '.value("Low", Level::High).value("High", Level::Low)'
+        binding = self.FULL.replace('.value("Low", Level::Low).value("High", Level::High)', swapped)
+        problems = self.run_check(binding, "")
+        self.assertEqual(2, len(problems))
+        self.assertTrue(any("Low" in problem and "Level::High" in problem for problem in problems))
+        self.assertTrue(any("High" in problem and "Level::Low" in problem for problem in problems))
+
 
 class Main(unittest.TestCase):
     def run_main(self, src):
@@ -420,6 +477,17 @@ class Main(unittest.TestCase):
         result = self.mutate("gripper.cpp", ('"__init__"', '"renamed"'))
         self.assertEqual(1, result.returncode)
         self.assertIn("Gripper::Gripper", result.stderr)
+
+    def test_swapped_enum_member_names_in_the_real_sources_fail(self):
+        moving = '.value("Moving", ObjectDetection::%s)'
+        there = '.value("AtRequestedPosition", ObjectDetection::%s)'
+        result = self.mutate(
+            "status.cpp",
+            (moving % "Moving", moving % "AtRequestedPosition"),
+            (there % "AtRequestedPosition", there % "Moving"),
+        )
+        self.assertEqual(1, result.returncode)
+        self.assertEqual(2, result.stderr.count("is bound to ObjectDetection::"))
 
     def test_a_missing_enum_member_in_the_real_sources_fails_and_names_it(self):
         with tempfile.TemporaryDirectory() as tmp:
