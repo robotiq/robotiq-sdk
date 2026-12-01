@@ -4,6 +4,7 @@ from datetime import timedelta
 
 import robotiq_grippers as sdk
 from robotiq_grippers import (
+    ActivationResult,
     ControllerFault,
     DeviceProfile,
     FaultSeverity,
@@ -14,6 +15,7 @@ from robotiq_grippers import (
 )
 
 from robotiq_mcp.backend import (
+    REQUEST_STAYS,
     BackendHealth,
     BackendMotion,
     BackendState,
@@ -51,9 +53,22 @@ DETAILS: dict[MotionOutcome, str] = {
     MotionOutcome.NotSent: NOT_SENT,
 }
 NOT_REACHABLE_STATE = "The gripper is not reachable: its link is down, so there is no fresh reading."
+NOT_REACHABLE_MOTION = (
+    f"Nothing was sent: the gripper is not reachable (its link is down). {REQUEST_STAYS} Read gripper_get_health."
+)
 CHECK_THE_CAUSE = (
     "With the user's agreement, gripper_recover can try to reset it; if the fault stays, ask the user to "
     "check its cause (emergency stop, 24 V supply, overcurrent)."
+)
+FAULT_LATCHED_MOTION = "Nothing was sent: a major fault is latched ({fault}). " + CHECK_THE_CAUSE
+ACTIVATION_FAULT = (
+    "Nothing was sent: the gripper refused to activate because a major fault is latched. With the user's "
+    "agreement, gripper_recover can try to reset it."
+)
+ACTIVATION_TIMEOUT = (
+    "The motion was not sent: the gripper did not finish activating in time. Its calibration sweep through "
+    "the full range may have run and may still run, and an earlier request may still be in force, for "
+    "example when a lost link comes back. Read gripper_get_health, then gripper_get_state, before acting."
 )
 LINK_DOWN = (
     "The gripper is not reachable: its link is down, so the other fields are the last status received "
@@ -104,6 +119,9 @@ class SdkBackend:
 
     def move_to(self, opening_mm: float, effort: float, speed_mm_s: float, timeout_s: float) -> BackendMotion:
         gripper = self._connected()
+        refusal = self._refusal(gripper)
+        if refusal is not None:
+            return refusal
         result = sdk.move_to(
             gripper,
             opening_mm / MM_PER_M,
@@ -144,6 +162,21 @@ class SdkBackend:
             if self._gripper is None:
                 self._gripper = self._connect()
             return self._gripper
+
+    def _refusal(self, gripper: Gripper) -> BackendMotion | None:
+        health = sdk.get_health(gripper)
+        if not health.reachable:
+            return BackendMotion("refused", None, NOT_REACHABLE_MOTION)
+        if has_latched_major_fault(health):
+            return BackendMotion("refused", None, FAULT_LATCHED_MOTION.format(fault=describe_fault(health.fault)))
+        if health.active:
+            return None
+        activation = sdk.activate(gripper)
+        if activation == ActivationResult.FaultLatched:
+            return BackendMotion("refused", None, ACTIVATION_FAULT)
+        if activation == ActivationResult.Timeout:
+            return BackendMotion("incomplete", None, ACTIVATION_TIMEOUT)
+        return None
 
 
 def to_mm(metres: float | None) -> float | None:

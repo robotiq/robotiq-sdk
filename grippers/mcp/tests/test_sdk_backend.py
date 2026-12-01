@@ -141,6 +141,40 @@ def test_the_final_opening_is_unknown_when_the_link_dropped_during_the_motion(ba
     assert backend.move_to(40.0, 0.2, 150.0, 10.0).final_opening_mm is None
 
 
+def test_a_gripper_that_is_not_active_is_activated_before_the_motion(backend, calls, monkeypatch):
+    monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of(active=False))
+
+    backend.move_to(40.0, 0.2, 150.0, 10.0)
+
+    assert (calls.activations, len(calls.moves)) == (1, 1)
+
+
+def test_a_gripper_that_is_active_is_not_activated_again(backend, calls):
+    backend.move_to(40.0, 0.2, 150.0, 10.0)
+
+    assert calls.activations == 0
+
+
+@pytest.mark.parametrize(
+    ("health", "activation", "reason"),
+    [
+        (health_of(reachable=False), None, "not reachable"),
+        (health_of(needs_recover=True), None, "gripper_recover"),
+        (health_of(controller_fault=sdk.ControllerFault.EmergencyStop), None, "gripper_recover"),
+        (health_of(active=False), sdk.ActivationResult.FaultLatched, "gripper_recover"),
+    ],
+    ids=["unreachable", "fault-latched", "controller-fault", "activation-refused"],
+)
+def test_a_motion_is_refused_when_the_gripper_cannot_take_it(backend, calls, monkeypatch, health, activation, reason):
+    monkeypatch.setattr(sdk, "get_health", lambda gripper: health)
+    calls.activation = activation
+
+    motion = backend.move_to(40.0, 0.2, 150.0, 10.0)
+
+    assert (motion.outcome, motion.final_opening_mm, calls.moves) == ("refused", None, [])
+    assert reason in motion.detail
+
+
 @pytest.mark.parametrize(
     ("detection", "expected"),
     [
@@ -309,6 +343,36 @@ def test_calls_arriving_together_share_one_connection():
     assert connections == [1]
 
 
+def test_an_activation_that_timed_out_says_a_calibration_may_still_run_and_no_motion_was_sent(
+    backend, calls, monkeypatch
+):
+    monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of(active=False))
+    calls.activation = sdk.ActivationResult.Timeout
+
+    detail = backend.move_to(40.0, 0.2, 150.0, 10.0).detail
+
+    assert "The motion was not sent" in detail
+    assert "may still run" in detail
+    assert "earlier request" in detail
+
+
+def test_an_activation_that_timed_out_is_incomplete_not_refused(backend, calls, monkeypatch):
+    monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of(active=False))
+    calls.activation = sdk.ActivationResult.Timeout
+
+    motion = backend.move_to(40.0, 0.2, 150.0, 10.0)
+
+    assert (motion.outcome, motion.final_opening_mm, calls.moves) == ("incomplete", None, [])
+    assert "did not finish activating" in motion.detail
+
+
+def test_a_gripper_that_reports_already_active_gets_its_motion(backend, calls, monkeypatch):
+    monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of(active=False))
+    calls.activation = sdk.ActivationResult.AlreadyActive
+
+    assert backend.move_to(40.0, 0.2, 150.0, 10.0).outcome == "reached"
+
+
 def test_a_gripper_that_is_not_active_and_has_a_latched_fault_does_not_promise_a_calibration(backend, monkeypatch):
     monkeypatch.setattr(
         sdk,
@@ -363,6 +427,16 @@ def test_a_minor_fault_is_reported_without_asking_for_a_recovery(backend, monkey
     assert "gripper_recover" not in detail
 
 
+def test_the_refusal_for_a_latched_fault_names_the_fault(backend, monkeypatch):
+    monkeypatch.setattr(
+        sdk,
+        "get_health",
+        lambda gripper: health_of(needs_recover=True, gripper_fault=sdk.GripperFault.InternalFault),
+    )
+
+    assert "InternalFault" in backend.move_to(40.0, 0.2, 150.0, 10.0).detail
+
+
 def test_a_gripper_that_is_not_active_says_its_calibration_may_be_running(backend, monkeypatch):
     monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of(active=False))
 
@@ -395,6 +469,23 @@ def test_a_motion_that_sent_nothing_takes_its_outcome_and_detail_from_the_tables
     motion = backend.move_to(40.0, 0.2, 150.0, 10.0)
 
     assert (motion.outcome, motion.detail) == ("incomplete", "From the table.")
+
+
+def test_a_motion_refused_on_a_link_that_is_down_does_not_invite_a_recovery_and_says_an_earlier_request_may_stay(
+    backend, monkeypatch
+):
+    monkeypatch.setattr(
+        sdk,
+        "get_health",
+        lambda gripper: health_of(reachable=False, needs_recover=True, gripper_fault=sdk.GripperFault.InternalFault),
+    )
+
+    motion = backend.move_to(40.0, 0.2, 150.0, 10.0)
+
+    assert motion.outcome == "refused"
+    assert "not reachable" in motion.detail
+    assert "gripper_recover" not in motion.detail
+    assert "still in force" in motion.detail
 
 
 def test_a_timed_out_motion_still_reports_where_the_fingers_are(backend, calls, monkeypatch):
