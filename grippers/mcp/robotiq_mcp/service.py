@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from robotiq_mcp.backend import GripperBackend
 from robotiq_mcp.errors import UnknownGripperError
 from robotiq_mcp.models import (
+    GripperHealth,
     GripperInfo,
     GripperState,
 )
@@ -47,6 +48,19 @@ class GripperService:
             detail=state.detail,
             backend=backend.name,
             measured_at=datetime.now(UTC),
+        )
+
+    def get_health(self, gripper_name: str) -> GripperHealth:
+        backend = self._backend(gripper_name)
+        health = backend.health()
+        return GripperHealth(
+            gripper_name=gripper_name,
+            reachable=health.reachable,
+            active=health.active,
+            fault=health.fault,
+            fault_needs_recover=health.fault_needs_recover,
+            detail=health.detail,
+            backend=backend.name,
         )
 
     def _known(self) -> dict[str, GripperBackend]:

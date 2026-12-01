@@ -6,7 +6,7 @@ import pytest
 from fakes.gripper import MockGripperBackend
 from fastmcp.exceptions import ToolError
 
-from robotiq_mcp.backend import BackendState
+from robotiq_mcp.backend import BackendHealth, BackendState
 from robotiq_mcp.config import GRIPPER_NAME
 from robotiq_mcp.errors import UnknownGripperError
 from robotiq_mcp.service import GripperService
@@ -73,6 +73,20 @@ def test_a_reading_the_backend_could_not_take_stays_empty_with_its_reason(servic
     assert (state.opening_mm, state.object_detected, state.detail) == (None, None, "The link is down.")
 
 
+def test_the_health_carries_what_the_backend_reports(service, gripper):
+    gripper.current_health = BackendHealth(True, False, "gripper fault OverTemperature", False, "Cooling down.")
+
+    health = service.get_health(GRIPPER_NAME)
+
+    assert (health.reachable, health.active, health.fault, health.fault_needs_recover, health.detail) == (
+        True,
+        False,
+        "gripper fault OverTemperature",
+        False,
+        "Cooling down.",
+    )
+
+
 def test_the_first_calls_arriving_together_search_for_the_backends_once():
     searches = []
 
@@ -90,6 +104,12 @@ def test_the_first_calls_arriving_together_search_for_the_backends_once():
         asker.join()
 
     assert searches == [1]
+
+
+def test_a_gripper_that_is_not_reachable_is_reported_as_such(service, gripper):
+    gripper.current_health = BackendHealth(False, True, None, False, "Link down.")
+
+    assert service.get_health(GRIPPER_NAME).reachable is False
 
 
 def test_an_unknown_gripper_error_is_a_tool_error_so_that_its_text_is_never_masked():

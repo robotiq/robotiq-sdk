@@ -33,3 +33,15 @@ class GripperState(BaseModel):
     measured_at: datetime = Field(
         description="UTC time at which this server answered; it is not the time of the gripper's own reading"
     )
+
+
+class GripperHealth(BaseModel):
+    gripper_name: str
+    reachable: bool
+    active: bool
+    fault: str | None = Field(
+        description="The fault the gripper reports, null when none (a communication timeout is left out)"
+    )
+    fault_needs_recover: bool = Field(description="A major fault is latched; gripper_recover can try to reset it")
+    detail: str
+    backend: str
