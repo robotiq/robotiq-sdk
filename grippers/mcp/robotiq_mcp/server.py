@@ -10,6 +10,7 @@ from robotiq_mcp.models import (
     GripperHealth,
     GripperInfo,
     GripperMotionResult,
+    GripperRecoveryResult,
     GripperState,
 )
 from robotiq_mcp.service import GripperService
@@ -42,6 +43,7 @@ MOVES = {
     "idempotent_hint": True,
     "open_world_hint": True,
 }
+RECOVERS = {**MOVES, "idempotent_hint": False}
 
 STOP_NOTE = (
     'Stopping on something before the commanded position is outcome="stopped_on_object" with '
@@ -199,5 +201,29 @@ def build_mcp(service: GripperService) -> FastMCP:
     )
     def gripper_get_health(gripper_name: str) -> GripperHealth:
         return service.get_health(gripper_name)
+
+    @mcp.tool(
+        name="gripper_recover",
+        annotations={**RECOVERS, "title": "Recover gripper from a fault"},
+        description=describe(
+            """
+            Reset one gripper that reports a latched major fault.
+
+            The reset releases anything the gripper holds and moves the fingers through their full
+            range: call it only when the user has asked for the recovery or agreed to it. Only for a
+            gripper whose gripper_get_health shows fault_needs_recover=true: it is refused when no major
+            fault is latched and when the gripper is not reachable.
+            outcome="incomplete" means the fingers may still be sweeping their full range, that the
+            gripper still reports the fault afterwards, or that the link dropped before the fault could
+            be read: then do not call it again, and read gripper_get_health, then gripper_get_state,
+            before acting.
+
+            Args:
+                gripper_name: Name of the gripper (see gripper_list_grippers).
+            """
+        ),
+    )
+    def gripper_recover(gripper_name: str) -> GripperRecoveryResult:
+        return service.recover(gripper_name)
 
     return mcp

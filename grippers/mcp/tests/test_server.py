@@ -1,6 +1,8 @@
 import asyncio
 import json
 import math
+import re
+from pathlib import Path
 
 import pytest
 from fakes.gripper import LATCHED, MockGripperBackend, instant, service_of
@@ -15,6 +17,15 @@ from robotiq_mcp.models import GripperMotionResult
 from robotiq_mcp.server import INSTRUCTIONS, Finite, build_mcp
 from robotiq_mcp.service import GripperService
 
+EXPECTED_TOOLS = {
+    "gripper_list_grippers",
+    "gripper_get_state",
+    "gripper_open",
+    "gripper_close",
+    "gripper_move_to",
+    "gripper_get_health",
+    "gripper_recover",
+}
 MOTIONS = {"gripper_open", "gripper_close", "gripper_move_to"}
 
 
@@ -43,6 +54,10 @@ def call(mcp, tool, **arguments):
             return (await client.call_tool(tool, arguments)).data
 
     return asyncio.run(run())
+
+
+def test_the_server_offers_the_seven_tools_and_nothing_else(tools):
+    assert set(tools) == EXPECTED_TOOLS
 
 
 def test_every_tool_name_fits_in_sixty_four_characters(tools):
@@ -96,6 +111,13 @@ def test_every_motion_says_the_first_one_may_calibrate_the_gripper(tools):
         assert "calibrat" in tools[name].description, name
 
 
+def test_the_recovery_says_it_releases_what_the_gripper_holds_and_when_it_applies(tools):
+    description = tools["gripper_recover"].description
+    assert "releases anything the gripper holds" in description
+    assert "fault_needs_recover=true" in description
+    assert "incomplete" in description
+
+
 def test_the_instructions_name_the_unit_and_what_an_incomplete_motion_means():
     assert "millimetres" in INSTRUCTIONS
     assert "incomplete" in INSTRUCTIONS
@@ -140,6 +162,20 @@ def test_an_open_reaches_the_widest_opening(mcp):
     assert (result.outcome, result.achieved_opening_mm) == ("reached", 85.0)
 
 
+def test_a_recovery_without_a_latched_fault_comes_back_refused_not_as_an_error(mcp, gripper):
+    result = call(mcp, "gripper_recover", gripper_name=GRIPPER_NAME)
+
+    assert (result.outcome, gripper.recoveries) == ("refused", 0)
+
+
+def test_a_latched_fault_can_be_recovered():
+    gripper = MockGripperBackend(health=LATCHED)
+
+    result = call(mcp_of(gripper), "gripper_recover", gripper_name=GRIPPER_NAME)
+
+    assert (result.outcome, gripper.recoveries) == ("recovered", 1)
+
+
 def test_the_health_is_returned_with_its_fault_and_recovery_flag():
     gripper = MockGripperBackend(health=LATCHED)
 
@@ -148,7 +184,7 @@ def test_the_health_is_returned_with_its_fault_and_recovery_flag():
     assert (health.reachable, health.fault, health.fault_needs_recover) == (True, "gripper fault InternalFault", True)
 
 
-@pytest.mark.parametrize("tool", sorted({"gripper_get_state", "gripper_get_health"}))
+@pytest.mark.parametrize("tool", sorted(EXPECTED_TOOLS - {"gripper_list_grippers"}))
 def test_an_unknown_gripper_comes_back_as_an_error_listing_the_known_ones(mcp, gripper, tool):
     arguments = {"position_mm": 40.0} if tool == "gripper_move_to" else {}
 
@@ -246,13 +282,47 @@ def test_the_values_are_called_nominal_to_a_millimetre_or_two_where_the_model_re
     assert "millimetre or two" in tools["gripper_move_to"].description
 
 
+def test_the_recovery_and_the_listing_state_their_conditions(tools):
+    recover = tools["gripper_recover"].description
+    assert "do not call it again" in recover
+    assert "not reachable" in recover
+    assert "Does not contact the gripper" in tools["gripper_list_grippers"].description
+
+
 def test_the_instructions_say_openings_assume_the_parallel_finger_mode():
     assert "parallel-finger" in INSTRUCTIONS
+
+
+@pytest.mark.parametrize(
+    ("name", "hints"),
+    [
+        ("gripper_get_state", (True, False, True, True)),
+        ("gripper_get_health", (True, False, True, True)),
+        ("gripper_list_grippers", (True, False, True, False)),
+        ("gripper_open", (False, True, True, True)),
+        ("gripper_close", (False, True, True, True)),
+        ("gripper_move_to", (False, True, True, True)),
+        ("gripper_recover", (False, True, False, True)),
+    ],
+)
+def test_the_four_annotation_hints_of_every_tool(tools, name, hints):
+    annotations = tools[name].annotations
+
+    assert (
+        annotations.read_only_hint,
+        annotations.destructive_hint,
+        annotations.idempotent_hint,
+        annotations.open_world_hint,
+    ) == hints
 
 
 def test_the_instructions_say_what_a_refusal_and_an_incomplete_motion_mean():
     assert "refused means nothing was sent" in INSTRUCTIONS
     assert "after incomplete they can still move" in INSTRUCTIONS
+
+
+def test_the_recovery_is_only_for_a_user_who_asked_or_agreed(tools):
+    assert "asked for the recovery or agreed" in tools["gripper_recover"].description
 
 
 @pytest.mark.parametrize(
@@ -292,6 +362,13 @@ def test_no_output_schema_offers_a_backend_that_only_the_tests_use(mcp):
         assert "mock" not in json.dumps(tool.output_schema), tool.name
 
 
+def test_every_tool_name_the_texts_mention_is_a_tool_of_the_server(tools):
+    sources = Path(__file__).parents[1].joinpath("robotiq_mcp").glob("*.py")
+    mentioned = {name for source in sources for name in re.findall(r"gripper_[a-z_]+", source.read_text())}
+
+    assert mentioned - {"gripper_name", "gripper_fault", "gripper_mcp"} <= set(tools)
+
+
 def test_the_motion_descriptions_say_how_to_raise_and_how_to_lower_the_grip(tools):
     for name in MOTIONS:
         description = tools[name].description
@@ -301,6 +378,12 @@ def test_the_motion_descriptions_say_how_to_raise_and_how_to_lower_the_grip(tool
 
 def test_the_state_description_says_the_opening_is_null_until_the_gripper_is_activated(tools):
     assert "not activated" in tools["gripper_get_state"].description
+
+
+def test_the_recovery_description_names_the_three_ways_it_ends_incomplete(tools):
+    description = " ".join(tools["gripper_recover"].description.split())
+
+    assert "link dropped before the fault could be read" in description
 
 
 def test_the_result_says_that_a_refused_motion_still_carries_a_target_nothing_was_sent_for():
