@@ -196,6 +196,7 @@ class Check(unittest.TestCase):
         '.value("High", Level::High);'
     )
     FULL = WIDGET + FREE + LEVEL
+    OTHER = "namespace Robotiq { enum class Other { Zed }; }\n"
 
     def run_check(self, binding, not_exposed, header=HEADER):
         with tempfile.TemporaryDirectory() as tmp:
@@ -330,7 +331,7 @@ class Check(unittest.TestCase):
     def test_a_character_literal_in_an_enum_chain_does_not_merge_the_next_chain(self):
         binding = self.FULL.replace('.value("Low", Level::Low)', ".value(\"Low\", Level::Low, nb::arg('('))")
         binding += ' nb::enum_<Other>(m, "Other").value("Zed", Other::Zed);'
-        self.assertEqual([], self.run_check(binding, ""))
+        self.assertEqual([], self.run_check(binding, "", header=HEADER + self.OTHER))
 
     def test_an_enum_whose_statement_does_not_start_with_nb_enum_is_still_checked(self):
         missing = self.FULL.replace('.value("High", Level::High)', "")
@@ -339,6 +340,18 @@ class Check(unittest.TestCase):
             problems = self.run_check(binding, "")
             self.assertEqual(1, len(problems), opener)
             self.assertIn("High", problems[0])
+
+    def test_a_bound_enum_that_no_header_declares_is_reported(self):
+        problems = self.run_check(self.FULL + ' nb::enum_<Ghost>(m, "Ghost").value("Zed", Ghost::Zed);', "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("Ghost", problems[0])
+
+    def test_an_enum_struct_in_a_header_is_compared_like_an_enum_class(self):
+        header = HEADER.replace("enum class Level", "enum struct Level")
+        self.assertEqual([], self.run_check(self.FULL, "", header=header))
+        problems = self.run_check(self.without('.value("High", Level::High)'), "", header=header)
+        self.assertEqual(1, len(problems))
+        self.assertIn("High", problems[0])
 
     def test_a_value_the_check_cannot_place_is_reported(self):
         problems = self.run_check(self.FULL + ' level.value("Extra", Level::High);', "")
@@ -349,7 +362,7 @@ class Check(unittest.TestCase):
         other = ' nb::enum_<Other>(m, "Other").value("Zed", Other::Zed);'
         for docstring in ('"returns 1) the speed"', '"smile :("', '"a \\" b) c"'):
             binding = self.FULL.replace('.value("Low", Level::Low)', f'.value("Low", Level::Low, {docstring})') + other
-            self.assertEqual([], self.run_check(binding, ""), docstring)
+            self.assertEqual([], self.run_check(binding, "", header=HEADER + self.OTHER), docstring)
 
     def test_the_check_names_a_header_whose_braces_do_not_balance(self):
         problems = self.run_check("", "", header=Unbalanced.CONDITIONAL)
@@ -431,9 +444,9 @@ class Check(unittest.TestCase):
             root = pathlib.Path(tmp)
             (root / "include").mkdir()
             (root / "include" / "a.hpp").write_text(HEADER)
-            (root / "include" / "b.hpp").write_text("namespace Robotiq { enum class Other { Zed, Yak }; }\n")
+            (root / "include" / "b.hpp").write_text("namespace Robotiq { enum class Extra { Zed, Yak }; }\n")
             (root / "src").mkdir()
-            other = ' nb::enum_<Other>(m, "Other").value("Zed", Other::Zed).value("Yak", Other::Yak);'
+            other = ' nb::enum_<Extra>(m, "Extra").value("Zed", Extra::Zed).value("Yak", Extra::Yak);'
             (root / "src" / "w.cpp").write_text(self.without('.value("High", Level::High)') + other)
             (root / "not_exposed.txt").write_text("")
             headers = [root / "include" / "a.hpp", root / "include" / "b.hpp"]

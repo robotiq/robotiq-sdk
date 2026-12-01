@@ -45,7 +45,7 @@ CLASS_HEAD = re.compile(r"(?:template\s*<.*>\s*)?(class|struct)\b\s*(?:\[\[[^\]]
 BOUND_DETAIL_HEADERS = ("detail/control.hpp", "detail/motion_outcome.hpp")
 
 TOKEN = re.compile(r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\\n])*\"|'(?:\\[^\n]|[^'\\\n])'", re.S)
-ENUM = re.compile(r"\benum\s+class\s+(\w+)\s*(?::[^{;]*)?\{([^}]*)\}")
+ENUM = re.compile(r"\benum\s+(?:class|struct)\s+(\w+)\s*(?::[^{;]*)?\{([^}]*)\}")
 BOUND_MEMBER = re.compile(r'\.value\(\s*"(\w+)"')
 ENUM_OWNER = re.compile(r"\benum_\s*<\s*([\w:]+)")
 BOUND_VALUE = re.compile(r'\.value\(\s*"(\w+)"\s*,\s*(?:::)?(\w+(?:::\w+)*)\s*[,)]')
@@ -291,6 +291,7 @@ def check(headers, src_dir, not_exposed_file):
     bound_members = bound_enumerators(binding_text)
     for name, members in sorted(bound_members.items()):
         if name not in header_enums:
+            problems.append(f"enum {name}: bound, but no enum class or enum struct of that name is in the headers")
             continue
         named = {member for member in members if not RESERVED.fullmatch(member)}
         for member in sorted(header_enums[name] - named):
