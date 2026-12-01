@@ -1,16 +1,21 @@
 import asyncio
 import json
+import math
 
 import pytest
 from fakes.gripper import LATCHED, MockGripperBackend, instant, service_of
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
+from pydantic import TypeAdapter, ValidationError
 
 from robotiq_mcp import __version__
-from robotiq_mcp.config import GRIPPER_NAME
+from robotiq_mcp.config import DEFAULT_EFFORT, GRIPPER_NAME, MOTION_TIMEOUT_S
 from robotiq_mcp.errors import DiscoveryError
-from robotiq_mcp.server import INSTRUCTIONS, build_mcp
+from robotiq_mcp.models import GripperMotionResult
+from robotiq_mcp.server import INSTRUCTIONS, Finite, build_mcp
 from robotiq_mcp.service import GripperService
+
+MOTIONS = {"gripper_open", "gripper_close", "gripper_move_to"}
 
 
 def mcp_of(gripper):
@@ -44,6 +49,58 @@ def test_every_tool_name_fits_in_sixty_four_characters(tools):
     assert all(len(name) <= 64 for name in tools)
 
 
+def test_every_tool_has_a_title_on_the_wire_and_says_whether_it_reads_or_changes_things(mcp):
+    async def listed():
+        async with Client(mcp) as client:
+            return await client.list_tools()
+
+    for tool in asyncio.run(listed()):
+        assert tool.title, tool.name
+        assert tool.annotations.title == tool.title, tool.name
+        assert isinstance(tool.annotations.read_only_hint, bool), tool.name
+        assert isinstance(tool.annotations.destructive_hint, bool), tool.name
+
+
+def test_every_tool_but_the_listing_requires_an_explicit_target_and_a_move_requires_a_position(tools):
+    for name, tool in tools.items():
+        if name != "gripper_list_grippers":
+            assert "gripper_name" in tool.parameters["required"], name
+    assert "position_mm" in tools["gripper_move_to"].parameters["required"]
+
+
+WHEN_TO_CALL = ("Use it when", "Call it before", "Call this before", "call it only when")
+
+
+def test_every_tool_description_says_when_to_call_the_tool(tools):
+    for name, tool in tools.items():
+        text = " ".join(tool.description.split())
+        assert any(phrase in text for phrase in WHEN_TO_CALL), name
+
+
+def test_the_open_description_does_not_promise_that_a_grip_is_released(tools):
+    description = tools["gripper_open"].description
+    assert "releasing anything it holds" not in description
+    assert "pass a high effort" in description
+
+
+def test_every_motion_says_that_a_timeout_leaves_the_request_in_force(tools):
+    for name in MOTIONS:
+        description = tools[name].description
+        assert "incomplete" in description, name
+        assert "stays in force" in description, name
+        assert "no stop command" in description, name
+
+
+def test_every_motion_says_the_first_one_may_calibrate_the_gripper(tools):
+    for name in MOTIONS:
+        assert "calibrat" in tools[name].description, name
+
+
+def test_the_instructions_name_the_unit_and_what_an_incomplete_motion_means():
+    assert "millimetres" in INSTRUCTIONS
+    assert "incomplete" in INSTRUCTIONS
+
+
 def test_the_server_reports_the_version_of_the_package(mcp):
     assert mcp.version == __version__
 
@@ -60,6 +117,27 @@ def test_the_state_is_read_in_millimetres(mcp, gripper):
     state = call(mcp, "gripper_get_state", gripper_name=GRIPPER_NAME)
 
     assert (state.opening_mm, state.object_detected) == (12.5, False)
+
+
+def test_a_close_on_an_object_reports_it(mcp):
+    result = call(mcp, "gripper_close", gripper_name=GRIPPER_NAME)
+
+    assert (result.outcome, result.object_detected, result.achieved_opening_mm) == ("stopped_on_object", True, 40.0)
+
+
+def test_a_move_takes_a_position_an_effort_and_a_speed(mcp, gripper):
+    result = call(mcp, "gripper_move_to", gripper_name=GRIPPER_NAME, position_mm=60.0, effort=0.5, speed_mm_s=80.0)
+
+    assert (result.outcome, result.commanded_opening_mm) == ("reached", 60.0)
+    assert (gripper.calls[0].effort, gripper.calls[0].speed_mm_s) == (0.5, 80.0)
+
+
+def test_an_open_reaches_the_widest_opening(mcp):
+    call(mcp, "gripper_close", gripper_name=GRIPPER_NAME)
+
+    result = call(mcp, "gripper_open", gripper_name=GRIPPER_NAME)
+
+    assert (result.outcome, result.achieved_opening_mm) == ("reached", 85.0)
 
 
 def test_the_health_is_returned_with_its_fault_and_recovery_flag():
@@ -88,6 +166,67 @@ def test_a_discovery_failure_reaches_the_model_in_words():
         call(build_mcp(GripperService(find_nothing)), "gripper_list_grippers")
 
 
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+def test_the_finite_alias_rejects_a_number_that_is_not_finite(bad):
+    with pytest.raises(ValidationError):
+        TypeAdapter(Finite).validate_python(bad)
+
+
+@pytest.mark.parametrize(
+    ("tool", "argument"),
+    [
+        ("gripper_open", "effort"),
+        ("gripper_open", "speed_mm_s"),
+        ("gripper_close", "effort"),
+        ("gripper_close", "speed_mm_s"),
+        ("gripper_move_to", "position_mm"),
+        ("gripper_move_to", "effort"),
+        ("gripper_move_to", "speed_mm_s"),
+    ],
+)
+def test_a_json_boolean_is_refused_where_a_number_is_expected_and_nothing_moves(mcp, gripper, tool, argument):
+    arguments = {"gripper_name": GRIPPER_NAME, "position_mm": 40.0, argument: True}
+    if tool != "gripper_move_to":
+        del arguments["position_mm"]
+
+    with pytest.raises(ToolError):
+        call(mcp, tool, **arguments)
+
+    assert gripper.calls == []
+
+
+def test_a_json_integer_is_still_accepted_as_a_number(mcp, gripper):
+    call(mcp, "gripper_move_to", gripper_name=GRIPPER_NAME, position_mm=40, effort=1, speed_mm_s=80)
+
+    assert (gripper.calls[0].opening_mm, gripper.calls[0].effort, gripper.calls[0].speed_mm_s) == (40.0, 1.0, 80.0)
+
+
+@pytest.mark.parametrize("tool", ["gripper_open", "gripper_close"])
+def test_an_open_and_a_close_take_an_effort_and_a_speed(mcp, gripper, tool):
+    call(mcp, tool, gripper_name=GRIPPER_NAME, effort=0.5, speed_mm_s=80.0)
+
+    assert (gripper.calls[0].effort, gripper.calls[0].speed_mm_s) == (0.5, 80.0)
+
+
+def test_the_motion_descriptions_say_which_opening_a_repeated_request_means(tools):
+    for name in MOTIONS:
+        assert "opening you last requested" in tools[name].description, name
+
+
+def test_the_motion_descriptions_derive_the_defaults_from_the_configuration(tools):
+    for name in MOTIONS:
+        description = tools[name].description
+        assert f"default of {DEFAULT_EFFORT:g}" in description, name
+        assert f"after {MOTION_TIMEOUT_S:g} s" in description, name
+
+
+def test_the_motion_descriptions_say_what_a_stop_means_and_that_a_thin_part_goes_unseen(tools):
+    for name in MOTIONS:
+        description = tools[name].description
+        assert "stopped_on_object" in description, name
+        assert "thin or flat part" in description, name
+
+
 def test_the_state_description_says_a_thin_part_goes_unseen(tools):
     assert "thin or flat part" in tools["gripper_get_state"].description
 
@@ -95,6 +234,37 @@ def test_the_state_description_says_a_thin_part_goes_unseen(tools):
 def test_the_reads_say_they_move_nothing(tools):
     for name in ("gripper_get_state", "gripper_get_health"):
         assert "moves nothing" in tools[name].description, name
+
+
+def test_the_instructions_tell_the_caller_to_keep_hands_clear():
+    assert "hands clear" in INSTRUCTIONS
+
+
+def test_the_values_are_called_nominal_to_a_millimetre_or_two_where_the_model_reads_them(tools):
+    assert "millimetre or two" in INSTRUCTIONS
+    assert "millimetre or two" in tools["gripper_get_state"].description
+    assert "millimetre or two" in tools["gripper_move_to"].description
+
+
+def test_the_instructions_say_openings_assume_the_parallel_finger_mode():
+    assert "parallel-finger" in INSTRUCTIONS
+
+
+def test_the_instructions_say_what_a_refusal_and_an_incomplete_motion_mean():
+    assert "refused means nothing was sent" in INSTRUCTIONS
+    assert "after incomplete they can still move" in INSTRUCTIONS
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [("gripper_open", {}), ("gripper_close", {}), ("gripper_move_to", {"position_mm": 40.0})],
+)
+def test_a_tool_called_without_effort_or_speed_sends_the_defaults(tool, arguments):
+    gripper = MockGripperBackend(sleep_fn=instant)
+
+    call(mcp_of(gripper), tool, gripper_name=GRIPPER_NAME, **arguments)
+
+    assert (gripper.calls[0].effort, gripper.calls[0].speed_mm_s) == (DEFAULT_EFFORT, 150.0)
 
 
 def test_the_server_sends_its_instructions_to_the_client():
@@ -122,5 +292,18 @@ def test_no_output_schema_offers_a_backend_that_only_the_tests_use(mcp):
         assert "mock" not in json.dumps(tool.output_schema), tool.name
 
 
+def test_the_motion_descriptions_say_how_to_raise_and_how_to_lower_the_grip(tools):
+    for name in MOTIONS:
+        description = tools[name].description
+        assert "To raise the grip" in description, name
+        assert "To lower it, open" in description, name
+
+
 def test_the_state_description_says_the_opening_is_null_until_the_gripper_is_activated(tools):
     assert "not activated" in tools["gripper_get_state"].description
+
+
+def test_the_result_says_that_a_refused_motion_still_carries_a_target_nothing_was_sent_for():
+    description = GripperMotionResult.model_json_schema()["properties"]["commanded_opening_mm"]["description"]
+
+    assert "refused" in description

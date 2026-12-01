@@ -1,21 +1,33 @@
 from inspect import cleandoc
+from typing import Annotated
 
 from fastmcp import FastMCP
+from pydantic import Field
 
 from robotiq_mcp import __version__
+from robotiq_mcp.config import DEFAULT_EFFORT, MOTION_TIMEOUT_S
 from robotiq_mcp.models import (
     GripperHealth,
     GripperInfo,
+    GripperMotionResult,
     GripperState,
 )
 from robotiq_mcp.service import GripperService
 
+Finite = Annotated[float, Field(strict=True, allow_inf_nan=False)]
+
 INSTRUCTIONS = (
-    "Tools for reading a Robotiq 2F adaptive gripper. Call gripper_list_grippers to discover the "
+    "Tools for controlling a Robotiq 2F adaptive gripper. Call gripper_list_grippers to discover the "
     "gripper's name, and pass it as gripper_name to every other tool. Openings are in millimetres: 0.0 is "
     "fully closed; fully open is the model's max opening, reported by gripper_list_grippers. Openings are "
     "nominal: trust them to a millimetre or two, and they assume the parallel-finger mode of a 2F: around a "
-    "round object they are not an object width."
+    "round object they are not an object width. Every motion returns an outcome field that says how it "
+    "ended; read that rather than inferring it. refused means nothing was sent to the gripper; the detail "
+    "says why. stopped_on_object means the fingers met something; whether that is a grasp is for the caller "
+    "to judge. incomplete means the call stopped waiting, or that a major fault latched during the motion; "
+    "nothing was cancelled and the fingers may still move: read gripper_get_health, then gripper_get_state, "
+    "before acting. The fingers can pinch: keep hands clear of them while the server is connected, because "
+    "after incomplete they can still move."
 )
 
 READ_ONLY = {
@@ -24,10 +36,55 @@ READ_ONLY = {
     "idempotent_hint": True,
     "open_world_hint": True,
 }
+MOVES = {
+    "read_only_hint": False,
+    "destructive_hint": True,
+    "idempotent_hint": True,
+    "open_world_hint": True,
+}
+
+STOP_NOTE = (
+    'Stopping on something before the commanded position is outcome="stopped_on_object" with '
+    "object_detected=true; whether that is a grasp or an obstruction is the caller's call. A thin or flat "
+    'part near the closed end may not be detected: outcome="reached" with object_detected=false does not '
+    "prove that nothing is held, and the opening cannot reveal it either."
+)
+INCOMPLETE_NOTE = (
+    f'outcome="incomplete" means the call stopped waiting (after {MOTION_TIMEOUT_S:g} s, or when the '
+    "activation of an inactive gripper timed out) or that a major fault latched during the motion. Nothing "
+    "is cancelled: a timed-out motion stays in force and the fingers may still move afterwards, for example "
+    "when a lost link comes back; after an activation timeout no motion was sent, and a calibration sweep "
+    "or an earlier request may still move them. There is no stop command; another motion replaces it. Read "
+    "gripper_get_health, then gripper_get_state, before acting."
+)
+CALIBRATION_NOTE = "A gripper that is not active is calibrated first, which moves the fingers through their full range."
+GRIPPER_ARG = "gripper_name: Name of the gripper (see gripper_list_grippers)."
+POSITION_ARG = (
+    "position_mm: Target opening in millimetres, 0.0 (closed) up to the model's max opening. "
+    "Values outside that range are clamped. Nominal: trust it to a millimetre or two."
+)
+EFFORT_ARG = (
+    "effort: Grip effort from 0.0 (the gripper's minimum force) to 1.0 (its maximum), clamped. Omit for "
+    f"the default of {DEFAULT_EFFORT:g}; lower it for fragile objects. Not a force in newtons: the force "
+    "applied depends on the speed, the fingers and the object. Asking again for the opening you last requested "
+    "(for example closing again after a close that stopped on a part) changes nothing, whatever the effort. "
+    "To raise the grip, request an opening more than 1 mm away that is still narrower than "
+    "achieved_opening_mm. To lower it, open fully with a high effort (the SDK documents that a release needs "
+    "high force and speed), then close again with the lower effort."
+)
+SPEED_ARG = (
+    "speed_mm_s: Speed of each finger in mm/s, clamped to min_speed_mm_s to max_speed_mm_s (see "
+    "gripper_list_grippers). Omit for full speed; slow down for fragile or light objects."
+)
 
 
 def describe(text: str) -> str:
     return cleandoc(text).strip()
+
+
+def motion_description(summary: str, *args: str) -> str:
+    listed = "\n".join(f"    {arg}" for arg in (GRIPPER_ARG, *args, EFFORT_ARG, SPEED_ARG))
+    return f"{summary}\n\n{STOP_NOTE}\n\n{INCOMPLETE_NOTE}\n\n{CALIBRATION_NOTE}\n\nArgs:\n{listed}"
 
 
 def build_mcp(service: GripperService) -> FastMCP:
@@ -74,6 +131,54 @@ def build_mcp(service: GripperService) -> FastMCP:
     )
     def gripper_get_state(gripper_name: str) -> GripperState:
         return service.get_state(gripper_name)
+
+    @mcp.tool(
+        name="gripper_open",
+        annotations={**MOVES, "title": "Open gripper"},
+        description=motion_description(
+            "Open one gripper fully. Use it when the user asks to open the gripper or to let go of a part. "
+            "To release a firmly held part, pass a high effort: the SDK documents that a release needs high "
+            "force and speed."
+        ),
+    )
+    def gripper_open(
+        gripper_name: str,
+        effort: Finite | None = None,
+        speed_mm_s: Finite | None = None,
+    ) -> GripperMotionResult:
+        return service.open_fully(gripper_name, effort, speed_mm_s)
+
+    @mcp.tool(
+        name="gripper_close",
+        annotations={**MOVES, "title": "Close gripper"},
+        description=motion_description(
+            "Close one gripper fully. Use it when the user asks to close the gripper or to grip a part. "
+            'A full close with nothing between the fingers is outcome="reached".'
+        ),
+    )
+    def gripper_close(
+        gripper_name: str,
+        effort: Finite | None = None,
+        speed_mm_s: Finite | None = None,
+    ) -> GripperMotionResult:
+        return service.close_fully(gripper_name, effort, speed_mm_s)
+
+    @mcp.tool(
+        name="gripper_move_to",
+        annotations={**MOVES, "title": "Move gripper to an opening"},
+        description=motion_description(
+            "Move one gripper to a specific opening. Use it when the user gives an opening in millimetres or asks "
+            "for a partial open or close; for fully open or fully closed use gripper_open or gripper_close.",
+            POSITION_ARG,
+        ),
+    )
+    def gripper_move_to(
+        gripper_name: str,
+        position_mm: Finite,
+        effort: Finite | None = None,
+        speed_mm_s: Finite | None = None,
+    ) -> GripperMotionResult:
+        return service.move_to_opening(gripper_name, position_mm, effort, speed_mm_s)
 
     @mcp.tool(
         name="gripper_get_health",
