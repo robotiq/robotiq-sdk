@@ -13,6 +13,7 @@ MODEL_VARIABLE = "ROBOTIQ_GRIPPER_MODEL"
 PORT_VARIABLE = "ROBOTIQ_GRIPPER_PORT"
 TESTED_MODELS = ("2f_85", "2f_140")
 MODELS = TESTED_MODELS + ("hand_e", "hand_e_100", "hand_e_c10")
+FTDI_VENDOR_ID = 0x0403
 
 APPLIES_AFTER_RECONNECT = (
     "The change applies once the server is reconnected from the client's MCP settings (in Claude Code, "
@@ -28,6 +29,12 @@ UNKNOWN_MODEL = (
     f"Unknown gripper model '{{model}}'. Ask the user which Robotiq gripper model they have, then tell them "
     f"to set {MODEL_VARIABLE} to one of: {', '.join(MODELS)}. {APPLIES_AFTER_RECONNECT}"
 )
+NO_PORT = (
+    f"No Robotiq gripper port was found: no FTDI USB serial port (vendor 0x0403) is connected. Plug in the "
+    f"gripper's USB cable, or set {PORT_VARIABLE} to its port (for example /dev/ttyUSB0 or COM3). "
+    f"USB serial ports found: {{ports}}."
+)
+SEVERAL_PORTS = f"Several FTDI USB serial ports were found: {{ports}}. Set {PORT_VARIABLE} to the gripper's port."
 PORT_BUSY = (
     "The port {port} is in use by another program. Close it (another MCP server, a Robotiq tool or a "
     "serial terminal) and try again."
@@ -66,9 +73,14 @@ def resolve_port(environment: Mapping[str, str], list_ports: Callable[[], Sequen
     configured = environment.get(PORT_VARIABLE)
     if configured:
         return configured
-    raise DiscoveryError(
-        f"No gripper port is set: set {PORT_VARIABLE} to the gripper's port (for example /dev/ttyUSB0 or COM3)."
-    )
+    present = list(list_ports())
+    candidates = [port.device for port in present if port.vid == FTDI_VENDOR_ID]
+    if len(candidates) == 1:
+        return candidates[0]
+    if candidates:
+        raise DiscoveryError(SEVERAL_PORTS.format(ports=", ".join(candidates)))
+    usb_ports = [port.device for port in present if port.vid is not None]
+    raise DiscoveryError(NO_PORT.format(ports=", ".join(usb_ports) or "none"))
 
 
 def open_gripper(port: str, platform: str = sys.platform) -> sdk.Gripper:

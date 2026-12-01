@@ -6,11 +6,16 @@ import pytest
 import robotiq_grippers as sdk
 from fastmcp.exceptions import ToolError
 
+from robotiq_mcp import two_finger
+from robotiq_mcp.config import GRIPPER_NAME
+from robotiq_mcp.discovery import discover_grippers
 from robotiq_mcp.errors import DiscoveryError
 from robotiq_mcp.two_finger import MODELS, discover, open_gripper
 
 FTDI = SimpleNamespace(device="/dev/ttyUSB0", vid=0x0403)
 OTHER_FTDI = SimpleNamespace(device="/dev/ttyUSB1", vid=0x0403)
+BLUETOOTH = SimpleNamespace(device="/dev/cu.Bluetooth", vid=None)
+ARDUINO = SimpleNamespace(device="/dev/ttyACM0", vid=0x2341)
 MODEL = {"ROBOTIQ_GRIPPER_MODEL": "2f_85"}
 
 
@@ -56,6 +61,16 @@ def test_an_unknown_model_lists_the_known_names():
     assert all(name in str(error.value) for name in MODELS)
 
 
+def test_discovery_looks_at_no_port_until_the_gripper_is_needed():
+    searches, opens = [], []
+    backend = discover(MODEL, list_ports=lambda: searches.append(1) or [FTDI], open_port=opened(opens))
+    assert (searches, opens) == ([], [])
+
+    backend.health()
+
+    assert (searches, opens) == ([1], ["/dev/ttyUSB0"])
+
+
 def test_a_port_named_in_the_environment_is_used_without_looking_for_one():
     opens = []
     environment = MODEL | {"ROBOTIQ_GRIPPER_PORT": "COM7"}
@@ -64,6 +79,65 @@ def test_a_port_named_in_the_environment_is_used_without_looking_for_one():
     backend.health()
 
     assert opens == ["COM7"]
+
+
+def test_the_only_ftdi_port_is_used_among_other_serial_ports():
+    opens = []
+    backend = discover(MODEL, list_ports=ports(BLUETOOTH, ARDUINO, FTDI), open_port=opened(opens))
+
+    backend.health()
+
+    assert opens == ["/dev/ttyUSB0"]
+
+
+def test_no_ftdi_port_lists_the_usb_serial_ports_present_and_names_the_variable():
+    backend = discover(MODEL, list_ports=ports(BLUETOOTH, ARDUINO), open_port=opened([]))
+
+    with pytest.raises(DiscoveryError) as error:
+        backend.health()
+
+    message = str(error.value)
+    assert "ROBOTIQ_GRIPPER_PORT" in message
+    assert "/dev/ttyACM0" in message
+    assert "Bluetooth" not in message
+
+
+@pytest.mark.parametrize("found", [(), (BLUETOOTH,)])
+def test_no_usb_serial_port_at_all_says_so(found):
+    backend = discover(MODEL, list_ports=ports(*found), open_port=opened([]))
+
+    with pytest.raises(DiscoveryError, match=r"USB serial ports found: none"):
+        backend.health()
+
+
+def test_a_usb_port_with_a_vendor_id_of_zero_is_still_listed():
+    backend = discover(MODEL, list_ports=ports(SimpleNamespace(device="/dev/ttyUSB9", vid=0)), open_port=opened([]))
+
+    with pytest.raises(DiscoveryError, match="/dev/ttyUSB9"):
+        backend.health()
+
+
+def test_several_ftdi_ports_are_listed_and_none_is_guessed():
+    opens = []
+    backend = discover(MODEL, list_ports=ports(FTDI, OTHER_FTDI), open_port=opened(opens))
+
+    with pytest.raises(DiscoveryError, match="Several") as error:
+        backend.health()
+
+    assert "/dev/ttyUSB0" in str(error.value) and "/dev/ttyUSB1" in str(error.value)
+    assert "ROBOTIQ_GRIPPER_PORT" in str(error.value)
+    assert opens == []
+
+
+def test_a_gripper_plugged_in_later_is_found_by_the_next_call():
+    found = []
+    backend = discover(MODEL, list_ports=lambda: found, open_port=opened([]))
+    with pytest.raises(DiscoveryError):
+        backend.health()
+
+    found.append(FTDI)
+
+    assert backend.health().reachable is True
 
 
 def failing_with(error):
@@ -129,6 +203,18 @@ def test_the_port_is_set_in_the_connection_config(monkeypatch):
     assert configs[0].serial.port == "/dev/ttyUSB0"
 
 
+def test_the_grippers_found_are_named_for_the_tools():
+    backends = discover_grippers(MODEL)
+
+    assert list(backends) == [GRIPPER_NAME]
+    assert backends[GRIPPER_NAME].model == "2f_85"
+
+
+def test_a_failed_discovery_reaches_the_caller():
+    with pytest.raises(DiscoveryError, match="Ask the user"):
+        discover_grippers({})
+
+
 def test_the_models_are_the_five_the_sdk_ships():
     assert set(MODELS) == {"2f_85", "2f_140", "hand_e", "hand_e_100", "hand_e_c10"}
 
@@ -145,6 +231,16 @@ def test_an_empty_model_is_a_missing_model():
         discover({"ROBOTIQ_GRIPPER_MODEL": ""}, list_ports=ports(FTDI))
 
 
+def test_an_empty_port_is_no_port_and_the_only_ftdi_port_is_used():
+    opens = []
+    environment = MODEL | {"ROBOTIQ_GRIPPER_PORT": ""}
+    backend = discover(environment, list_ports=ports(FTDI), open_port=opened(opens))
+
+    backend.health()
+
+    assert opens == ["/dev/ttyUSB0"]
+
+
 def test_a_port_the_user_cannot_open_is_reported_with_the_real_sdk_text(tmp_path):
     if sys.platform == "win32" or os.geteuid() == 0:
         pytest.skip("root can open any file")
@@ -156,6 +252,16 @@ def test_a_port_the_user_cannot_open_is_reported_with_the_real_sdk_text(tmp_path
         open_gripper(str(locked), platform="linux")
 
     assert "dialout" in str(raised.value)
+
+
+def test_the_machine_port_list_is_what_the_discovery_reads_by_default(monkeypatch):
+    opens = []
+    monkeypatch.setattr(two_finger, "comports", lambda: [FTDI])
+    backend = discover(MODEL, open_port=opened(opens))
+
+    backend.health()
+
+    assert opens == ["/dev/ttyUSB0"]
 
 
 def test_the_exception_names_and_the_doubled_full_stop_of_the_sdk_are_not_shown_to_the_model(monkeypatch):

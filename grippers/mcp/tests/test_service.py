@@ -6,6 +6,7 @@ import pytest
 from fakes.gripper import MockGripperBackend
 from fastmcp.exceptions import ToolError
 
+from robotiq_mcp import discovery
 from robotiq_mcp.backend import BackendHealth, BackendMotion, BackendState
 from robotiq_mcp.config import GRIPPER_NAME
 from robotiq_mcp.errors import UnknownGripperError
@@ -104,6 +105,12 @@ def test_the_first_calls_arriving_together_search_for_the_backends_once():
         asker.join()
 
     assert searches == [1]
+
+
+def test_a_second_discoverer_gets_a_numbered_name(monkeypatch):
+    monkeypatch.setattr(discovery, "DISCOVERERS", [lambda environment: "first", lambda environment: "second"])
+
+    assert discovery.discover_grippers({}) == {GRIPPER_NAME: "first", f"{GRIPPER_NAME}_2": "second"}
 
 
 @pytest.mark.parametrize("value", [38.7000001, 38.7000009])
