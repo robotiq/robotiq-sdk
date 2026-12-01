@@ -1,4 +1,5 @@
 import asyncio
+import os
 from collections.abc import Callable
 from inspect import cleandoc
 from typing import Annotated, Any
@@ -9,6 +10,7 @@ from pydantic import Field
 
 from robotiq_mcp import __version__
 from robotiq_mcp.config import DEFAULT_EFFORT, MOTION_TIMEOUT_S
+from robotiq_mcp.discovery import discover_grippers
 from robotiq_mcp.models import (
     GripperHealth,
     GripperInfo,
@@ -236,3 +238,8 @@ def build_mcp(service: GripperService) -> FastMCP:
         return await run_command(service.recover, gripper_name)
 
     return mcp
+
+
+def main() -> None:
+    service = GripperService(lambda: discover_grippers(os.environ))
+    build_mcp(service).run(transport="stdio", show_banner=False)

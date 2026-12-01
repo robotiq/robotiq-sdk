@@ -5,20 +5,22 @@ import re
 import threading
 from pathlib import Path
 
+import fastmcp
 import pytest
 import robotiq_grippers as sdk
 from fakes.gripper import HEALTHY, LATCHED, MockGripperBackend, instant, service_of
-from fastmcp import Client
+from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from pydantic import TypeAdapter, ValidationError
 
 from robotiq_mcp import __version__
 from robotiq_mcp.backend import BackendState
 from robotiq_mcp.config import DEFAULT_EFFORT, GRIPPER_NAME, MOTION_TIMEOUT_S
+from robotiq_mcp.discovery import discover_grippers
 from robotiq_mcp.errors import DiscoveryError
 from robotiq_mcp.models import GripperMotionResult
 from robotiq_mcp.sdk_backend import SdkBackend
-from robotiq_mcp.server import INSTRUCTIONS, Finite, build_mcp
+from robotiq_mcp.server import INSTRUCTIONS, Finite, build_mcp, main
 from robotiq_mcp.service import GripperService
 
 EXPECTED_TOOLS = {
@@ -317,6 +319,15 @@ def test_the_instructions_tell_the_caller_to_keep_hands_clear():
     assert "hands clear" in INSTRUCTIONS
 
 
+def test_the_server_runs_over_stdio_without_the_banner_that_looks_for_updates(monkeypatch):
+    runs = []
+    monkeypatch.setattr(FastMCP, "run", lambda self, **options: runs.append(options))
+
+    main()
+
+    assert runs == [{"transport": "stdio", "show_banner": False}]
+
+
 def test_the_values_are_called_nominal_to_a_millimetre_or_two_where_the_model_reads_them(tools):
     assert "millimetre or two" in INSTRUCTIONS
     assert "millimetre or two" in tools["gripper_get_state"].description
@@ -539,6 +550,18 @@ def test_a_tool_call_that_fails_does_not_stop_the_next_one_from_running():
             return await asyncio.wait_for(client.call_tool("gripper_close", {"gripper_name": GRIPPER_NAME}), 2)
 
     assert asyncio.run(run()).data.outcome == "reached"
+
+
+def test_the_guidance_of_a_discovery_error_survives_a_server_that_masks_error_details(monkeypatch):
+    monkeypatch.setattr(fastmcp.settings, "mask_error_details", True)
+    service = GripperService(lambda: discover_grippers({}))
+
+    async def run():
+        async with Client(build_mcp(service)) as client:
+            with pytest.raises(ToolError, match="Ask the user which Robotiq gripper model"):
+                await client.call_tool("gripper_get_health", {"gripper_name": GRIPPER_NAME})
+
+    asyncio.run(run())
 
 
 def test_no_output_schema_offers_a_backend_that_only_the_tests_use(mcp):

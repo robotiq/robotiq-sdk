@@ -29,6 +29,9 @@ dependencies = [
 Homepage = "https://github.com/robotiq/robotiq-sdk"
 Issues = "https://github.com/robotiq/robotiq-sdk/issues"
 
+[project.scripts]
+robotiq-mcp = "robotiq_mcp.server:main"
+
 [dependency-groups]
 dev = [
     "pytest==9.2.0",
