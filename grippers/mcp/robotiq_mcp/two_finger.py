@@ -1,10 +1,33 @@
 import re
 import sys
+from collections.abc import Callable, Mapping, Sequence
 
 import robotiq_grippers as sdk
+from serial.tools.list_ports import comports
+from serial.tools.list_ports_common import ListPortInfo
 
 from robotiq_mcp.errors import DiscoveryError
+from robotiq_mcp.sdk_backend import SdkBackend
 
+MODEL_VARIABLE = "ROBOTIQ_GRIPPER_MODEL"
+PORT_VARIABLE = "ROBOTIQ_GRIPPER_PORT"
+TESTED_MODELS = ("2f_85", "2f_140")
+MODELS = TESTED_MODELS + ("hand_e", "hand_e_100", "hand_e_c10")
+
+APPLIES_AFTER_RECONNECT = (
+    "The change applies once the server is reconnected from the client's MCP settings (in Claude Code, "
+    "run /mcp) or the client is restarted."
+)
+MISSING_MODEL = (
+    f"The gripper model is not set. Ask the user which Robotiq gripper model they have, then tell them to "
+    f"set the {MODEL_VARIABLE} environment variable of this MCP server to its name: "
+    f"{' or '.join(TESTED_MODELS)} (the Hand-E names {', '.join(MODELS[len(TESTED_MODELS) :])} are accepted "
+    f"but not tested yet). {APPLIES_AFTER_RECONNECT}"
+)
+UNKNOWN_MODEL = (
+    f"Unknown gripper model '{{model}}'. Ask the user which Robotiq gripper model they have, then tell them "
+    f"to set {MODEL_VARIABLE} to one of: {', '.join(MODELS)}. {APPLIES_AFTER_RECONNECT}"
+)
 PORT_BUSY = (
     "The port {port} is in use by another program. Close it (another MCP server, a Robotiq tool or a "
     "serial terminal) and try again."
@@ -20,6 +43,32 @@ NO_ANSWER = (
     "{port} opened but no gripper answered. Check that the gripper is powered and plugged in, and that no "
     "other program (another MCP server, a Robotiq tool, a serial terminal) is using the port. ({message})"
 )
+
+
+def discover(
+    environment: Mapping[str, str],
+    *,
+    list_ports: Callable[[], Sequence[ListPortInfo]] | None = None,
+    open_port: Callable[[str], sdk.Gripper] | None = None,
+) -> SdkBackend:
+    model = environment.get(MODEL_VARIABLE)
+    if not model:
+        raise DiscoveryError(MISSING_MODEL)
+    profile = sdk.profile_named(model)
+    if profile is None:
+        raise DiscoveryError(UNKNOWN_MODEL.format(model=model))
+    open_it = open_port or open_gripper
+    find_ports = list_ports or comports
+    return SdkBackend(model, profile, lambda: open_it(resolve_port(environment, find_ports)))
+
+
+def resolve_port(environment: Mapping[str, str], list_ports: Callable[[], Sequence[ListPortInfo]]) -> str:
+    configured = environment.get(PORT_VARIABLE)
+    if configured:
+        return configured
+    raise DiscoveryError(
+        f"No gripper port is set: set {PORT_VARIABLE} to the gripper's port (for example /dev/ttyUSB0 or COM3)."
+    )
 
 
 def open_gripper(port: str, platform: str = sys.platform) -> sdk.Gripper:
