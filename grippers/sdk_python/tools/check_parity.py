@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Fail if a public function of the C++ SDK has neither a Python binding nor a reason.
 
-Lists the public functions of Robotiq/gripper.hpp and Robotiq/gripper/**/*.hpp,
-and those of the two internal headers the bindings bind for the control
-functions, Robotiq/detail/control.hpp and Robotiq/detail/motion_outcome.hpp
-(free functions, public methods, constructors, by name only), and checks each
-one against the binding sources in src/:
+Lists the public functions of every header under Robotiq/ except detail/, plus the
+detail headers named in BOUND_DETAIL_HEADERS, which the bindings bind for the control
+functions (free functions, public methods, constructors, by name only), and checks
+each one against the binding sources in src/:
 
 * bound: its snake_case name (a class name stays as it is) is the name of a
   `.def`, `.def_rw`, `.def_ro`, `.def_prop_rw`, `.def_prop_ro`, `.def_static`,
@@ -37,6 +36,8 @@ BOUND_NAME = re.compile(
     r'|(?:class_|enum_|exception)<[^>]*>\s*(?:\w+\s*)?\(\s*\w+\s*,\s*"(\w+)"'
 )
 
+
+BOUND_DETAIL_HEADERS = ("detail/control.hpp", "detail/motion_outcome.hpp")
 
 TOKEN = re.compile(r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\\n])*\"|'(?:\\[^\n]|[^'\\\n])'", re.S)
 ENUM = re.compile(r"\benum\s+class\s+(\w+)\s*(?::[^{;]*)?\{([^}]*)\}")
@@ -205,12 +206,8 @@ def check(headers, src_dir, not_exposed_file):
 
 
 def public_headers(include):
-    return [
-        include / "gripper.hpp",
-        *sorted((include / "gripper").rglob("*.hpp")),
-        include / "detail" / "control.hpp",
-        include / "detail" / "motion_outcome.hpp",
-    ]
+    outside_detail = sorted(path for path in include.rglob("*.hpp") if "detail" not in path.relative_to(include).parts)
+    return [*outside_detail, *(include / name for name in BOUND_DETAIL_HEADERS)]
 
 
 def main():

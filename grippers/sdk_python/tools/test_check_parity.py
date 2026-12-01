@@ -113,6 +113,35 @@ class RealHeaders(unittest.TestCase):
         self.assertLessEqual(canaries, found)
 
 
+class PublicHeaders(unittest.TestCase):
+    def test_every_header_outside_detail_is_public_and_two_detail_headers_are_bound(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            include = pathlib.Path(tmp)
+            for name in (
+                "gripper.hpp",
+                "extra.hpp",
+                "gripper/a.hpp",
+                "gripper/fake/b.hpp",
+                "detail/hidden.hpp",
+                "detail/control.hpp",
+                "detail/motion_outcome.hpp",
+            ):
+                (include / name).parent.mkdir(parents=True, exist_ok=True)
+                (include / name).write_text("")
+            found = {path.relative_to(include).as_posix() for path in cp.public_headers(include)}
+        self.assertEqual(
+            {
+                "gripper.hpp",
+                "extra.hpp",
+                "gripper/a.hpp",
+                "gripper/fake/b.hpp",
+                "detail/control.hpp",
+                "detail/motion_outcome.hpp",
+            },
+            found,
+        )
+
+
 class Naming(unittest.TestCase):
     def test_snake_case(self):
         self.assertEqual("spin_speed", cp.snake("spinSpeed"))
