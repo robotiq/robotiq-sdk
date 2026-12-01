@@ -1,0 +1,71 @@
+# sdk_python/tools
+
+Two checks keep the Python package in step with the SDK. Both use only the
+standard library, so CI runs them with the runner's `python3`, each after its
+own tests (job `python-bindings` in `.github/workflows/grippers.yml`). From
+`grippers/`:
+
+```sh
+python3 sdk_python/tools/test_check_parity.py
+python3 sdk_python/tools/check_parity.py
+python3 sdk_python/tools/test_check_wheel.py
+python3 sdk_python/tools/check_wheel.py dist/*.whl
+```
+
+`dist/` comes from `python -m build --outdir dist ./sdk_python`. Building the
+wheel, running pytest and regenerating the stubs are in `../README.md`.
+
+## check_parity.py
+
+Fails when a public C++ function has neither a binding in `src/*.cpp` nor an
+entry in `not_exposed.txt`.
+
+**What is read.** Every header under `sdk_cpp/include/Robotiq/` except
+`detail/`, plus the `detail/` headers listed in `BOUND_DETAIL_HEADERS`: they
+hold the control functions the bindings bind until a public control API
+replaces them. A header added anywhere outside `detail/` is read without
+touching the tool.
+
+**What a function is.** `Class::name` for a member, `Class::Class` for a
+constructor, the bare name for a free function. It is bound when a `.def` of
+its snake_case name sits in the `nb::class_<Class>` statement, or in an `m.def`
+for a free function; a constructor is bound by `nb::init`, a `"__init__"` def or
+`nb::exception<Class>`. A `raw` bound on another class does not bind
+`FaultStatus::raw`. A `.def` the check cannot place (bound through a variable
+or a helper) is reported, never skipped.
+
+**Enums.** The members of a bound enum must be the header's enumerators
+(`None` is `None_`; `ReservedN` members stand for codes the header does not
+name), and each `.value("N", E::N)` must pair a member with the enumerator of
+its own name. A bound enum that no header declares fails.
+
+**Unreadable input fails.** A header whose braces or parentheses do not balance
+is refused by path, because the functions after the mismatch would not be read.
+
+**What it does not check.** Signatures: an overload that is not bound is not
+seen. Data members: only functions are required. The other direction: nothing
+says a binding has a C++ counterpart. Which files CMake compiles: every
+`src/*.cpp` is read as text.
+
+### not_exposed.txt
+
+One function per line, written as the check names it (`Class::name`,
+`Class::Class`, or a bare free function); `#` starts a comment, and the group
+comments say why. An entry must name a public function that is not bound: the
+check fails on an entry whose function is bound (remove it when you bind the
+function) and on one that names no function (renamed or removed).
+
+## check_wheel.py
+
+Fails when a wheel lacks something a published one needs: the `cp312-abi3` tag,
+a stable-ABI module (`_core.abi3.so` or `_core.pyd`), the stubs and `py.typed`,
+the licence texts of the SDK and of what is linked into the module, and the
+metadata the package index and the plugin directory show. It does not check the
+platform tag: a plain Linux build is tagged `linux_x86_64`, which a package
+index rejects, and that belongs with publication.
+
+## Tests
+
+`test_check_parity.py` runs the tool on temporary copies of the real binding
+sources with one binding broken, so a regression of the tool shows against the
+real tree. `test_check_wheel.py` builds small wheels in a temporary directory.
