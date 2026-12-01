@@ -21,24 +21,33 @@ jobs:
     with:
       source: grippers/sdk_cpp
 
-  # A bare-metal cross-compile of the freestanding profile. No runner can run
-  # it, so this is a compile-only guard; cortex-m55 stands in for "a real MCU
-  # target" (it is what the SDK was brought up on). The whole core — the
-  # threaded Gripper included — must compile with no threading support at all:
-  # everything OS-flavored sits behind the injected Platform.
-  cortex-m55:
+  # The freestanding profile on a bare-metal cortex-m55 target, which no
+  # runner can run: a compile-only guard, then a link against real ThreadX.
+  # cortex-m55 stands in for "a real MCU target" (it is what the SDK was
+  # brought up on).
+  arm:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      CXXFLAGS: -std=c++17 -Isdk_cpp/include -Isdk_cpp/third_party/nanomodbus
-                -mcpu=cortex-m55 -mthumb -fexceptions -Wall -Wextra -Werror
-                -DGRIPPERS_HOSTED=0 -DGRIPPERS_BUILD_DEFAULT_SERIAL=0
+      # ubuntu-24.04 ships gcc-arm-none-eabi 13.2; 22.04's 10.3 is too old for
+      # the cortex-m55 flags.
+      THREADX_REF: v6.5.1.202602a_rel
+      FIXTURE: sdk_cpp/ports/threadx/link_test
     steps:
       - uses: actions/checkout@v4
       - name: Install the arm-none-eabi toolchain
         uses: ./.github/actions/arm-none-eabi
+        with:
+          extra-packages: ninja-build
 
+      # The whole core — the threaded Gripper included — must compile with no
+      # threading support at all: everything OS-flavored sits behind the
+      # injected Platform.
       - name: Compile the core
+        env: &compile-env
+          CXXFLAGS: -std=c++17 -Isdk_cpp/include -Isdk_cpp/third_party/nanomodbus
+                    -mcpu=cortex-m55 -mthumb -fexceptions -Wall -Wextra -Werror
+                    -DGRIPPERS_HOSTED=0 -DGRIPPERS_BUILD_DEFAULT_SERIAL=0
         run: |
           arm-none-eabi-g++ $CXXFLAGS -c -o /dev/null sdk_cpp/src/logger.cpp
           arm-none-eabi-g++ $CXXFLAGS -c -o /dev/null sdk_cpp/src/to_string.cpp
@@ -50,36 +59,18 @@ jobs:
 
       # The reference ThreadX port, against a compile-only tx_api.h stand-in.
       # Keeps the committed stub honest and proves the port needs nothing beyond
-      # the API surface it documents. The link job below is the real check.
+      # the API surface it documents. The link below is the real check.
       - name: Syntax-check the ThreadX port
+        env: *compile-env
         run: |
           printf '#include <threadx_platform.hpp>\nRobotiq::ports::ThreadXPlatform platform{};\n' > probe.cpp
           arm-none-eabi-g++ $CXXFLAGS -Isdk_cpp/ports/threadx -Isdk_cpp/ports/threadx/compile_stub -fsyntax-only probe.cpp
 
-  # Links the threaded stack for an STM32N6-class target against REAL ThreadX,
-  # which a compile cannot check: unresolved symbols, the unwinder -fexceptions
-  # drags in, and the libc backing of steady_clock only appear at link time.
-  # Everything here comes from public sources — no ST tooling, which is why
-  # signing and flashing a real image stay out of CI.
-  threadx-link:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      # ubuntu-24.04 ships gcc-arm-none-eabi 13.2; 22.04's 10.3 is too old for
-      # the cortex-m55 flags.
-      THREADX_REF: v6.5.1.202602a_rel
-      FIXTURE: sdk_cpp/ports/threadx/link_test
-      CXXFLAGS: -std=c++17 -mcpu=cortex-m55 -mthumb -Os -ffunction-sections
-                -fdata-sections -fexceptions -fno-rtti -fno-threadsafe-statics
-                -Wall -Wextra -Werror
-                -DGRIPPERS_HOSTED=0 -DGRIPPERS_BUILD_DEFAULT_SERIAL=0
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install the arm-none-eabi toolchain
-        uses: ./.github/actions/arm-none-eabi
-        with:
-          extra-packages: ninja-build
-
+      # Links the threaded stack for an STM32N6-class target against REAL
+      # ThreadX, which a compile cannot check: unresolved symbols, the unwinder
+      # -fexceptions drags in, and the libc backing of steady_clock only appear
+      # at link time. Everything here comes from public sources — no ST
+      # tooling, which is why signing and flashing a real image stay out of CI.
       - name: Build ThreadX for cortex-m55
         run: |
           git clone --depth 1 --branch "$THREADX_REF" \
@@ -113,6 +104,11 @@ jobs:
           fi
 
       - name: Link the freestanding image
+        env:
+          CXXFLAGS: -std=c++17 -mcpu=cortex-m55 -mthumb -Os -ffunction-sections
+                    -fdata-sections -fexceptions -fno-rtti -fno-threadsafe-statics
+                    -Wall -Wextra -Werror
+                    -DGRIPPERS_HOSTED=0 -DGRIPPERS_BUILD_DEFAULT_SERIAL=0
         run: |
           inc="-Isdk_cpp/include -Isdk_cpp/third_party/nanomodbus -Isdk_cpp/ports/threadx
                -Ithreadx-src/common/inc -Ithreadx-src/ports/cortex_m55/gnu/inc"
@@ -156,15 +152,17 @@ jobs:
             echo "present: $want"
           done
 
-  # The CMake wiring of the freestanding profile, with the host compiler: the
-  # configure must not require Threads, and must leave out the OS serial TU
-  # along with the rest of the hosted ones. The unit tests need DefaultSerial,
-  # so ctest here runs only the device profiles checks.
-  freestanding-cmake:
+  # The installed package, found and linked by a consumer, in both profiles.
+  install:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+
+      # The CMake wiring of the freestanding profile, with the host compiler:
+      # the configure must not require Threads, and must leave out the OS
+      # serial TU along with the rest of the hosted ones. The unit tests need
+      # DefaultSerial, so ctest here runs only the device profiles checks.
       - name: Configure and build the library with the hosted pieces off
         run: |
           cmake -S sdk_cpp -B build-freestanding -DCMAKE_BUILD_TYPE=Release \
@@ -176,15 +174,11 @@ jobs:
       # so an install that loses it must fail here, not at a consumer.
       - name: Install, then find the package and its data file from a consumer
         run: |
-          cmake --install build-freestanding --prefix "$PWD/install"
-          cmake -S sdk_cpp/tests/install_consumer -B build-consumer -DCMAKE_PREFIX_PATH="$PWD/install"
+          cmake --install build-freestanding --prefix "$PWD/install-freestanding"
+          cmake -S sdk_cpp/tests/install_consumer -B build-consumer-freestanding \
+            -DCMAKE_PREFIX_PATH="$PWD/install-freestanding"
 
-  # The default build, installed, then linked by a consumer.
-  install-consumer:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
+      # The default build, installed, then linked by a consumer.
       - name: Build and install the library
         run: |
           cmake -S sdk_cpp -B build -DCMAKE_BUILD_TYPE=Release -DGRIPPERS_BUILD_TESTS=OFF -DGRIPPERS_BUILD_EXAMPLES=OFF
@@ -195,31 +189,39 @@ jobs:
           cmake -S sdk_cpp/tests/install_consumer -B build-consumer -DCMAKE_PREFIX_PATH="$PWD/install" -DLINK_DEFAULT_SERIAL=ON
           cmake --build build-consumer
 
-  # Runs the generator with the runner's Python directly: CMake leaves the
-  # same checks out of ctest when it finds no Python, and that must not pass
-  # silently here.
-  device-profiles:
+  # Quick checks on the committed sources. The steps are independent:
+  # !cancelled() runs each one even after another failed, so one run reports
+  # every failure.
+  lint:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+
+      - name: clang-format check
+        run: |
+          git ls-files ':(glob)sdk_cpp/include/**/*.hpp' ':(glob)sdk_cpp/src/**/*.[ch]pp' ':(glob)sdk_cpp/tests/**/*.[ch]pp' ':(glob)sdk_cpp/examples/**/*.cpp' \
+            | xargs clang-format --dry-run --Werror
+
+      # Runs the generator with the runner's Python directly: CMake leaves the
+      # same checks out of ctest when it finds no Python, and that must not
+      # pass silently here.
       - name: Check the committed headers against the data file
+        if: ${{ !cancelled() }}
         run: >
           python3 sdk_cpp/tools/generate_device_profiles.py --check
           sdk_cpp/data/device_profiles.json sdk_cpp/include/Robotiq/gripper/device_profile.hpp
           sdk_cpp/include/Robotiq/gripper/device_profile_names.hpp
       - name: Test the generator
+        if: ${{ !cancelled() }}
         run: python3 sdk_cpp/tools/test_generate_device_profiles.py
 
-  format:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - name: clang-format check
-        run: |
-          git ls-files ':(glob)sdk_cpp/include/**/*.hpp' ':(glob)sdk_cpp/src/**/*.[ch]pp' ':(glob)sdk_cpp/tests/**/*.[ch]pp' ':(glob)sdk_cpp/examples/**/*.cpp' \
-            | xargs clang-format --dry-run --Werror
+      # Plain markdown docs (outside Doxygen's \snippet reach) opt individual
+      # code fences into the same guarantee via a marker comment; see
+      # sdk_cpp/tools/check_doc_snippets.py for the convention.
+      - name: Check markdown code fences against their tagged source
+        if: ${{ !cancelled() }}
+        run: python3 sdk_cpp/tools/check_doc_snippets.py docs/*.md
 
   # Doxyfile sets WARN_AS_ERROR = FAIL_ON_WARNINGS, so a plain `doxygen
   # Doxyfile` already fails on any undocumented/misattached comment; this
@@ -238,17 +240,6 @@ jobs:
       - name: Check every symbol is grouped or explicitly excluded
         run: python3 tools/check_doc_groups.py
         working-directory: grippers/sdk_cpp
-
-  # Plain markdown docs (outside Doxygen's \snippet reach) opt individual
-  # code fences into the same guarantee via a marker comment; see
-  # sdk_cpp/tools/check_doc_snippets.py for the convention.
-  doc-snippets:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check markdown code fences against their tagged source
-        run: python3 sdk_cpp/tools/check_doc_snippets.py docs/*.md
 
   coverage:
     runs-on: ubuntu-latest
@@ -285,19 +276,18 @@ jobs:
   # dependency failed; anything but success — failure, cancelled, skipped —
   # fails the gate.
   #
-  #   build-and-test      host build + unit tests on Linux, macOS, Windows
-  #   cortex-m55          bare-metal cross-compile of the freestanding profile
-  #   threadx-link        links the threaded stack against real ThreadX
-  #   freestanding-cmake  freestanding CMake wiring with the host compiler
-  #   install-consumer    installed package linked by a consumer, default serial on
-  #   device-profiles     generated headers checked against their data file
-  #   format              clang-format check
-  #   coverage            gcovr report
-  #   api-docs            Doxygen build (WARN_AS_ERROR)
-  #   doc-snippets        markdown code fences checked against tagged source
+  #   build-and-test  host build + unit tests on Linux, Windows (macOS: the
+  #                   dev/ aggregate in common.yml)
+  #   arm             cortex-m55 cross-compile, then a link against real ThreadX
+  #   install         installed package found and linked by a consumer, in the
+  #                   freestanding and default profiles
+  #   lint            clang-format, generated device profile headers, markdown
+  #                   code fences against tagged source
+  #   coverage        gcovr report
+  #   api-docs        Doxygen build (WARN_AS_ERROR)
   grippers-ci-gate:
     if: always()
-    needs: [build-and-test, cortex-m55, threadx-link, freestanding-cmake, install-consumer, device-profiles, format, coverage, api-docs, doc-snippets]
+    needs: [build-and-test, arm, install, lint, coverage, api-docs]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
