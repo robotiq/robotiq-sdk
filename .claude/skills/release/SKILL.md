@@ -37,7 +37,7 @@ Mutating commands, and only these, need the confirmation described at each step:
 - **Tags:** `vX.Y.Z`, **always annotated**, on the **merge commit of the release PR on main**: `git tag -a vX.Y.Z <merge-commit> -m "robotiq-sdk X.Y.Z"`. `v1.0.0` to `v2.1.0` are TSF-85 releases from before the rename; `grippers-v1.0.0` to `grippers-v1.3.0` are the imported Robotiq/grippers releases. Neither series is ever moved or re-created. `preflight.sh` and `tag-check.sh` match `v[0-9]*` only, so the `grippers-v*` tags never count as the last release.
 - **GitHub release:** title `robotiq-sdk X.Y.Z`, target `main`, marked latest.
 - **Merges into main** are merge commits (`Merge pull request #N from ...`). The `main` ruleset requires a PR, 1 approving review, resolved review threads and the required status checks (`grippers-ci-gate`, `tsf-ci-gate`); query the live rules, do not rely on this list: `gh api repos/robotiq/robotiq-sdk/rulesets` (then `/rulesets/<id>`) and `gh pr checks <n>`.
-- **CI on tags:** `.github/workflows/grippers.yml` and `tsf.yml` both run on `v*` tags.
+- **CI on tags:** `.github/workflows/grippers.yml`, `tsf.yml` and `mcp.yml` all run on `v*` tags.
 - **Downstream pins** (step 5):
   - `robotiq/robotiq-ros`: `grippers/robotiq_grippers_sdk_vendor/sdk_version` and `robotiq_tactile_sdk_vendor/sdk_version`, one line each holding the same robotiq-sdk tag. Its CONTRIBUTING says a release pins a tagged SDK release, and a maintainer moves the pin.
   - Other consumers pin a tag on their own side and say in their own repositories how to re-pin. Ask the user which of them this release concerns.
