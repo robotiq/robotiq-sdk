@@ -1,0 +1,52 @@
+from dataclasses import dataclass
+from typing import Literal, Protocol, runtime_checkable
+
+Outcome = Literal["reached", "stopped_on_object", "incomplete", "refused"]
+RecoveryOutcome = Literal["recovered", "incomplete", "refused"]
+
+
+@dataclass(frozen=True)
+class BackendState:
+    opening_mm: float | None
+    object_detected: bool | None
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class BackendMotion:
+    outcome: Outcome
+    final_opening_mm: float | None
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class BackendHealth:
+    reachable: bool
+    active: bool
+    fault: str | None
+    fault_needs_recover: bool
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class BackendRecovery:
+    outcome: RecoveryOutcome
+    detail: str = ""
+
+
+@runtime_checkable
+class GripperBackend(Protocol):
+    name: str
+    model: str
+
+    def opening_range_mm(self) -> tuple[float, float]: ...
+
+    def speed_range_mm_s(self) -> tuple[float, float]: ...
+
+    def read_state(self) -> BackendState: ...
+
+    def move_to(self, opening_mm: float, effort: float, speed_mm_s: float, timeout_s: float) -> BackendMotion: ...
+
+    def health(self) -> BackendHealth: ...
+
+    def recover(self) -> BackendRecovery: ...
