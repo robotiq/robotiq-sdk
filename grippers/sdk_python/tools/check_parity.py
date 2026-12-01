@@ -3,17 +3,23 @@
 
 Lists the public functions of every header under Robotiq/ except detail/, plus the
 detail headers named in BOUND_DETAIL_HEADERS, which the bindings bind for the control
-functions (free functions, public methods, constructors, by name only), and checks
-each one against the binding sources in src/:
+functions, and checks each one against the binding sources in src/. A function is
+identified by its class and its name: `Class::name`, `Class::Class` for a constructor,
+the bare name for a free function.
 
 * bound: its snake_case name (a class name stays as it is) is the name of a
-  `.def`, `.def_rw`, `.def_ro`, `.def_prop_rw`, `.def_prop_ro`, `.def_static`,
-  `class_`, `enum_` or `exception` in a src/*.cpp file (comments and argument
-  names do not count);
-* or listed in not_exposed.txt: one C++ name per line, `#` starts a comment.
+  `.def`, `.def_rw`, `.def_ro`, `.def_prop_rw`, `.def_prop_ro` or `.def_static` in
+  the `nb::class_<Class>`, `nb::enum_<Class>` or `nb::exception<Class>` statement of a
+  src/*.cpp file, or, for a free function, of an `m.def`; a constructor is bound by
+  `.def(nb::init...)`, by a `.def("__init__"...)` or by `nb::exception<Class>` (comments
+  and argument names do not count). A `.def` chained onto none of these and not called on
+  `m` is reported, because the check cannot tell what it binds;
+* or listed in not_exposed.txt: one C++ function per line (`Class::name`, or the
+  bare name of a free function), `#` starts a comment.
 
 An entry of not_exposed.txt that names no public function is also a failure,
-so the list cannot rot. Names are compared, signatures are not.
+so the list cannot rot. Names are compared, signatures are not: an overload
+that is not bound is not seen.
 
 The enumerators of every C++ enum that has a binding must also be the members of
 the bound enum (`None` becomes `None_`; `ReservedN` members stand for codes the
@@ -31,12 +37,10 @@ KEYWORDS = {
     "if", "for", "while", "switch", "return", "static_assert", "sizeof", "alignas", "noexcept",
     "decltype", "deprecated", "nodiscard", "operator", "defined", "throw", "requires",
 }
-BOUND_NAME = re.compile(
-    r'\.def(?:_rw|_ro|_static|_prop_rw|_prop_ro)?\(\s*"(\w+)"'
-    r'|(?:class_|enum_|exception)<[^>]*>\s*(?:\w+\s*)?\(\s*\w+\s*,\s*"(\w+)"'
-)
-
-
+BOUND_DEF = re.compile(r'\.def(?:_rw|_ro|_static|_prop_rw|_prop_ro)?\(\s*(?:"(\w+)"|(nb::init\b))')
+OWNER = re.compile(r"\s*nb::(class_|enum_|exception)<\s*([\w:]+)")
+RECEIVER = re.compile(r"\s*(\w+)\s*\.\s*def")
+CLASS_HEAD = re.compile(r"(?:template\s*<.*>\s*)?(class|struct)\b\s*(?:\[\[[^\]]*\]\]\s*)*(\w+)?", re.S)
 BOUND_DETAIL_HEADERS = ("detail/control.hpp", "detail/motion_outcome.hpp")
 
 TOKEN = re.compile(r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\\n])*\"|'(?:\\[^\n]|[^'\\\n])'", re.S)
@@ -108,6 +112,32 @@ def statements(text):
     return found
 
 
+def bound_functions(text):
+    """The functions the sources bind (`Class::name`, `Class::Class` or a bare name) and the defs it cannot place."""
+    bound = set()
+    unread = []
+    for statement in statements(without_comments(text)):
+        owner = OWNER.match(statement)
+        cls = owner.group(2).split("::")[-1] if owner else None
+        receiver = RECEIVER.match(statement)
+        if owner and owner.group(1) == "exception":
+            bound.add(f"{cls}::{cls}")
+        for name, init in BOUND_DEF.findall(statement):
+            if cls and (init or name == "__init__"):
+                bound.add(f"{cls}::{cls}")
+            elif cls:
+                bound.add(f"{cls}::{name}")
+            elif receiver and receiver.group(1) == "m":
+                bound.add(name)
+            else:
+                on = receiver.group(1) if receiver else "an expression"
+                unread.append(
+                    f'.def("{name or "__init__"}") on {on}: the check cannot tell what it binds; call it on m, '
+                    "chain it onto nb::class_<T>(...) or teach check_parity.py"
+                )
+    return bound, unread
+
+
 def skip_parens(text, i):
     depth = 0
     while i < len(text):
@@ -147,10 +177,11 @@ def public_functions(text):
     i = 0
     while i < len(text):
         char = text[i]
-        in_public = all(kind == "namespace" or public for kind, public in stack if kind != "other") and not any(
-            kind == "other" for kind, _ in stack
+        in_public = all(kind == "namespace" or public for kind, public, _ in stack if kind != "other") and not any(
+            kind == "other" for kind, _, _ in stack
         )
-        in_detail = any(kind == "namespace" and public == "detail" for kind, public in stack)
+        in_detail = any(kind == "namespace" and public == "detail" for kind, public, _ in stack)
+        owner = next((name for kind, _, name in reversed(stack) if kind == "class"), None)
         if char == "(":
             j = skip_parens(text, i)
             statement += text[i:j]
@@ -160,32 +191,32 @@ def public_functions(text):
             words = statement.split()
             head = words[0] if words else ""
             if char == "{":
+                class_head = CLASS_HEAD.match(statement.strip())
                 if head == "extern" and words[-1] == '""':
-                    stack.append(("namespace", ""))
+                    stack.append(("namespace", "", None))
                 elif head in ("namespace",) or (len(words) > 1 and words[0] == "inline" and words[1] == "namespace"):
-                    stack.append(("namespace", words[-1] if words[-1] != "namespace" else "detail"))
-                elif re.match(r"(template\s*<.*>\s*)?(class|struct)\b", statement.strip(), re.S):
-                    is_struct = bool(re.search(r"\bstruct\b", statement))
-                    stack.append(("class", is_struct))
+                    stack.append(("namespace", words[-1] if words[-1] != "namespace" else "detail", None))
+                elif class_head:
+                    stack.append(("class", class_head.group(1) == "struct", class_head.group(2)))
                 elif re.match(r"\s*(enum|union)\b", statement) or "=" in statement and "(" not in statement:
-                    stack.append(("other", False))
+                    stack.append(("other", False, None))
                 else:
                     name = declared_name(statement) if in_public and not in_detail else None
                     if name:
-                        names.add(name)
-                    stack.append(("other", False))
+                        names.add(f"{owner}::{name}" if owner else name)
+                    stack.append(("other", False, None))
             else:
                 name = declared_name(statement) if in_public and not in_detail and head not in (
                     "using", "typedef", "friend", "namespace", "static_assert") else None
                 if name:
-                    names.add(name)
+                    names.add(f"{owner}::{name}" if owner else name)
             statement = ""
         elif char == "}":
             if stack:
                 stack.pop()
             statement = ""
         elif char == ":" and stack and stack[-1][0] == "class" and re.fullmatch(r"\s*(public|private|protected)\s*", statement):
-            stack[-1] = ("class", statement.strip() == "public")
+            stack[-1] = ("class", statement.strip() == "public", stack[-1][2])
             statement = ""
         else:
             statement += char
@@ -195,6 +226,20 @@ def public_functions(text):
 
 def snake(name):
     return re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", name).lower() if name[:1].islower() else name
+
+
+def binding_spelling(function):
+    owner, _, name = function.rpartition("::")
+    return f"{owner}::{snake(name)}" if owner else snake(name)
+
+
+def expected_binding(function):
+    owner, _, name = function.rpartition("::")
+    if not owner:
+        return f'm.def("{snake(name)}")'
+    if owner == name:
+        return f'a constructor of {owner}: .def(nb::init...), .def("__init__"...) or nb::exception<{owner}>'
+    return f'.def("{snake(name)}") in nb::class_<{owner}>'
 
 
 def read_not_exposed(path):
@@ -208,8 +253,7 @@ def read_not_exposed(path):
 
 def check(headers, src_dir, not_exposed_file):
     binding_text = " ".join(p.read_text(encoding="utf-8") for p in sorted(pathlib.Path(src_dir).glob("*.cpp")))
-    bound = without_comments(binding_text)
-    quoted = {name for pair in BOUND_NAME.findall(bound) for name in pair if name}
+    bound, problems = bound_functions(binding_text)
     not_exposed = read_not_exposed(pathlib.Path(not_exposed_file))
     public = set()
     header_enums = {}
@@ -217,10 +261,12 @@ def check(headers, src_dir, not_exposed_file):
         text = pathlib.Path(header).read_text(encoding="utf-8")
         public |= public_functions(text)
         header_enums.update(enumerators(text))
-    problems = []
-    for name in sorted(public):
-        if snake(name) not in quoted and name not in not_exposed:
-            problems.append(f"{name}: no binding (expected \"{snake(name)}\" in src/*.cpp) and not listed in not_exposed.txt")
+    for function in sorted(public):
+        if binding_spelling(function) not in bound and function not in not_exposed:
+            problems.append(
+                f"{function}: no binding (expected {expected_binding(function)} in src/*.cpp) "
+                "and not listed in not_exposed.txt"
+            )
     for entry in sorted(not_exposed):
         if entry not in public:
             problems.append(f"{entry}: listed in not_exposed.txt but names no public function")

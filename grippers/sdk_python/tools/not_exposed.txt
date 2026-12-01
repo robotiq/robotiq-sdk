@@ -1,20 +1,23 @@
-# Public C++ functions that the Python bindings do not bind, one name
-# per line. tools/check_parity.py compares names only, so an entry covers every
-# overload and every class that has a function of that name.
+# Public C++ functions that the Python bindings do not bind, one per line:
+# Class::name for a member, Class::Class for a constructor, the bare name for a
+# free function. tools/check_parity.py compares names only, so an entry covers
+# every overload of the function it names.
 
 # Raw process-image access, not bound yet: Python goes through the control
 # functions (move_to, get_state, get_health).
-getCommand
-setCommand
-getStatus
-getMostRecentStampedExchange
-waitForExchange
-waitForExchangeCount
-platform
-data
-defaults
-size
-fromRaw
+Gripper::getCommand
+Gripper::setCommand
+Gripper::getStatus
+Gripper::getMostRecentStampedExchange
+Gripper::waitForExchange
+Gripper::waitForExchangeCount
+GripperCommand::data
+GripperStatus::data
+GripperCommand::defaults
+GripperCommand::size
+GripperStatus::size
+FaultStatus::fromRaw
+GripperStatusFlags::fromRaw
 
 # The waits of the control functions, not bound yet.
 setCommandAndWaitForExchange
@@ -22,34 +25,38 @@ waitForPositionEcho
 waitForObjectDetection
 waitForMotionEnd
 
-# Application-supplied waits, loggers, platforms and transports. Serial::open
-# and Serial::close are left out too; the bound open and close share their
-# names, so the check cannot tell them apart.
+# Application-supplied waits, loggers, platforms and transports.
 waitFor
+ConditionVariable::waitUntil
 waitUntil
-log
+Logger::log
+NullLogger::log
+StderrLogger::log
 makeDefaultLogger
-StderrLogger
+StderrLogger::StderrLogger
 makeDefaultPlatform
-makeMutex
-makeConditionVariable
-lock
-unlock
-notifyAll
-sleepFor
-sleepUntil
-spawn
-join
-read
-write
-isOpen
-getTimeout
+Gripper::platform
+Platform::makeMutex
+Platform::makeConditionVariable
+Mutex::lock
+Mutex::unlock
+ConditionVariable::notifyAll
+Platform::sleepFor
+Platform::sleepUntil
+Platform::spawn
+Thread::join
+Serial::open
+Serial::close
+Serial::read
+Serial::write
+Serial::isOpen
+Serial::getTimeout
 
 # Modbus layer.
-GripperModbusClient
-exchange
-readStatus
-writeCommand
+GripperModbusClient::GripperModbusClient
+GripperModbusClient::exchange
+GripperModbusClient::readStatus
+GripperModbusClient::writeCommand
 
 # Register-unit conversions, not bound yet: GripperStatus.position and
 # .current reach Python as register values, so Python has no current in amperes.
@@ -69,4 +76,4 @@ motorCurrentFromRegister
 # overloads of the status structs are not bound yet, and those print as plain
 # objects. std::exception::what() is str(exception).
 toString
-what
+DriverException::what

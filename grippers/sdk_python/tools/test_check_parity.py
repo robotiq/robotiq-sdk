@@ -48,7 +48,30 @@ def public_names(text):
 class PublicFunctions(unittest.TestCase):
     def test_finds_free_functions_methods_and_constructors(self):
         names = public_names(HEADER)
-        self.assertEqual({"Widget", "spinSpeed", "inlineBody", "doThing", "convert"}, names)
+        self.assertEqual(
+            {"Widget::Widget", "Widget::spinSpeed", "Widget::inlineBody", "doThing", "convert"}, names
+        )
+
+    def test_a_member_is_named_after_its_innermost_class(self):
+        header = "class Outer { public: class Inner { public: void deep(); }; void top(); };\n"
+        self.assertEqual({"Inner::deep", "Outer::top"}, public_names(header))
+
+    def test_a_struct_member_is_public_by_default(self):
+        self.assertEqual({"Plain::size"}, public_names("struct Plain { int size() const; };\n"))
+
+    def test_a_struct_named_in_a_base_class_does_not_make_the_class_public(self):
+        self.assertEqual(set(), public_names("class Foo : public Base<struct Tag> { void f(); };\n"))
+
+    def test_a_private_nested_class_keeps_its_members_private(self):
+        header = "class Outer { class Inner { public: void deep(); }; public: void top(); };\n"
+        self.assertEqual({"Outer::top"}, public_names(header))
+
+    def test_an_attribute_before_a_class_name_is_skipped(self):
+        self.assertEqual({"Foo::f"}, public_names("class [[nodiscard]] Foo { public: void f(); };\n"))
+
+    def test_two_classes_with_a_member_of_the_same_name_are_two_functions(self):
+        header = "struct A { int raw() const; };\nstruct B { int raw() const; };\n"
+        self.assertEqual({"A::raw", "B::raw"}, public_names(header))
 
     def test_reads_a_class_template_whose_header_holds_nested_angle_brackets(self):
         header = (
@@ -57,7 +80,7 @@ class PublicFunctions(unittest.TestCase):
             "class Box { public: void put(T value); };\n"
             "}\n"
         )
-        self.assertEqual({"put"}, public_names(header))
+        self.assertEqual({"Box::put"}, public_names(header))
 
     def test_reads_the_functions_of_an_extern_c_block(self):
         self.assertEqual({"c_function"}, public_names('extern "C" { void c_function(int); }'))
@@ -98,7 +121,9 @@ class RealHeaders(unittest.TestCase):
         for header in cp.public_headers(INCLUDE):
             found |= public_names(header.read_text(encoding="utf-8"))
         canaries = {
-            "Gripper",
+            "Gripper::Gripper",
+            "FaultStatus::raw",
+            "GripperStatusFlags::objectDetection",
             "activate",
             "recoverFromFault",
             "makeFakeGripper",
@@ -152,12 +177,13 @@ class Naming(unittest.TestCase):
 
 
 class Check(unittest.TestCase):
-    FULL = (
-        'm.def(\n   "do_thing", f); c.def("spin_speed"); c.def("inline_body"); m.def("convert");'
-        ' nb::exception<Widget>(m, "Widget", base);'
+    WIDGET = 'nb::class_<Widget>(m, "Widget").def(nb::init<int>()).def("spin_speed", f).def("inline_body", g);'
+    FREE = ' m.def("do_thing", f); m.def("convert", f);'
+    LEVEL = (
         ' nb::enum_<Level>(m, "Level").value("None_", Level::None).value("Low", Level::Low)'
         '.value("High", Level::High);'
     )
+    FULL = WIDGET + FREE + LEVEL
 
     def run_check(self, binding, not_exposed):
         with tempfile.TemporaryDirectory() as tmp:
@@ -169,33 +195,110 @@ class Check(unittest.TestCase):
             (root / "not_exposed.txt").write_text(not_exposed)
             return cp.check([root / "include" / "w.hpp"], root / "src", root / "not_exposed.txt")
 
+    def without(self, text):
+        return self.FULL.replace(text, "")
+
     def test_passes_when_everything_is_bound(self):
         self.assertEqual([], self.run_check(self.FULL, ""))
 
     def test_binds_through_def_prop_and_def_static_forms(self):
-        binding = self.FULL.replace('c.def("spin_speed");', 'c.def_prop_ro("spin_speed", f); c.def_static("inline_body", g);')
+        binding = self.FULL.replace(
+            '.def("spin_speed", f).def("inline_body", g)', '.def_prop_ro("spin_speed", f).def_static("inline_body", g)'
+        )
+        self.assertEqual([], self.run_check(binding, ""))
+
+    def test_a_semicolon_inside_a_docstring_does_not_end_the_chain(self):
+        binding = self.FULL.replace('.def("spin_speed", f)', '.def("spin_speed", f, "docs; with a semicolon")')
         self.assertEqual([], self.run_check(binding, ""))
 
     def test_an_argument_name_does_not_count_as_a_binding(self):
-        binding = self.FULL.replace('c.def("spin_speed");', 'c.def("other", nb::arg("spin_speed"));')
+        binding = self.FULL.replace('.def("spin_speed", f)', '.def("other", nb::arg("spin_speed"))')
         problems = self.run_check(binding, "")
         self.assertEqual(1, len(problems))
-        self.assertIn("spinSpeed", problems[0])
+        self.assertIn("Widget::spinSpeed", problems[0])
 
     def test_a_commented_out_binding_does_not_count(self):
-        binding = self.FULL.replace('c.def("spin_speed");', '// c.def("spin_speed");\n/* c.def("spin_speed"); */')
+        binding = self.FULL.replace('.def("spin_speed", f)', '\n// .def("spin_speed", f)\n/* .def("spin_speed", f) */')
         problems = self.run_check(binding, "")
         self.assertEqual(1, len(problems))
-        self.assertIn("spinSpeed", problems[0])
+        self.assertIn("Widget::spinSpeed", problems[0])
 
     def test_fails_on_an_unbound_function(self):
-        problems = self.run_check(self.FULL.replace('c.def("spin_speed");', ""), "")
+        problems = self.run_check(self.without('.def("spin_speed", f)'), "")
         self.assertEqual(1, len(problems))
-        self.assertIn("spinSpeed", problems[0])
+        self.assertIn("Widget::spinSpeed", problems[0])
+
+    def test_a_member_of_the_same_name_on_another_class_does_not_count(self):
+        binding = self.without('.def("spin_speed", f)') + ' nb::class_<Gadget>(m, "Gadget").def("spin_speed", f);'
+        problems = self.run_check(binding, "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("Widget::spinSpeed", problems[0])
+
+    def test_a_free_function_of_the_same_name_does_not_bind_a_member(self):
+        binding = self.without('.def("spin_speed", f)') + ' m.def("spin_speed", f);'
+        problems = self.run_check(binding, "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("Widget::spinSpeed", problems[0])
+
+    def test_a_member_of_the_same_name_does_not_bind_a_free_function(self):
+        binding = self.without(' m.def("do_thing", f);').replace(
+            '.def("inline_body", g)', '.def("inline_body", g).def("do_thing", f)'
+        )
+        problems = self.run_check(binding, "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("doThing", problems[0])
+
+    def test_a_constructor_is_bound_by_nb_init(self):
+        problems = self.run_check(self.without(".def(nb::init<int>())"), "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("Widget::Widget", problems[0])
+
+    def test_a_constructor_is_bound_by_a_def_of_dunder_init(self):
+        binding = self.FULL.replace(".def(nb::init<int>())", '.def("__init__", g)')
+        self.assertEqual([], self.run_check(binding, ""))
+
+    def test_a_constructor_is_bound_by_registering_the_exception(self):
+        binding = self.without(".def(nb::init<int>())") + ' nb::exception<Widget>(m, "WidgetError", base);'
+        self.assertEqual([], self.run_check(binding, ""))
+
+    def test_a_def_on_a_receiver_the_check_cannot_attribute_is_reported(self):
+        binding = self.FULL + ' auto cls = nb::class_<Widget>(m, "Widget"); cls.def("extra", f);'
+        problems = self.run_check(binding, "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("cls", problems[0])
+        self.assertIn("extra", problems[0])
+
+    def test_a_def_on_an_expression_is_reported(self):
+        binding = self.FULL + ' auto cls = nb::class_<Widget>(m, "Widget").def("extra", f);'
+        problems = self.run_check(binding, "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("an expression", problems[0])
+        self.assertIn("extra", problems[0])
+
+    def test_the_message_tells_what_to_write_for_each_kind_of_function(self):
+        expected = {
+            ' m.def("do_thing", f);': 'm.def("do_thing")',
+            '.def("spin_speed", f)': '.def("spin_speed") in nb::class_<Widget>',
+            ".def(nb::init<int>())": "a constructor of Widget",
+        }
+        for removed, hint in expected.items():
+            problems = self.run_check(self.without(removed), "")
+            self.assertEqual(1, len(problems), removed)
+            self.assertIn(hint, problems[0])
 
     def test_not_exposed_entry_satisfies_the_check(self):
-        problems = self.run_check(self.FULL.replace('c.def("spin_speed");', ""), "spinSpeed  # raw access\n")
+        problems = self.run_check(self.without('.def("spin_speed", f)'), "Widget::spinSpeed  # raw access\n")
         self.assertEqual([], problems)
+
+    def test_a_free_function_is_listed_by_its_name(self):
+        problems = self.run_check(self.without(' m.def("convert", f);'), "convert\n")
+        self.assertEqual([], problems)
+
+    def test_an_entry_without_its_class_does_not_cover_a_member(self):
+        problems = self.run_check(self.without('.def("spin_speed", f)'), "spinSpeed\n")
+        self.assertEqual(2, len(problems))
+        self.assertTrue(any("Widget::spinSpeed" in problem and "no binding" in problem for problem in problems))
+        self.assertTrue(any("spinSpeed: listed in not_exposed.txt" in problem for problem in problems))
 
     def test_fails_on_a_stale_not_exposed_entry(self):
         problems = self.run_check(self.FULL, "vanished\n")
@@ -250,6 +353,21 @@ class Check(unittest.TestCase):
         binding = self.FULL.replace('.value("Low"', '.value("Reserved3", Level(3)).value("Low"')
         self.assertEqual([], self.run_check(binding, ""))
 
+    def test_a_character_literal_does_not_hide_the_statements_after_it(self):
+        binding = self.FULL.replace('.def("spin_speed", f)', ".def(\"spin_speed\", f, nb::arg('(')) ").replace(
+            ' m.def("do_thing", f);', ""
+        )
+        problems = self.run_check(binding, "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("doThing", problems[0])
+
+    def test_a_binding_function_is_read_whatever_its_first_statement(self):
+        body = self.FULL.replace(" m.def", "\n   m.def").replace(" nb::enum_", "\n   nb::enum_")
+        for first in (self.WIDGET, ' m.def("do_thing", f);', self.LEVEL.strip()):
+            source = "#include <nanobind/nanobind.h>\n#include <Robotiq/w.hpp>\n\nvoid bindW(nb::module_& m)\n{\n"
+            rest = body.replace(first, "")
+            binding = source + "   " + first + "\n   " + rest.strip() + "\n}\n"
+            self.assertEqual([], self.run_check(binding, ""), first)
 
 class Main(unittest.TestCase):
     def run_main(self, src):
