@@ -19,7 +19,23 @@ from scikit_build_core import build as _skb
 PROJECT = pathlib.Path(__file__).resolve().parent.parent
 GRIPPERS = PROJECT.parent
 REPOSITORY = GRIPPERS.parent
-IGNORED_NAMES = ("__pycache__", "*.pyc", "build", "build-*", "_skbuild", "dist", "*.egg-info", ".pytest_cache")
+IGNORED_NAMES = (
+    "__pycache__",
+    "*.pyc",
+    "build",
+    "build-*",
+    "cmake-build-*",
+    "_skbuild",
+    "dist",
+    "*.egg-info",
+    "*.whl",
+    ".git",
+    ".venv",
+    "venv",
+    ".env",
+    ".pytest_cache",
+    ".mypy_cache",
+)
 
 get_requires_for_build_wheel = _skb.get_requires_for_build_wheel
 get_requires_for_build_sdist = _skb.get_requires_for_build_sdist
@@ -46,14 +62,15 @@ def _is_ignored(name):
     return any(fnmatch.fnmatch(part, pattern) for part in name.parts for pattern in IGNORED_NAMES)
 
 
+def _git(*arguments, cwd):
+    return subprocess.run(["git", *arguments], cwd=cwd, capture_output=True, check=True).stdout.decode("utf-8")
+
+
 def _listed_by_git(directory):
     try:
-        listed = subprocess.run(
-            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-            cwd=directory,
-            capture_output=True,
-            check=True,
-        ).stdout.decode("utf-8")
+        if pathlib.Path(_git("rev-parse", "--show-toplevel", cwd=REPOSITORY).strip()).resolve() != REPOSITORY:
+            return None
+        listed = _git("ls-files", "-z", "--cached", cwd=directory)
     except (OSError, subprocess.CalledProcessError):
         return None
     return [pathlib.Path(name) for name in listed.split("\0") if name]

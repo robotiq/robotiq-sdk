@@ -1,9 +1,9 @@
-# Public C++ functions deliberately absent from the Python bindings, one name
+# Public C++ functions that the Python bindings do not bind, one name
 # per line. tools/check_parity.py compares names only, so an entry covers every
 # overload and every class that has a function of that name.
 
-# Raw process-image access: the high-level functions (move_to, get_state,
-# get_health) are the intended API.
+# Raw process-image access, not bound yet: Python goes through the control
+# functions (move_to, get_state, get_health).
 getCommand
 setCommand
 getStatus
@@ -16,7 +16,7 @@ defaults
 size
 fromRaw
 
-# Reached through the high-level functions instead.
+# The waits of the control functions, not bound yet.
 setCommandAndWaitForExchange
 waitForPositionEcho
 waitForObjectDetection
@@ -51,8 +51,8 @@ exchange
 readStatus
 writeCommand
 
-# Register-unit conversions: inputs and outputs are register values, which
-# the high-level functions hide.
+# Register-unit conversions, not bound yet: GripperStatus.position and
+# .current reach Python as register values, so Python has no current in amperes.
 openingToRegister
 openingFromRegister
 speedToRegister
@@ -65,6 +65,8 @@ knuckleAngleToRegister
 knuckleAngleFromRegister
 motorCurrentFromRegister
 
-# Enums print by name in Python; std::exception::what() is str(exception).
+# Enums print by name in Python, so their overloads are not needed; the
+# overloads of the status structs are not bound yet, and those print as plain
+# objects. std::exception::what() is str(exception).
 toString
 what

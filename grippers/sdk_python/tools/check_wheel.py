@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Fail if a robotiq-grippers wheel is not fit to publish.
+"""Fail if a robotiq-grippers wheel lacks something a published one needs.
 
-A wheel must hold a stable-ABI module (a version-specific one is tagged abi3
-and then fails to import on other Pythons), the stubs and py.typed, the
-licence texts of the SDK and of what is linked into the module, and the
-metadata the package index and the plugin directory show.
+A wheel must be tagged cp312-abi3 and hold a stable-ABI module (a
+version-specific one is tagged abi3 and then fails to import on other
+Pythons), the stubs and py.typed, the licence texts of the SDK and of what is
+linked into the module, and the metadata the package index and the plugin
+directory show. The platform tag is not checked.
 
     python3 tools/check_wheel.py dist/*.whl
 """
@@ -16,7 +17,8 @@ import zipfile
 
 PACKAGE_FILES = ("__init__.py", "_core.pyi", "py.typed")
 LICENCES = ("LICENSE", "nanobind-LICENSE", "nanomodbus-LICENSE", "robin-map-LICENSE")
-MODULE = re.compile(r"robotiq_grippers/_core(\.abi3)?\.(so|pyd)")
+MODULE = re.compile(r"robotiq_grippers/_core(\.abi3\.so|\.pyd)")
+TAG = "-cp312-abi3-"
 METADATA = ("License-Expression: BSD-3-Clause AND MIT", "Project-URL: Homepage", "Project-URL: Issues", "Author-Email:")
 
 
@@ -36,14 +38,19 @@ def problems(names, metadata):
     return found
 
 
+def tag_problems(filename):
+    return [] if TAG in filename else [f"the file name does not carry the {TAG.strip('-')} tag"]
+
+
 def main(paths):
     failed = False
     for path in paths:
         with zipfile.ZipFile(path) as wheel:
             names = wheel.namelist()
             metadata = next((wheel.read(n).decode() for n in names if n.endswith(".dist-info/METADATA")), "")
-        for problem in problems(names, metadata):
-            print(f"{pathlib.Path(path).name}: {problem}", file=sys.stderr)
+        filename = pathlib.Path(path).name
+        for problem in tag_problems(filename) + problems(names, metadata):
+            print(f"{filename}: {problem}", file=sys.stderr)
             failed = True
     return 1 if failed else 0
 

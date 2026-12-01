@@ -23,6 +23,7 @@ as STM32 microcontrollers.
 - [Good control practices](docs/04-good-control-practices.md)
 - [Robust example walkthrough](docs/05-robust-example-walkthrough.md)
 - [Embedded / bare-metal builds](docs/06-embedded-builds.md).
+- [Python bindings](sdk_python/README.md), provisional, and their [design decision](docs/adr/0001-nanobind-for-python-bindings.md).
 
 ## Feature requests and bug reports
 Submit here:

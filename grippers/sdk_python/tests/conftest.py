@@ -40,9 +40,9 @@ def ticks_during():
         try:
             call()
         finally:
-            elapsed = time.monotonic() - start
+            end = time.monotonic()
             stop.set()
             thread.join()
-        return len(ticks), elapsed
+        return sum(start <= tick <= end for tick in ticks), end - start
 
     return run

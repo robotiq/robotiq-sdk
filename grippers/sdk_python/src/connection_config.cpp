@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Robotiq, Inc.
+//
+// Licensed under the BSD-3-Clause license; see LICENSE for details.
+
 #include "module.hpp"
 
 #include <nanobind/stl/chrono.h>

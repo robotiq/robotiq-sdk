@@ -15,12 +15,13 @@ with one `pip install` on Linux, Windows and macOS.
   ABI, so one `abi3` wheel per operating system and architecture serves every
   Python from 3.12.
 - **scikit-build-core** builds the wheel. `grippers/sdk_python/CMakeLists.txt`
-  does `add_subdirectory(../sdk_cpp)` and links the SDK statically, so a wheel is
-  one compiled file. The version is read from the repository's `VERSION` file.
+  adds the SDK with `add_subdirectory`, from `../sdk_cpp` in the repository and
+  from the staged copy in an sdist, and links it statically, so a wheel is one
+  compiled file. The version is read from the repository's `VERSION` file.
 - **A small build backend stages the sources.** The project needs files outside
   its folder (the SDK, `cmake/`, `common/`, `VERSION`, the licences), and
   scikit-build-core cannot reach outside the project. `_backend/stage_backend.py`
-  copies those next to the project (the files git tracks or does not ignore) and
+  copies those next to the project (the files git tracks) and
   builds from the copy, so an sdist carries everything and a wheel built from it
   matches one built from the repository. The licence texts come from their
   sources at build time (the SDK's `LICENSE`, nanomodbus's, and nanobind's and
@@ -39,13 +40,26 @@ with one `pip install` on Linux, Windows and macOS.
   its public control API is designed. The parity check scans those headers along
   with the public ones, so a change is a compile or parity failure in the same
   repository, whose version the wheel follows.
+- **The package is provisional as a whole.** It is the surface one consumer, the
+  MCP server, needs, not the Python API of the SDK, and its control functions
+  are the ones the public control API will replace. The MCP server's tools are
+  the stable contract: the server is the one place that adapts when this package
+  changes, and it pins the exact wheel version, since the release preflight
+  ignores `Robotiq/detail/`. The wheel is not published to a public index while
+  its control functions are the `Robotiq::detail` ones, because a wheel published
+  under the repository's `VERSION` would commit the project to them. A change to
+  the signature of one of them is mirrored in the bindings by hand. `speed` and
+  `effort` are both `double`, the Python names come from `nb::arg`, and the fake
+  gripper ignores both, so a test reads the declared order of `speed`, `effort`
+  and `timeout` from `Robotiq/detail/control.hpp` and fails when it moves.
 - **The GIL is released** around every call that blocks (constructor,
   `activate`, `make_fake_gripper`, and the motion and recovery functions), so a
   ten-second move does not freeze the other threads of the MCP server.
   Destruction is the exception: nanobind destroys a `Gripper` with the GIL held,
-  and the exchange thread's shutdown waits out one exchange period (1.7 s measured
-  at 0.5 Hz, up to 10 s at the 0.1 Hz floor) plus an exchange in flight, which on a dead link takes up to the serial timeout. The SDK
-  has no way to disconnect a `Gripper`, so there is nothing to bind instead.
+  and the exchange thread's shutdown waits up to one exchange period (1.7 s
+  measured at 0.5 Hz, up to 10 s at the 0.1 Hz floor) plus an exchange in flight,
+  which on a dead link takes up to the serial timeout. The SDK has no way to
+  disconnect a `Gripper`, so there is nothing to bind instead.
 - **One commander per `Gripper`.** The SDK allows a single thread to command a
   gripper. Releasing the GIL makes two Python threads able to call into the same
   `Gripper` at once; serialising them is the caller's job, not the bindings'. A

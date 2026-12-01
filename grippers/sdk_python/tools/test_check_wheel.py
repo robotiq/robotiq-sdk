@@ -42,6 +42,10 @@ class Problems(unittest.TestCase):
             names = [n.replace("_core.abi3.so", module) for n in GOOD]
             self.assertEqual(1, len(cw.problems(names, METADATA)), module)
 
+    def test_a_module_with_no_abi_suffix_is_refused(self):
+        names = [n.replace("_core.abi3.so", "_core.so") for n in GOOD]
+        self.assertEqual(1, len(cw.problems(names, METADATA)))
+
     def test_every_required_licence_is_named_when_missing(self):
         for name in cw.LICENCES:
             with self.subTest(name):
@@ -70,9 +74,19 @@ class Problems(unittest.TestCase):
         self.assertEqual(1, len(found))
 
 
+class Tag(unittest.TestCase):
+    def test_the_stable_abi_tag_passes_on_any_platform(self):
+        for platform in ("linux_x86_64", "manylinux_2_28_x86_64", "macosx_11_0_arm64", "win_amd64"):
+            self.assertEqual([], cw.tag_problems(f"robotiq_grippers-3.2.0-cp312-abi3-{platform}.whl"))
+
+    def test_a_version_specific_or_untagged_wheel_is_refused(self):
+        for name in ("robotiq_grippers-3.2.0-cp312-cp312-linux_x86_64.whl", "robotiq_grippers-3.2.0-py3-none-any.whl"):
+            self.assertEqual(1, len(cw.tag_problems(name)), name)
+
+
 class Main(unittest.TestCase):
-    def wheel(self, directory, names, metadata):
-        path = pathlib.Path(directory) / "robotiq_grippers-3.2.0-cp312-abi3-linux_x86_64.whl"
+    def wheel(self, directory, names, metadata, filename="robotiq_grippers-3.2.0-cp312-abi3-linux_x86_64.whl"):
+        path = pathlib.Path(directory) / filename
         with zipfile.ZipFile(path, "w") as archive:
             for name in names:
                 archive.writestr(name, "")
@@ -91,6 +105,12 @@ class Main(unittest.TestCase):
                 status = cw.main([path])
         self.assertEqual(1, status)
         self.assertIn("robin-map-LICENSE", captured.getvalue())
+
+    def test_a_wheel_tagged_for_one_python_exits_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.wheel(tmp, GOOD, METADATA, "robotiq_grippers-3.2.0-cp312-cp312-linux_x86_64.whl")
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(1, cw.main([path]))
 
     def test_one_bad_wheel_among_several_fails_the_run(self):
         with tempfile.TemporaryDirectory() as tmp:

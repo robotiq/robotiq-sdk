@@ -257,7 +257,7 @@ class Gripper:
         """
         Connect to the gripper on the serial port named in config. Blocks while connecting.
 
-        Raises SerialIOException when the port cannot be opened, and DriverException when no gripper answers or connection_frequency is negative or NaN. While the link is down connection_state() is Faulted and get_health(gripper).reachable is false; the SDK keeps trying and resumes by itself when the gripper answers again. A port that has disappeared (the cable was unplugged) is not reopened: drop every reference to the gripper and construct a new one. Dropping the last reference waits for the exchange thread to stop with the GIL held, which takes about one exchange period, and longer on a dead link.
+        Raises SerialIOException when the port cannot be opened, and DriverException when no gripper answers or connection_frequency is negative or NaN. While the link is down connection_state() is Faulted and get_health(gripper).reachable is false; the SDK keeps trying and resumes by itself when the gripper answers again. A port that has disappeared (the cable was unplugged) is not reopened: drop every reference to the gripper and construct a new one. Dropping the last reference waits for the exchange thread to stop with the GIL held, which takes up to one exchange period, and longer on a dead link.
         """
 
     def connection_state(self) -> ConnectionState: ...
@@ -266,12 +266,12 @@ def activate(gripper: Gripper, timeout: datetime.timedelta = ...) -> ActivationR
     """
     Make sure the gripper is activated and block until it reports completion. timeout is a datetime.timedelta.
 
-    A gripper that is not active runs its calibration sweep, moving the fingers through their full range; one that is already active is left alone. Returns FaultLatched without acting when a major fault is latched; only recover_from_fault clears one. Returns Timeout when completion did not arrive in time, which includes a link that is down. The caller must be the gripper's only commander for the whole call.
+    A gripper that is not active runs its calibration sweep, moving the fingers through their full range; one that is already active is left alone. Returns FaultLatched without acting when a major fault is latched; only recover_from_fault clears one. Returns Timeout when completion did not arrive in time, which includes a link that is down.
     """
 
 def recover_from_fault(gripper: Gripper, timeout: datetime.timedelta = ...) -> ActivationResult:
     """
-    Run the fault-recovery handshake, whether or not a fault is latched. Releases any grip and moves the fingers through their full range. Returns Activated, or Timeout when completion did not arrive in time. timeout is a datetime.timedelta. The caller must be the gripper's only commander for the whole call.
+    Run the fault-recovery handshake, whether or not a fault is latched. Releases any grip and moves the fingers through their full range. Returns Activated, or Timeout when completion did not arrive in time. timeout is a datetime.timedelta.
     """
 
 def make_fake_gripper(config: ConnectionConfig = ...) -> Gripper:
@@ -315,8 +315,6 @@ def move_to(gripper: Gripper, opening_metres: float, profile: DeviceProfile, *, 
     The gripper must be activated first: one that is not does not move, and the call reports TimedOut after the timeout. An opening outside the profile's range is clamped to the nearest end and still reports Reached. A speed outside the profile's range is brought to the nearest end (a speed of zero becomes the slowest speed, not a stop) and an effort above 1 saturates; an effort of 0 is the gripper's minimum force, not none. NotSent means nothing was sent because the opening, speed or effort is NaN, infinite, or a negative speed or effort. A timeout of zero or less does not stop the request being sent: the call returns TimedOut at once and the fingers move. Asking again for the opening the fingers already hold starts no motion and ignores a new speed or effort.
 
     TimedOut means the call stopped waiting, not that the motion was cancelled: the request stays in force, so the fingers may still move afterwards, for example when a lost link comes back. Send another command to replace it; there is no stop call. After a TimedOut, read get_health and then get_state.
-
-    The caller must be the gripper's only commander for the whole call. The GIL is released, so two threads must not command one gripper at once.
     """
 
 def open(gripper: Gripper, profile: DeviceProfile, *, speed: float, effort: float, timeout: datetime.timedelta = ...) -> MotionResult:
@@ -331,14 +329,14 @@ def close(gripper: Gripper, profile: DeviceProfile, *, speed: float, effort: flo
 
 def get_state(gripper: Gripper, profile: DeviceProfile) -> State:
     """
-    Read the opening in metres and the object detection from the latest status. Returns at once and never touches the bus.
+    Read the opening in metres and the object detection from the latest status. Non-blocking.
 
     Only valid while get_health(gripper).reachable is true: after a dropped link it keeps returning the last values. opening_metres is None when the profile cannot convert the position.
     """
 
 def get_health(gripper: Gripper) -> Health:
     """
-    Read the link, activation and fault state from the latest status. Returns at once and never touches the bus.
+    Read the link, activation and fault state from the latest status. Non-blocking.
 
     When reachable is false every other field is the last status received and may be stale. needs_recover is true only for a major gripper fault, which only recover_from_fault clears; it does not cover controller faults, so also check severity(health.fault.controller_fault()).
     """

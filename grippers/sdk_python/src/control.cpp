@@ -1,3 +1,7 @@
+// Copyright (c) 2026 Robotiq, Inc.
+//
+// Licensed under the BSD-3-Clause license; see LICENSE for details.
+
 #include "module.hpp"
 
 #include <nanobind/stl/chrono.h>
@@ -46,14 +50,11 @@ void bindControl(nb::module_& m)
          "the slowest speed, not a stop) and an effort above 1 saturates; an effort of 0 is the gripper's minimum "
          "force, not none. NotSent means nothing was sent because the opening, speed or effort is NaN, infinite, "
          "or a negative speed or effort. A timeout of zero or less does not stop the request being sent: the call "
-         "returns TimedOut at once and the fingers move. Asking again for the opening "
-         "the fingers already hold starts no motion "
-         "and ignores a new speed or effort.\n\n"
+         "returns TimedOut at once and the fingers move. Asking again for the opening the fingers already hold "
+         "starts no motion and ignores a new speed or effort.\n\n"
          "TimedOut means the call stopped waiting, not that the motion was cancelled: the request stays in force, "
          "so the fingers may still move afterwards, for example when a lost link comes back. Send another command "
-         "to replace it; there is no stop call. After a TimedOut, read get_health and then get_state.\n\n"
-         "The caller must be the gripper's only commander for the whole call. The GIL is released, so two threads "
-         "must not command one gripper at once.");
+         "to replace it; there is no stop call. After a TimedOut, read get_health and then get_state.");
 
    m.def("open",
          &detail::open,
@@ -84,16 +85,14 @@ void bindControl(nb::module_& m)
          &getState,
          nb::arg("gripper"),
          nb::arg("profile"),
-         "Read the opening in metres and the object detection from the latest status. Returns at once and never "
-         "touches the bus.\n\n"
+         "Read the opening in metres and the object detection from the latest status. Non-blocking.\n\n"
          "Only valid while get_health(gripper).reachable is true: after a dropped link it keeps returning the last "
          "values. opening_metres is None when the profile cannot convert the position.");
 
    m.def("get_health",
          &getHealth,
          nb::arg("gripper"),
-         "Read the link, activation and fault state from the latest status. Returns at once and never touches "
-         "the bus.\n\n"
+         "Read the link, activation and fault state from the latest status. Non-blocking.\n\n"
          "When reachable is false every other field is the last status received and may be stale. needs_recover "
          "is true only for a major gripper fault, which only recover_from_fault clears; it does not cover "
          "controller faults, so also check severity(health.fault.controller_fault()).");
