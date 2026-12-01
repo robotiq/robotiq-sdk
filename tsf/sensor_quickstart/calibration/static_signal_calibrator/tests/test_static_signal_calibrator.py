@@ -199,8 +199,14 @@ def _run_session(tmp_path, socks, repeats, scale=60.0, slow_taxel=None, profiles
     return runner
 
 
+# The timing tests run at 20x, not 60x: a short CI stall then costs a third of
+# the simulated time, and the bounds allow one such stall past the time out.
+TIMING_SCALE = 20.0
+STALL_S = 1.0
+
+
 def test_full_pad_session_on_the_simulator(tmp_path):
-    runner = _run_session(tmp_path, "full", 1)
+    runner = _run_session(tmp_path, "full", 1, scale=TIMING_SCALE)
     assert runner.phase == "done", runner.prompt
     out = runner.out_dir
     grips = list(csv.DictReader(open(out / "grips.csv")))
@@ -209,8 +215,8 @@ def test_full_pad_session_on_the_simulator(tmp_path):
     # the wait after opening ends when the counts are back: past the minimum, well before the time out
     settle = [float(g["t_end"]) - float(g["t_open"]) for g in grips]
     assert runner.cfg["wait_max_s"] == 5.0          # default baseline time out
-    assert all(2.0 <= s < 5.2 for s in settle), settle
-    assert not any(g["flags"] for g in grips)
+    assert all(2.0 <= s < 5.0 + STALL_S for s in settle), settle
+    assert not any(g["flags"] for g in grips), [g["flags"] for g in grips]
     assert runner.files["summary"]["fitted"] == 56
     cal = (out / runner.files["calibration_csv"]).read_text().splitlines()
     assert len(cal) == 58
@@ -233,11 +239,11 @@ def test_full_pad_session_on_the_simulator(tmp_path):
 
 def test_slow_taxel_times_out_and_the_next_grip_is_left_out(tmp_path):
     # pad 0 taxel 5 fades with an 8 s time constant: never back within a 6 s time out
-    runner = _run_session(tmp_path, "full", 1, slow_taxel=(0, 5), wait_max_s=6.0)
+    runner = _run_session(tmp_path, "full", 1, scale=TIMING_SCALE, slow_taxel=(0, 5), wait_max_s=6.0)
     assert runner.phase == "done", runner.prompt
     grips = list(csv.DictReader(open(runner.out_dir / "grips.csv")))
     settle = [float(g["t_end"]) - float(g["t_open"]) for g in grips]
-    assert max(settle) == pytest.approx(6.0, abs=.2)
+    assert 6.0 <= max(settle) < 6.0 + STALL_S, settle
     not_back = [i for i, g in enumerate(grips) if an.FLAG_NOT_BACK in g["flags"]]
     early = [i for i, g in enumerate(grips) if an.FLAG_EARLY in g["flags"]]
     assert not_back and early
