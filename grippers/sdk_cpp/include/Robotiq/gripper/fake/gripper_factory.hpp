@@ -37,7 +37,7 @@ namespace Robotiq {
 //! \param logger Log sink; pass null to use the default stderr logger.
 //! \return A Gripper driving the in-process fake device.
 //! \throw DriverException if the fake device cannot be created, or if
-//!        connectionFrequency is negative.
+//!        connectionFrequency is negative or NaN.
 //!
 //! \par Example
 //! \snippet snippets.cpp make-fake-gripper
