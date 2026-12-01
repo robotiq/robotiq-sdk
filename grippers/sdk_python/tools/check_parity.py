@@ -232,6 +232,8 @@ def public_functions(text):
         else:
             statement += char
         i += 1
+    if stack or statement.strip():
+        raise ValueError("its braces or parentheses do not balance, so the functions after the mismatch were not read")
     return names
 
 
@@ -270,7 +272,10 @@ def check(headers, src_dir, not_exposed_file):
     header_enums = {}
     for header in headers:
         text = pathlib.Path(header).read_text(encoding="utf-8")
-        public |= public_functions(text)
+        try:
+            public |= public_functions(text)
+        except ValueError as error:
+            problems.append(f"{header}: {error}")
         header_enums.update(enumerators(text))
     for function in sorted(public):
         if binding_spelling(function) not in bound and function not in not_exposed:

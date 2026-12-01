@@ -100,6 +100,18 @@ class PublicFunctions(unittest.TestCase):
         self.assertEqual({"quote", "after"}, public_names("char quote() { return '\"'; }\nvoid after();\n"))
 
 
+class Unbalanced(unittest.TestCase):
+    CONDITIONAL = "#if A\nclass W {\n#else\nclass W : public B {\n#endif\npublic: void alpha(); };\nvoid after();\n"
+
+    def test_a_header_whose_braces_do_not_balance_is_refused(self):
+        with self.assertRaises(ValueError):
+            cp.public_functions(self.CONDITIONAL)
+
+    def test_a_header_whose_parentheses_do_not_balance_is_refused(self):
+        with self.assertRaises(ValueError):
+            cp.public_functions("void f(int a,\n#if A\n long b\n#endif\n int c; void after();\n")
+
+
 class Enumerators(unittest.TestCase):
     def test_reads_the_enumerators_and_renames_python_keywords(self):
         self.assertEqual({"Level": {"None_", "Low", "High"}}, cp.enumerators(HEADER))
@@ -185,11 +197,11 @@ class Check(unittest.TestCase):
     )
     FULL = WIDGET + FREE + LEVEL
 
-    def run_check(self, binding, not_exposed):
+    def run_check(self, binding, not_exposed, header=HEADER):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             (root / "include").mkdir()
-            (root / "include" / "w.hpp").write_text(HEADER)
+            (root / "include" / "w.hpp").write_text(header)
             (root / "src").mkdir()
             (root / "src" / "w.cpp").write_text(binding)
             (root / "not_exposed.txt").write_text(not_exposed)
@@ -338,6 +350,12 @@ class Check(unittest.TestCase):
         for docstring in ('"returns 1) the speed"', '"smile :("', '"a \\" b) c"'):
             binding = self.FULL.replace('.value("Low", Level::Low)', f'.value("Low", Level::Low, {docstring})') + other
             self.assertEqual([], self.run_check(binding, ""), docstring)
+
+    def test_the_check_names_a_header_whose_braces_do_not_balance(self):
+        problems = self.run_check("", "", header=Unbalanced.CONDITIONAL)
+        self.assertEqual(1, len(problems))
+        self.assertIn("w.hpp", problems[0])
+        self.assertIn("balance", problems[0])
 
     def test_fails_on_an_entry_for_a_function_that_is_bound(self):
         for entry in ("Widget::spinSpeed", "doThing"):
