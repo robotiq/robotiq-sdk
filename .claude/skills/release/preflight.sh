@@ -47,7 +47,7 @@ echo; echo "== PRs merged since $last, with the products they touch =="
 for m in $(git log --first-parent --format=%H "$last..origin/main"); do
   pr=$(git log -1 --format=%s "$m" | sed -n -e 's/^Merge pull request #\([0-9]*\) .*/\1/p' -e 's/.*(#\([0-9]*\))$/\1/p')
   [ -n "$pr" ] || continue
-  areas=$(git diff --name-only "$m^1" "$m" | cut -d/ -f1 | sort -u | tr '\n' ' ')
+  areas=$(git diff --name-only "$m^1" "$m" | sed -e 's|^grippers/mcp/.*|mcp|' -e 's|/.*||' | sort -u | tr '\n' ' ')
   gh pr view "$pr" --json number,title -q '"#\(.number)\t\(.title)"' | sed "s|\$|\t[$areas]|"
 done
 
