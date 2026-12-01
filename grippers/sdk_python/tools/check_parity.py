@@ -10,7 +10,8 @@ the bare name for a free function.
 * bound: its snake_case name (a class name stays as it is) is the name of a
   `.def`, `.def_rw`, `.def_ro`, `.def_prop_rw`, `.def_prop_ro` or `.def_static` in
   the `nb::class_<Class>`, `nb::enum_<Class>` or `nb::exception<Class>` statement of a
-  src/*.cpp file, or, for a free function, of an `m.def`; a constructor is bound by
+  src/*.cpp file, or, for a free function, of an `m.def` or of a call
+  `helper(m, "name", ...)` of a helper listed in BINDING_HELPERS; a constructor is bound by
   `.def(nb::init...)`, by a `.def("__init__"...)` or by `nb::exception<Class>` (comments
   and argument names do not count). A `.def` chained onto none of these and not called on
   `m` is reported, because the check cannot tell what it binds;
@@ -50,6 +51,8 @@ BOUND_MEMBER = re.compile(r'\.value\(\s*"(\w+)"')
 ENUM_OWNER = re.compile(r"\benum_\s*<\s*([\w:]+)")
 BOUND_VALUE = re.compile(r'\.value\(\s*"(\w+)"\s*,\s*(?:::)?(\w+(?:::\w+)*)\s*[,)]')
 RESERVED = re.compile(r"Reserved\d+")
+BINDING_HELPERS = ("defMotion",)
+HELPER_CALL = re.compile(r'\s*(?:' + "|".join(BINDING_HELPERS) + r')\(\s*m\s*,\s*"(\w+)"')
 
 
 def blank_tokens(text, keep_strings):
@@ -131,6 +134,9 @@ def bound_functions(text):
         owner = OWNER.match(statement)
         cls = owner.group(2).split("::")[-1] if owner else None
         receiver = RECEIVER.match(statement)
+        helper = HELPER_CALL.match(statement)
+        if helper:
+            bound.add(helper.group(1))
         if owner and owner.group(1) == "exception":
             bound.add(f"{cls}::{cls}")
         for name, init in BOUND_DEF.findall(statement):

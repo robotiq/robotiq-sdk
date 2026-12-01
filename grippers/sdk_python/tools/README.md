@@ -30,9 +30,11 @@ touching the tool.
 constructor, the bare name for a free function. It is bound when a `.def` of
 its snake_case name sits in the `nb::class_<Class>` statement, or in an `m.def`
 for a free function; a constructor is bound by `nb::init`, a `"__init__"` def or
-`nb::exception<Class>`. A `raw` bound on another class does not bind
-`FaultStatus::raw`. A `.def` the check cannot place (bound through a variable
-or a helper) is reported, never skipped.
+`nb::exception<Class>`. A call `helper(m, "name", ...)` of a helper listed in
+`BINDING_HELPERS` counts like `m.def("name", ...)`: that is how the motion
+options are written once. A `raw` bound on another class does not bind
+`FaultStatus::raw`. A `.def` the check cannot place (bound through a variable,
+or a helper it was not taught) is reported, never skipped.
 
 **Enums.** The members of a bound enum must be the header's enumerators
 (`None` is `None_`; `ReservedN` members stand for codes the header does not

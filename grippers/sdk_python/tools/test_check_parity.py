@@ -281,6 +281,28 @@ class Check(unittest.TestCase):
         self.assertIn("cls", problems[0])
         self.assertIn("extra", problems[0])
 
+    def test_a_call_of_a_binding_helper_binds_the_function_it_names(self):
+        binding = self.without(' m.def("do_thing", f);') + ' defMotion(m, "do_thing", f, "doc", nb::arg("a"));'
+        self.assertEqual([], self.run_check(binding, ""))
+
+    def test_a_helper_the_check_was_not_taught_binds_nothing(self):
+        binding = self.without(' m.def("do_thing", f);') + ' defOther(m, "do_thing", f, "doc", nb::arg("a"));'
+        problems = self.run_check(binding, "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("doThing", problems[0])
+
+    def test_a_helper_called_on_another_receiver_binds_nothing(self):
+        binding = self.without(' m.def("do_thing", f);') + ' defMotion(sub, "do_thing", f);'
+        problems = self.run_check(binding, "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("doThing", problems[0])
+
+    def test_the_name_of_a_helper_inside_a_docstring_binds_nothing(self):
+        binding = self.without(' m.def("do_thing", f);') + ' m.def("other", f, "see defMotion(m, \\"do_thing\\", f)");'
+        problems = self.run_check(binding, "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("doThing", problems[0])
+
     def test_a_def_on_an_expression_is_reported(self):
         binding = self.FULL + ' auto cls = nb::class_<Widget>(m, "Widget").def("extra", f);'
         problems = self.run_check(binding, "")
