@@ -93,6 +93,10 @@ STATE_NOT_ACTIVE = (
     "The gripper is not activated, or its calibration is still running: its opening is not known until a "
     "motion has calibrated it."
 )
+FAULT_DURING_MOTION = (
+    "A major fault ({fault}) is latched after this motion, so the fingers may not have moved as commanded. "
+    + CHECK_THE_CAUSE
+)
 FAULT_REPORTED = "The gripper reports {fault}."
 ALL_WELL = "The gripper is reachable, active and reports no fault."
 
@@ -135,6 +139,10 @@ class SdkBackend:
         health = sdk.get_health(gripper)
         final_opening_mm = self._state_of(gripper, health).opening_mm
         detail = DETAILS[result.outcome].format(timeout=timeout_s)
+        if health.reachable and has_latched_major_fault(health):
+            fault_detail = FAULT_DURING_MOTION.format(fault=describe_fault(health.fault))
+            kept = f" {detail}" if result.outcome == MotionOutcome.TimedOut else ""
+            return BackendMotion("incomplete", final_opening_mm, fault_detail + kept)
         return BackendMotion(OUTCOMES[result.outcome], final_opening_mm, detail)
 
     def health(self) -> BackendHealth:

@@ -437,6 +437,43 @@ def test_the_refusal_for_a_latched_fault_names_the_fault(backend, monkeypatch):
     assert "InternalFault" in backend.move_to(40.0, 0.2, 150.0, 10.0).detail
 
 
+def fault_latching_after_the_motion(monkeypatch, calls, **fault):
+    monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of(needs_recover=bool(calls.moves), **fault))
+
+
+@pytest.mark.parametrize("outcome", [sdk.MotionOutcome.Reached, sdk.MotionOutcome.StoppedOnObject])
+def test_a_motion_that_ends_with_a_major_fault_latched_is_incomplete_and_names_the_fault(
+    backend, calls, monkeypatch, outcome
+):
+    fault_latching_after_the_motion(monkeypatch, calls, gripper_fault=sdk.GripperFault.Overcurrent)
+    calls.outcome = outcome
+
+    motion = backend.move_to(0.0, 0.2, 150.0, 10.0)
+
+    assert motion.outcome == "incomplete"
+    assert "Overcurrent" in motion.detail
+    assert "may not have moved as commanded" in motion.detail
+
+
+def test_a_timed_out_motion_with_a_fault_latched_keeps_its_stays_in_force_warning(backend, calls, monkeypatch):
+    fault_latching_after_the_motion(monkeypatch, calls, gripper_fault=sdk.GripperFault.Overcurrent)
+    calls.outcome = sdk.MotionOutcome.TimedOut
+
+    motion = backend.move_to(0.0, 0.2, 150.0, 10.0)
+
+    assert (motion.outcome, "Overcurrent" in motion.detail) == ("incomplete", True)
+    assert "stays in force" in motion.detail
+
+
+@pytest.mark.parametrize(
+    "minor", [sdk.GripperFault.NoCommunication, sdk.GripperFault.OverTemperature, sdk.GripperFault.ActionDelayed]
+)
+def test_a_minor_fault_after_a_motion_does_not_downgrade_it(backend, calls, monkeypatch, minor):
+    monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of(gripper_fault=minor))
+
+    assert backend.move_to(0.0, 0.2, 150.0, 10.0).outcome == "reached"
+
+
 def test_a_gripper_that_is_not_active_says_its_calibration_may_be_running(backend, monkeypatch):
     monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of(active=False))
 
@@ -458,6 +495,20 @@ def test_a_stale_latched_fault_on_a_link_that_is_down_does_not_invite_a_recovery
     assert (health.reachable, health.fault_needs_recover) == (False, True)
     assert "can try to reset it" not in health.detail
     assert "refused until the link is back" in health.detail
+
+
+def test_a_latched_fault_read_while_the_link_is_down_does_not_downgrade_a_motion(backend, calls, monkeypatch):
+    monkeypatch.setattr(
+        sdk,
+        "get_health",
+        lambda gripper: health_of(
+            reachable=not calls.moves,
+            needs_recover=bool(calls.moves),
+            gripper_fault=sdk.GripperFault.Overcurrent,
+        ),
+    )
+
+    assert backend.move_to(0.0, 0.2, 150.0, 10.0).outcome == "reached"
 
 
 @pytest.mark.parametrize("outcome", [sdk.MotionOutcome.NotSent])
@@ -488,8 +539,46 @@ def test_a_motion_refused_on_a_link_that_is_down_does_not_invite_a_recovery_and_
     assert "still in force" in motion.detail
 
 
+def test_a_motion_during_which_a_controller_fault_latches_is_incomplete(backend, calls, monkeypatch):
+    monkeypatch.setattr(
+        sdk,
+        "get_health",
+        lambda gripper: health_of(controller_fault=sdk.ControllerFault.EmergencyStop) if calls.moves else health_of(),
+    )
+
+    motion = backend.move_to(0.0, 0.2, 150.0, 10.0)
+
+    assert motion.outcome == "incomplete"
+    assert "EmergencyStop" in motion.detail
+
+
+@pytest.mark.parametrize("outcome", [sdk.MotionOutcome.Reached, sdk.MotionOutcome.StoppedOnObject])
+def test_a_fault_during_a_motion_does_not_also_claim_the_motion_reached(backend, calls, monkeypatch, outcome):
+    monkeypatch.setattr(
+        sdk,
+        "get_health",
+        lambda gripper: health_of(needs_recover=bool(calls.moves), gripper_fault=sdk.GripperFault.Overcurrent),
+    )
+    calls.outcome = outcome
+
+    motion = backend.move_to(0.0, 0.2, 150.0, 10.0)
+
+    assert "reached the commanded" not in motion.detail
+    assert "stopped before" not in motion.detail
+
+
 def test_a_timed_out_motion_still_reports_where_the_fingers_are(backend, calls, monkeypatch):
     calls.outcome = sdk.MotionOutcome.TimedOut
     monkeypatch.setattr(sdk, "get_state", lambda gripper, profile: state_of(opening_metres=0.0387))
 
     assert backend.move_to(40.0, 0.2, 150.0, 10.0).final_opening_mm == pytest.approx(38.7)
+
+
+def test_a_motion_that_ends_in_a_fault_still_reports_where_the_fingers_are(backend, calls, monkeypatch):
+    monkeypatch.setattr(
+        sdk,
+        "get_health",
+        lambda gripper: health_of(needs_recover=bool(calls.moves), gripper_fault=sdk.GripperFault.Overcurrent),
+    )
+
+    assert backend.move_to(0.0, 0.2, 150.0, 10.0).final_opening_mm == pytest.approx(40.0)
