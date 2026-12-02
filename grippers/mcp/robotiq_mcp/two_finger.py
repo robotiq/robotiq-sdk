@@ -1,4 +1,6 @@
+import os
 import re
+import stat
 import sys
 from collections.abc import Callable, Mapping, MutableMapping, Sequence
 
@@ -45,6 +47,14 @@ PERMISSION_DENIED_LINUX = (
     "uucp on some distributions; see ls -l {port}), for example sudo usermod -aG dialout $USER, then log out "
     "and back in."
 )
+UNKNOWN_CONFIGURED_MODEL = (
+    "'{model}' is not a gripper model this server knows. Use exactly one of: {names}. If the user named something "
+    "else, check the name with them and try again."
+)
+UNKNOWN_PORT = (
+    "{port} is not a serial port on this computer, so it was not used. USB serial ports found: {ports}. "
+    "Ask the user which one is the gripper's, or to plug in the gripper's USB cable first."
+)
 CONFIGURED = "Nothing was sent to the gripper. The values apply to the next tool call that needs it."
 EXCEPTION_PREFIX = re.compile(r"\b(?:Driver|SerialIO)Exception: ")
 OPEN_FAILED = "Could not open {port}: {message}"
@@ -54,13 +64,38 @@ NO_ANSWER = (
 )
 
 
-def configure(environment: MutableMapping[str, str], model: str, port: str | None) -> GripperConfiguration:
+def configure(
+    environment: MutableMapping[str, str],
+    model: str,
+    port: str | None,
+    *,
+    list_ports: Callable[[], Sequence[ListPortInfo]] | None = None,
+) -> GripperConfiguration:
     if sdk.profile_named(model) is None:
-        raise DiscoveryError(UNKNOWN_MODEL.format(model=model))
+        raise DiscoveryError(UNKNOWN_CONFIGURED_MODEL.format(model=model, names=", ".join(MODELS)))
+    if port:
+        usb_ports = [found.device for found in (list_ports or comports)() if found.vid is not None]
+        if not is_serial_port(port, usb_ports):
+            raise DiscoveryError(UNKNOWN_PORT.format(port=port, ports=", ".join(usb_ports) or "none"))
+    replaced = []
+    if environment.get(MODEL_VARIABLE) not in (None, "", model):
+        replaced.append(f"the model {environment[MODEL_VARIABLE]}")
+    if port is not None and environment.get(PORT_VARIABLE) not in (None, "", port):
+        replaced.append(f"the port {environment[PORT_VARIABLE]}")
     environment[MODEL_VARIABLE] = model
     if port is not None:
         environment[PORT_VARIABLE] = port
-    return GripperConfiguration(model=model, port=environment.get(PORT_VARIABLE) or None, detail=CONFIGURED)
+    detail = CONFIGURED + (f" It replaced {' and '.join(replaced)}." if replaced else "")
+    return GripperConfiguration(model=model, port=environment.get(PORT_VARIABLE) or None, detail=detail)
+
+
+def is_serial_port(port: str, listed: Sequence[str]) -> bool:
+    if os.path.realpath(port) in {os.path.realpath(device) for device in listed}:
+        return True
+    try:
+        return stat.S_ISCHR(os.stat(port).st_mode)
+    except OSError:
+        return False
 
 
 def discover(

@@ -1,4 +1,5 @@
 import os
+import pty
 import sys
 from types import SimpleNamespace
 
@@ -324,7 +325,7 @@ def test_the_discovery_errors_are_tool_errors_so_that_their_text_is_never_masked
 def test_configuring_sets_the_model_and_the_port_in_the_environment():
     environment = {}
 
-    result = configure(environment, "2f_140", "/dev/ttyUSB1")
+    result = configure(environment, "2f_140", "/dev/ttyUSB1", list_ports=ports(FTDI, OTHER_FTDI))
 
     assert environment == {"ROBOTIQ_GRIPPER_MODEL": "2f_140", "ROBOTIQ_GRIPPER_PORT": "/dev/ttyUSB1"}
     assert (result.model, result.port) == ("2f_140", "/dev/ttyUSB1")
@@ -337,6 +338,12 @@ def test_configuring_without_a_port_leaves_the_port_as_it_is():
     configure(environment, "2f_85", None)
 
     assert environment == {"ROBOTIQ_GRIPPER_MODEL": "2f_85", "ROBOTIQ_GRIPPER_PORT": "/dev/ttyUSB1"}
+
+
+def test_the_result_reports_a_port_that_was_kept():
+    result = configure({"ROBOTIQ_GRIPPER_PORT": "/dev/ttyUSB1"}, "2f_85", None)
+
+    assert result.port == "/dev/ttyUSB1"
 
 
 def test_an_empty_port_goes_back_to_detecting_the_port():
@@ -352,7 +359,7 @@ def test_configuring_an_unknown_model_changes_nothing_and_lists_the_known_names(
     environment = {"ROBOTIQ_GRIPPER_MODEL": "2f_85"}
 
     with pytest.raises(DiscoveryError) as error:
-        configure(environment, "2f_90", "/dev/ttyUSB1")
+        configure(environment, "2f_90", "/dev/ttyUSB1", list_ports=ports(FTDI, OTHER_FTDI))
 
     assert environment == {"ROBOTIQ_GRIPPER_MODEL": "2f_85"}
     assert all(name in str(error.value) for name in MODELS)
@@ -365,6 +372,101 @@ def test_what_was_configured_is_what_discovery_uses():
     backend = discover(environment, list_ports=ports(FTDI), open_port=opened([]))
 
     assert backend.model == "2f_140"
+
+
+@pytest.fixture
+def pty_name():
+    master, slave = pty.openpty()
+    yield os.ttyname(slave)
+    os.close(master)
+    os.close(slave)
+
+
+@pytest.mark.parametrize("port", ["/dev/sda", "/dev/cu.Bluetooth", "ttyUSB0", "relative/ttyUSB0"])
+def test_a_port_that_is_not_a_serial_port_of_this_computer_changes_nothing_and_lists_those_found(port):
+    environment = {"ROBOTIQ_GRIPPER_MODEL": "2f_85", "ROBOTIQ_GRIPPER_PORT": "/dev/ttyUSB0"}
+
+    with pytest.raises(DiscoveryError) as error:
+        configure(environment, "2f_140", port, list_ports=ports(FTDI, BLUETOOTH))
+
+    assert environment == {"ROBOTIQ_GRIPPER_MODEL": "2f_85", "ROBOTIQ_GRIPPER_PORT": "/dev/ttyUSB0"}
+    assert "USB serial ports found: /dev/ttyUSB0." in str(error.value)
+
+
+def test_a_regular_file_is_not_accepted_as_a_port(tmp_path):
+    environment = {}
+    not_a_port = tmp_path / "ttyUSB7"
+    not_a_port.write_text("")
+
+    with pytest.raises(DiscoveryError):
+        configure(environment, "2f_85", str(not_a_port), list_ports=ports(FTDI))
+
+    assert environment == {}
+
+
+def test_the_stable_name_of_a_listed_port_is_accepted_as_that_port(tmp_path):
+    listed = tmp_path / "ttyUSB0"
+    listed.write_text("")
+    stable = tmp_path / "usb-FTDI_adapter-if00-port0"
+    stable.symlink_to(listed)
+    environment = {}
+
+    result = configure(
+        environment, "2f_85", str(stable), list_ports=ports(SimpleNamespace(device=str(listed), vid=0x0403))
+    )
+
+    assert result.port == str(stable)
+    assert environment["ROBOTIQ_GRIPPER_PORT"] == str(stable)
+
+
+def test_a_pseudo_terminal_that_the_computer_does_not_list_is_accepted(pty_name, tmp_path):
+    link = tmp_path / "ttyUR"
+    link.symlink_to(pty_name)
+    environment = {}
+
+    for named in (pty_name, str(link)):
+        assert configure(environment, "2f_85", named, list_ports=ports()).port == named
+
+
+def test_a_computer_with_no_usb_serial_port_says_so_when_a_port_is_named():
+    with pytest.raises(DiscoveryError, match="USB serial ports found: none"):
+        configure({}, "2f_85", "/dev/ttyUSB0", list_ports=ports(BLUETOOTH))
+
+
+@pytest.mark.parametrize("named", ["", "  ", "2F_85", "2f-85", "2f_90"])
+def test_a_name_that_is_not_a_model_is_refused_without_telling_claude_to_ask_what_the_user_already_said(named):
+    environment = {}
+
+    with pytest.raises(DiscoveryError) as error:
+        configure(environment, named, None)
+
+    message = str(error.value)
+    assert environment == {}
+    assert all(name in message for name in MODELS)
+    assert "reconnected" not in message
+    assert "Ask the user which Robotiq gripper model they have" not in message
+
+
+def test_what_the_configuration_replaced_is_said_in_the_detail():
+    environment = {"ROBOTIQ_GRIPPER_MODEL": "2f_85", "ROBOTIQ_GRIPPER_PORT": "/dev/ttyUSB1"}
+
+    result = configure(environment, "2f_140", "/dev/ttyUSB0", list_ports=ports(FTDI, OTHER_FTDI))
+
+    assert "replaced the model 2f_85 and the port /dev/ttyUSB1" in result.detail
+
+
+def test_a_configuration_that_changes_nothing_says_nothing_was_replaced():
+    environment = {"ROBOTIQ_GRIPPER_MODEL": "2f_85"}
+
+    assert "replaced" not in configure(environment, "2f_85", None).detail
+
+
+def test_any_usb_serial_port_may_be_named_not_only_an_ftdi_one():
+    environment = {}
+
+    configure(environment, "2f_85", ARDUINO.device, list_ports=ports(ARDUINO))
+
+    assert environment["ROBOTIQ_GRIPPER_PORT"] == "/dev/ttyACM0"
 
 
 def test_a_backend_keeps_the_port_it_was_discovered_with_when_the_environment_changes_later():
