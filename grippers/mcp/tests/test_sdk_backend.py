@@ -9,6 +9,7 @@ import robotiq_grippers as sdk
 from robotiq_mcp import sdk_backend
 from robotiq_mcp.backend import GripperBackend
 from robotiq_mcp.config import GRIPPER_NAME
+from robotiq_mcp.errors import ConfigurationError
 from robotiq_mcp.sdk_backend import SdkBackend
 from robotiq_mcp.service import GripperService
 
@@ -61,6 +62,58 @@ def calls(monkeypatch):
 @pytest.fixture
 def backend(calls):
     return SdkBackend("2f_85", PROFILE, lambda: GRIPPER)
+
+
+def test_a_backend_that_never_connected_can_be_retired_and_then_refuses_every_use():
+    attempts = []
+    backend = SdkBackend("2f_85", PROFILE, lambda: attempts.append(1) or sdk.make_fake_gripper())
+
+    assert backend.retire() is True
+
+    with pytest.raises(ConfigurationError) as error:
+        backend.read_state()
+    assert "changed" in str(error.value)
+    assert attempts == []
+
+
+def test_a_backend_that_has_connected_cannot_be_retired_and_keeps_working(backend):
+    backend.read_state()
+
+    assert backend.retire() is False
+
+    backend.read_state()
+
+
+def test_a_backend_whose_connection_failed_can_still_be_retired():
+    def refuse():
+        raise RuntimeError("no port")
+
+    backend = SdkBackend("2f_85", PROFILE, refuse)
+    with pytest.raises(RuntimeError):
+        backend.health()
+
+    assert backend.retire() is True
+
+
+def test_retiring_waits_for_the_connection_being_made_and_then_refuses():
+    started, release, answers = threading.Event(), threading.Event(), []
+
+    def connect():
+        started.set()
+        release.wait(5)
+        return sdk.make_fake_gripper()
+
+    backend = SdkBackend("2f_85", PROFILE, connect)
+    first_call = threading.Thread(target=backend.health)
+    first_call.start()
+    assert started.wait(5)
+    retirement = threading.Thread(target=lambda: answers.append(backend.retire()))
+    retirement.start()
+    release.set()
+    first_call.join(5)
+    retirement.join(5)
+
+    assert answers == [False]
 
 
 def test_health_of_a_gripper_that_is_not_active_and_reports_action_delayed_says_it_looks_like_a_power_cycle(

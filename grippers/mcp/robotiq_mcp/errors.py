@@ -7,3 +7,7 @@ class DiscoveryError(ToolError):
 
 class UnknownGripperError(ToolError):
     pass
+
+
+class ConfigurationError(ToolError):
+    pass

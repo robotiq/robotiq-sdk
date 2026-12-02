@@ -58,8 +58,16 @@ class MockGripperBackend:
         self.recoveries = 0
         self.next_motion: BackendMotion | None = None
         self.max_concurrent_moves = 0
+        self.used = False
+        self.retired = False
         self._running = 0
         self._guard = threading.Lock()
+
+    def retire(self) -> bool:
+        if self.used:
+            return False
+        self.retired = True
+        return True
 
     def opening_range_mm(self) -> tuple[float, float]:
         return self._opening_range_mm
@@ -68,9 +76,11 @@ class MockGripperBackend:
         return self._speed_range_mm_s
 
     def read_state(self) -> BackendState:
+        self.used = True
         return BackendState(opening_mm=self.opening_mm, object_detected=False)
 
     def move_to(self, opening_mm: float, effort: float, speed_mm_s: float, timeout_s: float) -> BackendMotion:
+        self.used = True
         self.calls.append(MoveCall(opening_mm, effort, speed_mm_s, timeout_s))
         with self._guard:
             self._running += 1
@@ -82,9 +92,11 @@ class MockGripperBackend:
                 self._running -= 1
 
     def health(self) -> BackendHealth:
+        self.used = True
         return self.current_health
 
     def recover(self) -> BackendRecovery:
+        self.used = True
         self.recoveries += 1
         self.current_health = HEALTHY
         return BackendRecovery("recovered")

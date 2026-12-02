@@ -22,6 +22,7 @@ from robotiq_mcp.backend import (
     BackendState,
     Outcome,
 )
+from robotiq_mcp.errors import ConfigurationError
 
 MM_PER_M = 1000.0
 
@@ -39,6 +40,7 @@ DETECTIONS: dict[ObjectDetection, bool | None] = {
 }
 NOT_A_FAULT = {GripperFault.None_, GripperFault.NoCommunication}
 
+RETIRED = "The gripper's model or port was changed while this call was starting, so nothing was sent. Repeat the call."
 REACHED = "The fingers reached the commanded opening."
 STOPPED = "The fingers stopped before the commanded opening: the gripper detected something in their way."
 TIMED_OUT = (
@@ -127,7 +129,15 @@ class SdkBackend:
         self._profile = profile
         self._connect = connect
         self._gripper: Gripper | None = None
+        self._retired = False
         self._connection_lock = threading.Lock()
+
+    def retire(self) -> bool:
+        with self._connection_lock:
+            if self._gripper is not None:
+                return False
+            self._retired = True
+            return True
 
     def opening_range_mm(self) -> tuple[float, float]:
         return self._profile.min_opening * MM_PER_M, self._profile.max_opening * MM_PER_M
@@ -196,6 +206,8 @@ class SdkBackend:
 
     def _connected(self) -> Gripper:
         with self._connection_lock:
+            if self._retired:
+                raise ConfigurationError(RETIRED)
             if self._gripper is None:
                 self._gripper = self._connect()
             return self._gripper
