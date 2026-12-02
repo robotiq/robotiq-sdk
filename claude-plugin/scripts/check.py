@@ -16,9 +16,36 @@ SERVER = "gripper"
 LAUNCHER = "uvx"
 PIN = re.compile(r"robotiq-mcp==[0-9]+\.[0-9]+\.[0-9]+")
 OPTION_KEY = "userConfig"
+PLUGIN_FILES = {
+    ".claude-plugin/plugin.json",
+    ".mcp.json",
+    "README.md",
+    "LICENSE",
+    "assets/robotiq-logo.png",
+    SKILL_PATH.as_posix(),
+}
+MANIFEST_KEYS = {
+    "name",
+    "displayName",
+    "version",
+    "description",
+    "author",
+    "license",
+    "keywords",
+    "icon",
+    "homepage",
+    "repository",
+    "supportUrl",
+    "documentationUrl",
+    "privacyPolicyUrl",
+    "network",
+}
+MARKETPLACE_ENTRY_KEYS = {"name", "source", "description"}
 RESERVED_NAMES = {"claude", "anthropic", "official", "plugin", "mcp", "test"}
 AVOIDED_WORDS = re.compile(r"mcp|official|endorse|partner", re.IGNORECASE)
+CREDENTIAL = re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}")
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+TEXT_FILE_LIMIT = 256 * 1024
 ICON_LIMIT = 2 * 1024 * 1024
 ICON_SIZES = range(512, 2049)
 
@@ -92,6 +119,13 @@ def check_listing_text(marketplace: Any, manifest: Any, skill: str) -> list[Find
     return findings
 
 
+def check_manifest_keys(manifest: Any) -> list[Finding]:
+    return [
+        Finding("manifest", f"plugin.json key '{key}' is not allowed: components belong in files the checks cover")
+        for key in sorted(set(manifest) - MANIFEST_KEYS - {OPTION_KEY})
+    ]
+
+
 def check_names(marketplace: Any, manifest: Any) -> list[Finding]:
     entries = marketplace.get("plugins", [])
     if len(entries) != 1:
@@ -103,6 +137,8 @@ def check_names(marketplace: Any, manifest: Any) -> list[Finding]:
         findings.append(Finding("names", "the marketplace entry description differs from the plugin description"))
     if entries[0].get("source") != f"./{PLUGIN_PATH.as_posix()}":
         findings.append(Finding("names", f"the marketplace entry source must be ./{PLUGIN_PATH.as_posix()}"))
+    for key in sorted(set(entries[0]) - MARKETPLACE_ENTRY_KEYS):
+        findings.append(Finding("names", f"the marketplace entry key '{key}' is not allowed"))
     return findings
 
 
@@ -131,23 +167,67 @@ def check_icon(plugin: Path, manifest: Any) -> list[Finding]:
     return []
 
 
-def check_repository(root: Path) -> list[Finding]:
+def check_file(path: Path, relative: str) -> list[Finding]:
+    if path.is_symlink():
+        return [Finding("files", f"{relative} is a symbolic link")]
+    if path.suffix == ".png":
+        return []
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return [Finding("files", f"{relative} is tracked but missing from the working tree")]
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return [Finding("files", f"{relative} is a binary file")]
+    findings = []
+    if len(data) >= TEXT_FILE_LIMIT:
+        findings.append(Finding("files", f"{relative} is 256 KiB or more"))
+    if CREDENTIAL.search(text):
+        findings.append(Finding("secrets", f"{relative} holds what looks like a credential"))
+    return findings
+
+
+def tracked_files(root: Path) -> list[str]:
+    command = ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+    listing = subprocess.run(command, capture_output=True, text=True, check=True)
+    return [name for name in listing.stdout.split("\0") if name]
+
+
+def check_files(root: Path, tracked: list[str]) -> list[Finding]:
+    prefix = f"{PLUGIN_PATH.as_posix()}/"
+    inside = {name[len(prefix) :] for name in tracked if name.startswith(prefix)}
+    findings = [
+        Finding("files", f"{name} is not allowed in the plugin folder") for name in sorted(inside - PLUGIN_FILES)
+    ]
+    findings += [Finding("files", f"{name} is missing or not tracked by git") for name in sorted(PLUGIN_FILES - inside)]
+    for name in sorted(inside & PLUGIN_FILES):
+        findings.extend(check_file(root / PLUGIN_PATH / name, name))
+    return findings
+
+
+def check_repository(root: Path, tracked: list[str] | None = None) -> list[Finding]:
     plugin = root / PLUGIN_PATH
     try:
         marketplace = load(root / ".claude-plugin" / "marketplace.json")
         manifest = load(plugin / ".claude-plugin" / "plugin.json")
         servers = load(plugin / ".mcp.json")
+        files = tracked_files(root) if tracked is None else tracked
         skill = (plugin / SKILL_PATH).read_text(encoding="utf-8") if (plugin / SKILL_PATH).is_file() else ""
+    except subprocess.CalledProcessError as error:
+        return [Finding("structure", (error.stderr or "").strip() or str(error))]
     except (OSError, ValueError) as error:
         return [Finding("structure", str(error))]
     try:
         return [
             *check_launcher(servers),
             *check_options(manifest),
+            *check_manifest_keys(manifest),
             *check_listing_text(marketplace, manifest, skill),
             *check_names(marketplace, manifest),
             *check_hosts(manifest),
             *check_icon(plugin, manifest),
+            *check_files(root, files),
         ]
     except (AttributeError, TypeError) as error:
         return [Finding("structure", f"a file holds a value of the wrong type: {error}")]

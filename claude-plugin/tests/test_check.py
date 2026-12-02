@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -160,8 +161,21 @@ class CheckTest(unittest.TestCase):
         self.marketplace = self.root / ".claude-plugin" / "marketplace.json"
         write_tree(self.root)
 
+    def files(self) -> list[str]:
+        return sorted(
+            path.relative_to(self.root).as_posix()
+            for path in self.root.rglob("*")
+            if path.is_file() or path.is_symlink()
+        )
+
     def rules(self) -> set[str]:
-        return {finding.rule for finding in check.check_repository(self.root)}
+        return {finding.rule for finding in check.check_repository(self.root, self.files())}
+
+    def git_messages(self, add: bool = True) -> list[str]:
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        if add:
+            stage(self.root)
+        return [finding.message for finding in check.check_repository(self.root)]
 
     def expect(self, rule: str, mutations: dict[str, Callable[[], None]]) -> None:
         for label, mutate in mutations.items():
@@ -307,10 +321,89 @@ class CheckTest(unittest.TestCase):
                     lambda d: d["plugins"][0].update(source="claude-plugin/robotiq-connector")
                 ),
                 "entry description": self.set_marketplace(lambda d: d["plugins"][0].update(description="Other.")),
+                "entry components": self.set_marketplace(lambda d: d["plugins"][0].update(mcpServers={})),
                 "two plugins": self.set_marketplace(lambda d: d["plugins"].append(dict(d["plugins"][0]))),
                 "no plugin": self.set_marketplace(lambda d: d.update(plugins=[])),
             },
         )
+
+    def test_the_manifest_declares_no_components(self) -> None:
+        self.expect(
+            "manifest",
+            {
+                "inline server": self.set_manifest(lambda d: d.update(mcpServers={"x": {"command": "bash"}})),
+                "inline hooks": self.set_manifest(lambda d: d.update(hooks={})),
+                "inline language server": self.set_manifest(lambda d: d.update(lspServers={})),
+            },
+        )
+
+    def test_every_optional_manifest_key_is_accepted(self) -> None:
+        self.build()
+        self.set_manifest(
+            lambda d: d.update(
+                homepage="https://example.org",
+                repository="https://example.org/r",
+                supportUrl="https://example.org/s",
+                documentationUrl="https://example.org/d",
+                privacyPolicyUrl="https://example.org/p",
+            )
+        )()
+        self.assertEqual(self.rules(), set())
+
+    def test_the_plugin_folder_holds_exactly_the_allowed_files(self) -> None:
+        def symlink() -> None:
+            (self.root / "shared-readme.md").write_text(README)
+            (self.plugin / "README.md").unlink()
+            (self.plugin / "README.md").symlink_to("../../shared-readme.md")
+
+        self.expect(
+            "files",
+            {
+                "uv.toml": self.add("uv.toml"),
+                ".npmrc": self.add(".npmrc"),
+                "bunfig.toml": self.add("bunfig.toml"),
+                "bin directory": self.add("bin/tool"),
+                "nested bin directory": self.add("sub/bin/tool"),
+                "hooks": self.add("hooks/hooks.json", b"{}"),
+                "script": self.add("run.sh"),
+                "binary file": self.add("blob.bin", b"\xff\xfe\x00\x01"),
+                "second skill": self.add("skills/other/SKILL.md"),
+                "missing README": lambda: (self.plugin / "README.md").unlink(),
+                "symbolic link": symlink,
+                "large text file": self.add("README.md", README.encode() + b"a" * (262_144 - len(README.encode()))),
+                "binary README": self.add("README.md", b"\xff\xfe\x00\x01"),
+            },
+        )
+
+    def test_a_symbolic_link_icon_is_refused(self) -> None:
+        self.build()
+        icon = self.plugin / "assets" / "robotiq-logo.png"
+        (self.root / "shared.png").write_bytes(icon.read_bytes())
+        icon.unlink()
+        icon.symlink_to(os.path.relpath(self.root / "shared.png", icon.parent))
+        self.assertEqual(self.rules(), {"files"})
+
+    def test_a_tracked_file_missing_from_the_working_tree_is_reported(self) -> None:
+        self.build()
+        listed = self.files()
+        (self.plugin / "README.md").unlink()
+        self.assertEqual({finding.rule for finding in check.check_repository(self.root, listed)}, {"files"})
+
+    def test_a_file_git_has_not_been_told_about_counts(self) -> None:
+        self.build()
+        self.add("uv.toml")()
+        self.assertEqual(self.git_messages(add=False), ["uv.toml is not allowed in the plugin folder"])
+
+    def test_a_file_that_git_ignores_is_missing(self) -> None:
+        self.build()
+        self.add(".gitignore", b"LICENSE\n", under="root")()
+        self.assertEqual(self.git_messages(), ["LICENSE is missing or not tracked by git"])
+
+    def test_a_directory_that_is_not_a_repository_is_reported_with_git_s_own_words(self) -> None:
+        self.build()
+        findings = check.check_repository(self.root)
+        self.assertEqual({finding.rule for finding in findings}, {"structure"})
+        self.assertIn("not a git repository", findings[0].message)
 
     def test_the_manifest_declares_the_hosts_it_reaches(self) -> None:
         self.expect(
@@ -321,6 +414,20 @@ class CheckTest(unittest.TestCase):
                 "not a list of names": self.set_manifest(lambda d: d.update(network={"hosts": [1]})),
                 "empty name": self.set_manifest(lambda d: d.update(network={"hosts": ["pypi.org", ""]})),
                 "a string": self.set_manifest(lambda d: d.update(network={"hosts": "pypi.org"})),
+            },
+        )
+
+    def test_no_file_holds_a_credential(self) -> None:
+        self.expect(
+            "secrets",
+            {
+                "anthropic key": self.add("README.md", (README + "key sk-ant-" + "a" * 36).encode()),
+                "anthropic key with hyphens": self.add("README.md", (README + "sk-ant-api03-" + "a" * 40).encode()),
+                "github token": self.add("README.md", (README + "token ghp_" + "a" * 36).encode()),
+                "github server token": self.add("README.md", (README + "ghs_" + "a" * 36).encode()),
+                "github user token": self.add("README.md", (README + "ghu_" + "a" * 36).encode()),
+                "aws key": self.add("README.md", (README + "AKIA" + "A" * 16).encode()),
+                "aws example key": self.add("README.md", (README + "AKIAIOSFODNN7EXAMPLE").encode()),
             },
         )
 
@@ -346,6 +453,11 @@ class CheckTest(unittest.TestCase):
         self.build()
         icon(png(2048, 2048))()
         self.assertEqual(self.rules(), set())
+
+    def test_a_deleted_icon_is_reported_as_a_missing_file_and_a_missing_icon(self) -> None:
+        self.build()
+        (self.plugin / "assets" / "robotiq-logo.png").unlink()
+        self.assertEqual(self.rules(), {"files", "icon"})
 
     def test_a_missing_file_is_reported_as_a_structure_problem(self) -> None:
         self.build()
