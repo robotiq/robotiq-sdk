@@ -11,10 +11,12 @@ from pathlib import Path
 from typing import Any
 
 PLUGIN_PATH = Path("claude-plugin/robotiq-connector")
+PRIVACY_PATH = PLUGIN_PATH.parent / "PRIVACY.md"
 SKILL_PATH = Path("skills/gripper-setup/SKILL.md")
 SERVER = "gripper"
 LAUNCHER = "uvx"
 PIN = re.compile(r"robotiq-mcp==[0-9]+\.[0-9]+\.[0-9]+")
+PIN_IN_TEXT = re.compile(r"(?<![\w-])robotiq-mcp==[0-9][\w.+-]*")
 OPTION_KEY = "userConfig"
 PLUGIN_FILES = {
     ".claude-plugin/plugin.json",
@@ -62,6 +64,13 @@ def load(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def read_text(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
 def check_launcher(servers: Any) -> list[Finding]:
     entries = servers.get("mcpServers", {})
     if list(entries) != [SERVER]:
@@ -71,6 +80,15 @@ def check_launcher(servers: Any) -> list[Finding]:
     pinned = isinstance(args, list) and len(args) == 1 and isinstance(args[0], str) and bool(PIN.fullmatch(args[0]))
     if set(server) - {"command", "args"} or server.get("command") != LAUNCHER or not pinned:
         return [Finding("launcher", f"the server must run `{LAUNCHER} robotiq-mcp==X.Y.Z` with nothing else")]
+    return []
+
+
+def check_pin_stated(servers: Any, text: str | None, rule: str, name: str) -> list[Finding]:
+    if text is None or check_launcher(servers):
+        return []
+    (pin,) = servers["mcpServers"][SERVER]["args"]
+    if {found.rstrip(".") for found in PIN_IN_TEXT.findall(text)} != {pin}:
+        return [Finding(rule, f"{name} must name {pin}, the launcher's pin, and no other version")]
     return []
 
 
@@ -149,6 +167,18 @@ def check_hosts(manifest: Any) -> list[Finding]:
     if not (isinstance(hosts, list) and hosts and all(isinstance(host, str) and host for host in hosts)):
         return [Finding("hosts", "plugin.json must list the hosts the plugin reaches under network.hosts")]
     return []
+
+
+def check_stated_hosts(manifest: Any, texts: dict[str, str | None]) -> list[Finding]:
+    if check_hosts(manifest):
+        return []
+    return [
+        Finding("hosts", f"{host} is in plugin.json but not in {name}")
+        for name, text in texts.items()
+        if text is not None
+        for host in manifest["network"]["hosts"]
+        if host not in text
+    ]
 
 
 def check_icon(plugin: Path, manifest: Any) -> list[Finding]:
@@ -242,14 +272,18 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
         return [Finding("structure", (error.stderr or "").strip() or str(error))]
     except (OSError, ValueError) as error:
         return [Finding("structure", str(error))]
+    readme = read_text(plugin / "README.md")
     try:
         return [
             *check_launcher(servers),
+            *check_pin_stated(servers, readme, "readme", "the README"),
+            *check_pin_stated(servers, skill, "skill", "the setup skill"),
             *check_options(manifest),
             *check_manifest_keys(manifest),
             *check_listing_text(marketplace, manifest, skill),
             *check_names(marketplace, manifest),
             *check_hosts(manifest),
+            *check_stated_hosts(manifest, {"README.md": readme, "PRIVACY.md": read_text(root / PRIVACY_PATH)}),
             *check_icon(plugin, manifest),
             *check_files(root, files),
         ]

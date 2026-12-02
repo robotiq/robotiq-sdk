@@ -55,7 +55,8 @@ SERVERS = {
         }
     }
 }
-SKILL = "---\nname: gripper-setup\ndescription: Set up the Robotiq gripper tools.\n---\n\nCheck that uv is installed.\n"
+SKILL_BODY = "Check that uv is installed. To see the real error, run uvx robotiq-mcp==3.2.0 in a terminal.\n"
+SKILL = f"---\nname: gripper-setup\ndescription: Set up the Robotiq gripper tools.\n---\n\n{SKILL_BODY}"
 README = f"Let Claude drive a gripper. It runs uvx robotiq-mcp==3.2.0 and nothing else. {HOSTS_TEXT}"
 
 
@@ -255,6 +256,13 @@ class CheckTest(unittest.TestCase):
             },
         )
 
+    def test_a_pin_with_multi_digit_parts_is_accepted(self) -> None:
+        self.build()
+        self.set_server(args=["robotiq-mcp==3.10.12"])()
+        self.add("README.md", README.replace("3.2.0", "3.10.12").encode())()
+        self.add("skills/gripper-setup/SKILL.md", SKILL.replace("3.2.0", "3.10.12").encode())()
+        self.assertEqual(self.rules(), set())
+
     def test_the_plugin_declares_no_options(self) -> None:
         self.expect(
             "options",
@@ -268,7 +276,8 @@ class CheckTest(unittest.TestCase):
     def test_the_listing_text_avoids_reserved_and_misleading_words(self) -> None:
         def skill_description(text: str) -> Callable[[], None]:
             return self.add(
-                "skills/gripper-setup/SKILL.md", f"---\nname: gripper-setup\ndescription: {text}\n---\n".encode()
+                "skills/gripper-setup/SKILL.md",
+                f"---\nname: gripper-setup\ndescription: {text}\n---\n\n{SKILL_BODY}".encode(),
             )
 
         mutations = {
@@ -439,6 +448,53 @@ class CheckTest(unittest.TestCase):
         self.add(".gitattributes", b"\xff\xfe\x00\x01", under="root")()
         self.assertEqual(self.rules(), {"files"})
 
+    def test_the_readme_names_the_launchers_pin_and_no_other_version(self) -> None:
+        def readme(text: str) -> Callable[[], None]:
+            return self.add("README.md", (text + HOSTS_TEXT).encode())
+
+        self.expect(
+            "readme",
+            {
+                "no pin": readme("Let Claude drive a gripper.\n"),
+                "an older pin": readme("Run uvx robotiq-mcp==3.1.0 to see the error.\n"),
+                "the right pin and an older one": readme(f"{README}Older: robotiq-mcp==3.1.0.\n"),
+                "the right pin and a version without a patch number": readme(f"{README}Or robotiq-mcp==3.2.\n"),
+                "the right pin and a release candidate": readme(f"{README}Or robotiq-mcp==3.2.0rc1.\n"),
+            },
+        )
+
+    def test_the_skill_names_the_launchers_pin_and_no_other_version(self) -> None:
+        def skill(text: str) -> Callable[[], None]:
+            return self.add(
+                "skills/gripper-setup/SKILL.md",
+                f"---\nname: gripper-setup\ndescription: Set up.\n---\n\n{text}".encode(),
+            )
+
+        self.expect(
+            "skill",
+            {
+                "no pin": skill("Check that uv is installed.\n"),
+                "an older pin": skill("Run uvx robotiq-mcp==3.1.0 to see the error.\n"),
+                "the right pin and an older one": skill(f"{SKILL_BODY}Older: robotiq-mcp==3.1.0.\n"),
+                "the right pin and a release candidate": skill(f"{SKILL_BODY}Or robotiq-mcp==3.2.0rc1.\n"),
+            },
+        )
+
+    def test_a_launcher_that_moves_on_leaves_the_readme_and_the_skill_behind(self) -> None:
+        self.build()
+        self.set_server(args=["robotiq-mcp==3.3.0"])()
+        self.assertEqual(self.rules(), {"readme", "skill"})
+
+    def test_the_readme_may_end_a_sentence_with_the_pin_or_name_another_package(self) -> None:
+        for label, text in {
+            "pin at the end of a sentence": f"Run uvx robotiq-mcp==3.2.0.\n{HOSTS_TEXT}",
+            "package with a longer name": f"{README}See my-robotiq-mcp==1.0.0.\n",
+        }.items():
+            with self.subTest(label):
+                self.build()
+                self.add("README.md", text.encode())()
+                self.assertEqual(self.rules(), set())
+
     def test_the_manifest_declares_the_hosts_it_reaches(self) -> None:
         self.expect(
             "hosts",
@@ -448,6 +504,19 @@ class CheckTest(unittest.TestCase):
                 "not a list of names": self.set_manifest(lambda d: d.update(network={"hosts": [1]})),
                 "empty name": self.set_manifest(lambda d: d.update(network={"hosts": ["pypi.org", ""]})),
                 "a string": self.set_manifest(lambda d: d.update(network={"hosts": "pypi.org"})),
+            },
+        )
+
+    def test_the_hosts_are_stated_in_the_readme_and_the_privacy_policy(self) -> None:
+        self.expect(
+            "hosts",
+            {
+                "README without a host": self.add("README.md", README.replace("pypi.org", "elsewhere").encode()),
+                "privacy policy without a host": self.add(
+                    "claude-plugin/PRIVACY.md",
+                    HOSTS_TEXT.replace("files.pythonhosted.org", "elsewhere").encode(),
+                    under="root",
+                ),
             },
         )
 
