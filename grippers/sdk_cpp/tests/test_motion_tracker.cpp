@@ -54,9 +54,37 @@ StampedExchange exchangeAt(std::chrono::milliseconds offset,
    return exchange;
 }
 
+GripperCommand withoutGoTo(GripperCommand command)
+{
+   command.action.set(ActionRequestBit::GoTo, false);
+   return command;
+}
+
+StampedExchange carryingTheGoToClearedCommandAt(std::chrono::milliseconds offset, ObjectDetection detection)
+{
+   StampedExchange exchange = exchangeAt(offset, detection);
+   exchange.command = withoutGoTo(moveCommand());
+   return exchange;
+}
+
+StampedExchange restartAcknowledgedAt(std::chrono::milliseconds offset, ObjectDetection detection)
+{
+   StampedExchange exchange = exchangeAt(offset, detection, kRequest, GoTo::Cleared);
+   exchange.command = withoutGoTo(moveCommand());
+   return exchange;
+}
+
 StampedExchange idleExchange()
 {
    StampedExchange exchange = exchangeAt(0ms, ObjectDetection::AtRequestedPosition, kOtherRequest);
+   fake::setActivationState(exchange.status, ActivationState::Complete);
+   return exchange;
+}
+
+StampedExchange echoingTheRequest(ObjectDetection detection = ObjectDetection::DetectedWhileClosing,
+                                  GoTo echoedGoTo = GoTo::Set)
+{
+   StampedExchange exchange = exchangeAt(0ms, detection, kRequest, echoedGoTo);
    fake::setActivationState(exchange.status, ActivationState::Complete);
    return exchange;
 }
@@ -295,6 +323,193 @@ TEST_F(TestMotionTracker, a_stop_on_an_object_after_the_start_window_is_trusted_
               MotionOutcome::StoppedOnObject);
 }
 
+TEST_F(TestMotionTracker, a_stopped_gripper_at_the_request_is_first_sent_the_command_with_go_to_cleared)
+{
+   for(const ObjectDetection detection : {ObjectDetection::DetectedWhileOpening,
+                                          ObjectDetection::DetectedWhileClosing,
+                                          ObjectDetection::AtRequestedPosition})
+   {
+      SCOPED_TRACE(static_cast<int>(detection));
+      MotionTracker tracker = makeTracker();
+
+      const MotionTracker::Step step = tracker.start(echoingTheRequest(detection), ConnectionState::Operational);
+
+      ASSERT_EQ(step.kind, Kind::Send);
+      EXPECT_EQ(step.command, withoutGoTo(moveCommand()));
+   }
+}
+
+TEST_F(TestMotionTracker, the_restart_sends_the_whole_command_once_the_gripper_shows_go_to_cleared)
+{
+   MotionTracker tracker = makeTracker();
+   (void)tracker.start(echoingTheRequest(), ConnectionState::Operational);
+
+   expectWait(tracker.observe(carryingTheGoToClearedCommandAt(10ms, ObjectDetection::DetectedWhileClosing)));
+   expectWait(tracker.observe(carryingTheGoToClearedCommandAt(20ms, ObjectDetection::DetectedWhileClosing)));
+   const MotionTracker::Step step = tracker.observe(restartAcknowledgedAt(30ms, ObjectDetection::DetectedWhileClosing));
+
+   ASSERT_EQ(step.kind, Kind::Send);
+   EXPECT_EQ(step.command, moveCommand());
+}
+
+TEST_F(TestMotionTracker, the_restarted_motion_is_followed_to_its_stop)
+{
+   MotionTracker tracker = makeTracker();
+   (void)tracker.start(echoingTheRequest(), ConnectionState::Operational);
+   (void)tracker.observe(restartAcknowledgedAt(30ms, ObjectDetection::DetectedWhileClosing));
+
+   expectWait(tracker.observe(exchangeAt(40ms, ObjectDetection::DetectedWhileClosing, kRequest, GoTo::Cleared)));
+   expectWait(tracker.observe(exchangeAt(50ms, ObjectDetection::Moving)));
+   expectWait(tracker.observe(exchangeAt(80ms, ObjectDetection::Moving)));
+   expectDone(tracker.observe(exchangeAt(120ms, ObjectDetection::DetectedWhileClosing)),
+              MotionOutcome::StoppedOnObject);
+}
+
+TEST_F(TestMotionTracker, the_restart_waits_for_go_to_to_be_echoed_as_set)
+{
+   MotionTracker tracker = makeTracker();
+   (void)tracker.start(echoingTheRequest(), ConnectionState::Operational);
+   (void)tracker.observe(restartAcknowledgedAt(30ms, ObjectDetection::DetectedWhileClosing));
+
+   expectWait(tracker.observe(exchangeAt(70ms, ObjectDetection::DetectedWhileClosing, kRequest, GoTo::Cleared)));
+   expectWait(tracker.observe(exchangeAt(470ms, ObjectDetection::DetectedWhileClosing, kRequest, GoTo::Cleared)));
+}
+
+TEST_F(TestMotionTracker, the_restart_waits_for_the_position_echo_as_well_as_go_to)
+{
+   MotionTracker tracker = makeTracker();
+   (void)tracker.start(echoingTheRequest(), ConnectionState::Operational);
+   (void)tracker.observe(restartAcknowledgedAt(30ms, ObjectDetection::DetectedWhileClosing));
+
+   expectWait(tracker.observe(exchangeAt(50ms, ObjectDetection::DetectedWhileClosing, kOtherRequest, GoTo::Set)));
+   expectWait(tracker.observe(
+      exchangeAt(50ms + kMotionStartWindow, ObjectDetection::DetectedWhileClosing, kOtherRequest, GoTo::Set)));
+   expectWait(tracker.observe(exchangeAt(400ms, ObjectDetection::DetectedWhileClosing)));
+   expectDone(tracker.observe(exchangeAt(400ms + kMotionStartWindow, ObjectDetection::DetectedWhileClosing)),
+              MotionOutcome::StoppedOnObject);
+}
+
+TEST_F(TestMotionTracker, the_stale_stop_after_the_restart_is_not_trusted_inside_the_start_window)
+{
+   MotionTracker tracker = makeTracker();
+   (void)tracker.start(echoingTheRequest(), ConnectionState::Operational);
+   (void)tracker.observe(restartAcknowledgedAt(30ms, ObjectDetection::DetectedWhileClosing));
+
+   expectWait(tracker.observe(exchangeAt(50ms, ObjectDetection::DetectedWhileClosing)));
+   expectWait(tracker.observe(exchangeAt(100ms, ObjectDetection::DetectedWhileClosing)));
+   expectWait(tracker.observe(exchangeAt(120ms, ObjectDetection::Moving)));
+   expectDone(tracker.observe(exchangeAt(400ms, ObjectDetection::AtRequestedPosition)), MotionOutcome::Reached);
+}
+
+TEST_F(TestMotionTracker, a_request_different_from_the_echo_is_sent_once)
+{
+   MotionTracker tracker = makeTracker();
+   StampedExchange latest = echoingTheRequest();
+   latest.status.positionRequestEcho = kOtherRequest;
+
+   const MotionTracker::Step step = tracker.start(latest, ConnectionState::Operational);
+
+   ASSERT_EQ(step.kind, Kind::Send);
+   EXPECT_EQ(step.command, moveCommand());
+   expectWait(tracker.observe(exchangeAt(10ms, ObjectDetection::Moving, kOtherRequest)));
+   expectWait(tracker.observe(exchangeAt(20ms, ObjectDetection::Moving)));
+}
+
+TEST_F(TestMotionTracker, a_request_equal_to_the_echo_while_moving_is_sent_once)
+{
+   MotionTracker tracker = makeTracker();
+
+   const MotionTracker::Step step =
+      tracker.start(echoingTheRequest(ObjectDetection::Moving), ConnectionState::Operational);
+
+   ASSERT_EQ(step.kind, Kind::Send);
+   EXPECT_EQ(step.command, moveCommand());
+   expectWait(tracker.observe(exchangeAt(10ms, ObjectDetection::Moving)));
+}
+
+TEST_F(TestMotionTracker, a_request_equal_to_the_echo_with_go_to_already_cleared_is_sent_once)
+{
+   MotionTracker tracker = makeTracker();
+
+   const MotionTracker::Step step =
+      tracker.start(echoingTheRequest(ObjectDetection::DetectedWhileClosing, GoTo::Cleared),
+                    ConnectionState::Operational);
+
+   ASSERT_EQ(step.kind, Kind::Send);
+   EXPECT_EQ(step.command, moveCommand());
+   expectWait(tracker.observe(exchangeAt(10ms, ObjectDetection::DetectedWhileClosing, kRequest, GoTo::Cleared)));
+}
+
+TEST_F(TestMotionTracker, the_deadline_cuts_a_restart_whose_go_to_never_clears)
+{
+   MotionTracker tracker = makeTracker();
+   (void)tracker.start(echoingTheRequest(), ConnectionState::Operational);
+
+   expectWait(tracker.observe(carryingTheGoToClearedCommandAt(9s, ObjectDetection::DetectedWhileClosing)));
+   expectDone(tracker.observe(carryingTheGoToClearedCommandAt(10s, ObjectDetection::DetectedWhileClosing)),
+              MotionOutcome::TimedOut);
+}
+
+TEST_F(TestMotionTracker, an_exchange_at_the_deadline_during_the_restart_puts_the_full_command_back_in_force)
+{
+   MotionTracker tracker = makeTracker();
+   (void)tracker.start(echoingTheRequest(), ConnectionState::Operational);
+
+   const MotionTracker::Step step =
+      tracker.observe(carryingTheGoToClearedCommandAt(10s, ObjectDetection::DetectedWhileClosing));
+
+   expectDone(step, MotionOutcome::TimedOut);
+   EXPECT_EQ(step.command, moveCommand());
+}
+
+TEST_F(TestMotionTracker,
+       an_exchange_carrying_an_older_command_at_the_deadline_during_the_restart_puts_the_full_command_back_in_force)
+{
+   MotionTracker tracker = makeTracker();
+   (void)tracker.start(echoingTheRequest(), ConnectionState::Operational);
+   StampedExchange stale = exchangeAt(10s, ObjectDetection::DetectedWhileClosing);
+   stale.command = GripperCommand::defaults();
+
+   const MotionTracker::Step step = tracker.observe(stale);
+
+   expectDone(step, MotionOutcome::TimedOut);
+   EXPECT_EQ(step.command, moveCommand());
+}
+
+TEST_F(TestMotionTracker, no_exchange_before_the_deadline_during_the_restart_puts_the_full_command_back_in_force)
+{
+   MotionTracker tracker = makeTracker();
+   (void)tracker.start(echoingTheRequest(), ConnectionState::Operational);
+
+   const MotionTracker::Step step = tracker.timedOut();
+
+   expectDone(step, MotionOutcome::TimedOut);
+   EXPECT_EQ(step.command, moveCommand());
+}
+
+TEST_F(TestMotionTracker, an_exchange_at_the_deadline_while_awaiting_the_stop_restores_nothing)
+{
+   MotionTracker tracker = makeTracker();
+   (void)begin(tracker);
+   expectWait(tracker.observe(exchangeAt(10ms, ObjectDetection::Moving)));
+
+   const MotionTracker::Step step = tracker.observe(exchangeAt(10s, ObjectDetection::Moving));
+
+   expectDone(step, MotionOutcome::TimedOut);
+   EXPECT_FALSE(step.command.has_value());
+}
+
+TEST_F(TestMotionTracker, no_exchange_before_the_deadline_outside_the_restart_restores_nothing)
+{
+   MotionTracker tracker = makeTracker();
+   (void)begin(tracker);
+
+   const MotionTracker::Step step = tracker.timedOut();
+
+   expectDone(step, MotionOutcome::TimedOut);
+   EXPECT_FALSE(step.command.has_value());
+}
+
 TEST_F(TestMotionTracker, an_exchange_carrying_an_older_command_is_ignored_even_when_it_shows_a_motion)
 {
    MotionTracker tracker = makeTracker();
@@ -306,6 +521,30 @@ TEST_F(TestMotionTracker, an_exchange_carrying_an_older_command_is_ignored_even_
    expectWait(tracker.observe(exchangeAt(1s + 10ms, ObjectDetection::AtRequestedPosition)));
    expectDone(tracker.observe(exchangeAt(1s + 10ms + kMotionStartWindow, ObjectDetection::AtRequestedPosition)),
               MotionOutcome::Reached);
+}
+
+TEST_F(TestMotionTracker, an_exchange_carrying_an_older_command_is_ignored_during_the_restart)
+{
+   MotionTracker tracker = makeTracker();
+   (void)tracker.start(echoingTheRequest(), ConnectionState::Operational);
+   (void)tracker.observe(restartAcknowledgedAt(30ms, ObjectDetection::DetectedWhileClosing));
+   StampedExchange stale = carryingTheGoToClearedCommandAt(50ms, ObjectDetection::Moving);
+
+   expectWait(tracker.observe(stale));
+   expectWait(tracker.observe(exchangeAt(60ms, ObjectDetection::AtRequestedPosition)));
+   expectDone(tracker.observe(exchangeAt(60ms + kMotionStartWindow, ObjectDetection::AtRequestedPosition)),
+              MotionOutcome::Reached);
+}
+
+TEST_F(TestMotionTracker, the_deadline_cuts_a_restart_whose_go_to_echo_never_comes)
+{
+   MotionTracker tracker = makeTracker();
+   (void)tracker.start(echoingTheRequest(), ConnectionState::Operational);
+   (void)tracker.observe(restartAcknowledgedAt(30ms, ObjectDetection::DetectedWhileClosing));
+
+   expectWait(tracker.observe(exchangeAt(9s, ObjectDetection::DetectedWhileClosing, kRequest, GoTo::Cleared)));
+   expectDone(tracker.observe(exchangeAt(10s, ObjectDetection::DetectedWhileClosing, kRequest, GoTo::Cleared)),
+              MotionOutcome::TimedOut);
 }
 } // namespace
 } // namespace Robotiq::detail

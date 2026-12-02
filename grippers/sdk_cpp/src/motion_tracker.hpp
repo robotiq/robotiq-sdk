@@ -63,12 +63,14 @@ public:
       };
 
       Kind kind; //!< what to do
-      std::optional<GripperCommand> command; //!< the block to send when \ref kind is Send
+      std::optional<GripperCommand>
+         command; //!< the block to send when \ref kind is Send, or to put back in force when Done
       std::optional<MotionOutcome> outcome; //!< how the motion ended, when \ref kind is Done
 
       [[nodiscard]] static Step send(const GripperCommand& command);
       [[nodiscard]] static Step wait();
       [[nodiscard]] static Step done(MotionOutcome outcome);
+      [[nodiscard]] static Step done(MotionOutcome outcome, const GripperCommand& restore);
    };
 
    //! \param command The command that starts the motion.
@@ -78,7 +80,11 @@ public:
    //! \param latest The most recent exchange, before anything is sent.
    //! \param connectionState The state of the link, before anything is sent.
    //! \return The first step: Done with MotionOutcome::NotReady when the
-   //!         gripper cannot move, Send with the command otherwise.
+   //!         gripper cannot move. Send with the command otherwise, except
+   //!         that a gripper which stopped at the requested position and
+   //!         would ignore a new speed or effort is first sent the command
+   //!         with ActionRequestBit::GoTo cleared; observe() then sends the
+   //!         whole command once the gripper shows the bit cleared.
    [[nodiscard]] Step start(const StampedExchange& latest, ConnectionState connectionState);
 
    //! \param exchange An exchange completed after the last command sent.
@@ -88,16 +94,22 @@ public:
    [[nodiscard]] Step observe(const StampedExchange& exchange);
 
    //! \return The Done step for when the deadline has passed.
+   //!         When the last command sent was the GoTo-cleared command of a
+   //!         restart, it carries the full command to put back in force.
    [[nodiscard]] Step timedOut();
 
 private:
    enum class Phase
    {
+      AwaitingGoToCleared,
+      AwaitingGoToSet,
       AwaitingEcho,
       AwaitingMotion,
       AwaitingStop
    };
 
+   [[nodiscard]] Step observeGoToCleared(const StampedExchange& exchange);
+   [[nodiscard]] Step observeGoToSet(const StampedExchange& exchange);
    [[nodiscard]] Step observeEcho(const StampedExchange& exchange);
    [[nodiscard]] Step observeMotion(const StampedExchange& exchange);
    [[nodiscard]] Step observeStop(const StampedExchange& exchange);

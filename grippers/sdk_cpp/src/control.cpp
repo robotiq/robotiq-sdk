@@ -86,6 +86,10 @@ MotionResult moveTo(Gripper& gripper,
       step = tracker.observe(*exchange);
    }
 
+   if(const std::optional<GripperCommand>& commandToRestore = step.command)
+   {
+      gripper.setCommand(*commandToRestore);
+   }
    return {*step.outcome, status};
 }
 

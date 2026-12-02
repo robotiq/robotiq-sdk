@@ -50,6 +50,11 @@ MotionTracker::Step MotionTracker::Step::done(MotionOutcome outcome)
    return {Kind::Done, std::nullopt, outcome};
 }
 
+MotionTracker::Step MotionTracker::Step::done(MotionOutcome outcome, const GripperCommand& restore)
+{
+   return {Kind::Done, restore, outcome};
+}
+
 MotionTracker::MotionTracker(const GripperCommand& command, std::chrono::steady_clock::time_point deadline)
    : _requested(command)
    , _lastSent(command)
@@ -66,6 +71,15 @@ MotionTracker::Step MotionTracker::start(const StampedExchange& latest, Connecti
       return Step::done(MotionOutcome::NotReady);
    }
 
+   const bool isRequestAlreadyEchoed = status.positionRequestEcho == _requested.positionRequest;
+   const bool isStopped = status.gripperStatus.objectDetection() != ObjectDetection::Moving;
+   const bool isLeftoverStop = isRequestAlreadyEchoed && isStopped && status.gripperStatus.goToEnabled();
+   _lastSent = _requested;
+   if(isLeftoverStop)
+   {
+      _lastSent.action.set(ActionRequestBit::GoTo, false);
+      _phase = Phase::AwaitingGoToCleared;
+   }
    return Step::send(_lastSent);
 }
 
@@ -83,6 +97,10 @@ MotionTracker::Step MotionTracker::observe(const StampedExchange& exchange)
 
    switch(_phase)
    {
+   case Phase::AwaitingGoToCleared:
+      return observeGoToCleared(exchange);
+   case Phase::AwaitingGoToSet:
+      return observeGoToSet(exchange);
    case Phase::AwaitingEcho:
       return observeEcho(exchange);
    case Phase::AwaitingMotion:
@@ -95,7 +113,32 @@ MotionTracker::Step MotionTracker::observe(const StampedExchange& exchange)
 
 MotionTracker::Step MotionTracker::timedOut()
 {
+   if(_phase == Phase::AwaitingGoToCleared)
+   {
+      return Step::done(MotionOutcome::TimedOut, _requested);
+   }
    return Step::done(MotionOutcome::TimedOut);
+}
+
+MotionTracker::Step MotionTracker::observeGoToCleared(const StampedExchange& exchange)
+{
+   if(exchange.status.gripperStatus.goToEnabled())
+   {
+      return Step::wait();
+   }
+   _lastSent = _requested;
+   _phase = Phase::AwaitingGoToSet;
+   return Step::send(_lastSent);
+}
+
+MotionTracker::Step MotionTracker::observeGoToSet(const StampedExchange& exchange)
+{
+   const GripperStatus& status = exchange.status;
+   if(status.positionRequestEcho != _requested.positionRequest || !status.gripperStatus.goToEnabled())
+   {
+      return Step::wait();
+   }
+   return beginMotionWatch(exchange);
 }
 
 MotionTracker::Step MotionTracker::observeEcho(const StampedExchange& exchange)
