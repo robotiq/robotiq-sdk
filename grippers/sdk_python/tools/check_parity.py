@@ -1,46 +1,34 @@
 #!/usr/bin/env python3
 """Fail if a public function of the C++ SDK has neither a Python binding nor a reason.
 
-Lists the public functions of Robotiq/gripper.hpp and Robotiq/gripper/**/*.hpp,
-and those of the two internal headers the bindings bind for the control
-functions, Robotiq/detail/control.hpp and Robotiq/detail/motion_outcome.hpp
-(free functions, public methods, constructors, by name only), and checks each
-one against the binding sources in src/:
-
-* bound: its snake_case name (a class name stays as it is) is the name of a
-  `.def`, `.def_rw`, `.def_ro`, `.def_prop_rw`, `.def_prop_ro`, `.def_static`,
-  `class_`, `enum_` or `exception` in a src/*.cpp file (comments and argument
-  names do not count);
-* or listed in not_exposed.txt: one C++ name per line, `#` starts a comment.
-
-An entry of not_exposed.txt that names no public function is also a failure,
-so the list cannot rot. Names are compared, signatures are not.
-
-The enumerators of every C++ enum that has a binding must also be the members of
-the bound enum (`None` becomes `None_`; `ReservedN` members stand for codes the
-header does not name).
-
-    python3 tools/check_parity.py
+What the check reads, what counts as bound and what it does not check: tools/README.md.
 """
 import argparse
 import keyword
 import pathlib
 import re
 import sys
+from typing import NamedTuple, Optional
 
 KEYWORDS = {
     "if", "for", "while", "switch", "return", "static_assert", "sizeof", "alignas", "noexcept",
     "decltype", "deprecated", "nodiscard", "operator", "defined", "throw", "requires",
 }
-BOUND_NAME = re.compile(
-    r'\.def(?:_rw|_ro|_static|_prop_rw|_prop_ro)?\(\s*"(\w+)"'
-    r'|(?:class_|enum_|exception)<[^>]*>\s*(?:\w+\s*)?\(\s*\w+\s*,\s*"(\w+)"'
-)
+BOUND_DEF = re.compile(r'\.def(?:_rw|_ro|_static|_prop_rw|_prop_ro)?\(\s*(?:"(\w+)"|(nb::init\b))')
+OWNER = re.compile(r"\s*(?:auto\s+\w+\s*=\s*)?(?:nb|nanobind)::(class_|enum_|exception)\s*<\s*([\w:]+)")
+RECEIVER = re.compile(r"\s*(\w+)\s*\.\s*def")
+CLASS_HEAD = re.compile(r"(?:template\s*<.*>\s*)?(class|struct)\b\s*(?:\[\[[^\]]*\]\]\s*)*(\w+)?", re.S)
+BOUND_DETAIL_HEADERS = ("detail/control.hpp", "detail/motion_outcome.hpp")
 
-
+DIRECTIVE = re.compile(r"^[ \t]*#(?:\\\n|[^\n])*", re.M)
+CONDITIONAL = re.compile(r"#\s*(?:if|ifdef|ifndef|elif|else|endif)\b")
 TOKEN = re.compile(r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\\n])*\"|'(?:\\[^\n]|[^'\\\n])'", re.S)
-ENUM = re.compile(r"\benum\s+class\s+(\w+)\s*(?::[^{;]*)?\{([^}]*)\}")
-BOUND_ENUM = re.compile(r'enum_<[^>]*>\s*\(\s*\w+\s*,\s*"(\w+)"\s*\)([^;]*);')
+ENUM = re.compile(r"\benum\s+(?:class|struct)\s+(\w+)\s*(?::[^{;]*)?\{([^}]*)\}")
+BOUND_MEMBER = re.compile(r'\.value\(\s*"(\w+)"')
+BOUND_VALUE = re.compile(r'\.value\(\s*"(\w+)"\s*,\s*(?:::)?(\w+(?:::\w+)*)\s*[,)]')
+RESERVED = re.compile(r"Reserved\d+")
+BINDING_HELPERS = ("defMotion",)
+HELPER_CALL = re.compile(r'\s*(?:' + "|".join(BINDING_HELPERS) + r')\(\s*m\s*,\s*"(\w+)"')
 
 
 def blank_tokens(text, keep_strings):
@@ -48,33 +36,112 @@ def blank_tokens(text, keep_strings):
         token = match.group(0)
         if token.startswith("/"):
             return " "
-        return token if keep_strings else token[0] * 2
+        if keep_strings and token[0] == '"':
+            return re.sub(r"[;{}()]", " ", token)
+        return token[0] * 2
 
     return TOKEN.sub(replace, text)
 
 
+def without_directives(text):
+    return DIRECTIVE.sub(" ", text)
+
+
 def without_comments(text):
-    return blank_tokens(text, keep_strings=True)
+    return without_directives(blank_tokens(text, keep_strings=True))
 
 
 def strip(text):
-    text = blank_tokens(text, keep_strings=False)
-    return re.sub(r"^\s*#[^\n]*(?:\\\n[^\n]*)*", " ", text, flags=re.M)
+    return without_directives(blank_tokens(text, keep_strings=False))
+
+
+def first_conditional(text):
+    directives = DIRECTIVE.findall(blank_tokens(text, keep_strings=True))
+    return next((line.strip() for line in directives if CONDITIONAL.match(line.strip())), None)
+
+
+def python_name(enumerator):
+    return enumerator + "_" if keyword.iskeyword(enumerator) else enumerator
 
 
 def enumerators(text):
     found = {}
     for name, body in ENUM.findall(strip(text)):
         names = [re.match(r"\s*(\w+)", piece).group(1) for piece in body.split(",") if piece.strip()]
-        found[name] = {member + "_" if keyword.iskeyword(member) else member for member in names}
+        found[name] = {python_name(member) for member in names}
     return found
 
 
+def bound_type(statement, kind):
+    owner = OWNER.match(statement)
+    return owner.group(2).split("::")[-1] if owner and owner.group(1) == kind else None
+
+
+def enum_chains(text):
+    for statement in statements(without_comments(text)):
+        name = bound_type(statement, "enum_")
+        if name:
+            yield name, statement
+
+
+def unplaced_enum_values(text):
+    return [
+        statement
+        for statement in statements(without_comments(text))
+        if BOUND_MEMBER.search(statement) and not bound_type(statement, "enum_")
+    ]
+
+
 def bound_enumerators(text):
-    return {
-        name: set(re.findall(r'\.value\(\s*"(\w+)"', chain))
-        for name, chain in BOUND_ENUM.findall(without_comments(text))
-    }
+    return {name: set(BOUND_MEMBER.findall(chain)) for name, chain in enum_chains(text)}
+
+
+def bound_pairs(text):
+    return {name: BOUND_VALUE.findall(chain) for name, chain in enum_chains(text)}
+
+
+def statements(text):
+    found = []
+    start = depth = 0
+    for i, char in enumerate(text):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif char in ";{}" and depth == 0:
+            found.append(text[start:i])
+            start = i + 1
+    found.append(text[start:])
+    return found
+
+
+def bound_functions(text):
+    """The functions the sources bind (`Class::name`, `Class::Class` or a bare name) and the defs it cannot place."""
+    bound = set()
+    unread = []
+    for statement in statements(without_comments(text)):
+        owner = OWNER.match(statement)
+        cls = owner.group(2).split("::")[-1] if owner else None
+        receiver = RECEIVER.match(statement)
+        helper = HELPER_CALL.match(statement)
+        if helper:
+            bound.add(helper.group(1))
+        if owner and owner.group(1) == "exception":
+            bound.add(f"{cls}::{cls}")
+        for name, init in BOUND_DEF.findall(statement):
+            if cls and (init or name == "__init__"):
+                bound.add(f"{cls}::{cls}")
+            elif cls:
+                bound.add(f"{cls}::{name}")
+            elif receiver and receiver.group(1) == "m":
+                bound.add(name)
+            else:
+                on = receiver.group(1) if receiver else "an expression"
+                unread.append(
+                    f'.def("{name or "__init__"}") on {on}: the check cannot tell what it binds; call it on m, '
+                    "chain it onto nb::class_<T>(...) or teach check_parity.py"
+                )
+    return bound, unread
 
 
 def skip_parens(text, i):
@@ -108,6 +175,12 @@ def declared_name(statement):
     return None
 
 
+class Scope(NamedTuple):
+    kind: str
+    name: Optional[str] = None
+    public: bool = False
+
+
 def public_functions(text):
     text = strip(text)
     names = set()
@@ -116,10 +189,11 @@ def public_functions(text):
     i = 0
     while i < len(text):
         char = text[i]
-        in_public = all(kind == "namespace" or public for kind, public in stack if kind != "other") and not any(
-            kind == "other" for kind, _ in stack
+        in_public = all(scope.public for scope in stack if scope.kind == "class") and not any(
+            scope.kind == "other" for scope in stack
         )
-        in_detail = any(kind == "namespace" and public == "detail" for kind, public in stack)
+        in_detail = any(scope.kind == "hidden" for scope in stack)
+        owner = next((scope.name for scope in reversed(stack) if scope.kind == "class"), None)
         if char == "(":
             j = skip_parens(text, i)
             statement += text[i:j]
@@ -129,41 +203,58 @@ def public_functions(text):
             words = statement.split()
             head = words[0] if words else ""
             if char == "{":
+                class_head = CLASS_HEAD.match(statement.strip())
                 if head == "extern" and words[-1] == '""':
-                    stack.append(("namespace", ""))
-                elif head in ("namespace",) or (len(words) > 1 and words[0] == "inline" and words[1] == "namespace"):
-                    stack.append(("namespace", words[-1] if words[-1] != "namespace" else "detail"))
-                elif re.match(r"(template\s*<.*>\s*)?(class|struct)\b", statement.strip(), re.S):
-                    is_struct = bool(re.search(r"\bstruct\b", statement))
-                    stack.append(("class", is_struct))
+                    stack.append(Scope("namespace"))
+                elif head == "namespace" or words[:2] == ["inline", "namespace"]:
+                    hidden = words[-1] in ("namespace", "detail")
+                    stack.append(Scope("hidden" if hidden else "namespace"))
+                elif class_head:
+                    stack.append(Scope("class", class_head.group(2), class_head.group(1) == "struct"))
                 elif re.match(r"\s*(enum|union)\b", statement) or "=" in statement and "(" not in statement:
-                    stack.append(("other", False))
+                    stack.append(Scope("other"))
                 else:
                     name = declared_name(statement) if in_public and not in_detail else None
                     if name:
-                        names.add(name)
-                    stack.append(("other", False))
+                        names.add(f"{owner}::{name}" if owner else name)
+                    stack.append(Scope("other"))
             else:
                 name = declared_name(statement) if in_public and not in_detail and head not in (
                     "using", "typedef", "friend", "namespace", "static_assert") else None
                 if name:
-                    names.add(name)
+                    names.add(f"{owner}::{name}" if owner else name)
             statement = ""
         elif char == "}":
             if stack:
                 stack.pop()
             statement = ""
-        elif char == ":" and stack and stack[-1][0] == "class" and re.fullmatch(r"\s*(public|private|protected)\s*", statement):
-            stack[-1] = ("class", statement.strip() == "public")
+        elif char == ":" and stack and stack[-1].kind == "class" and re.fullmatch(r"\s*(public|private|protected)\s*", statement):
+            stack[-1] = stack[-1]._replace(public=statement.strip() == "public")
             statement = ""
         else:
             statement += char
         i += 1
+    if stack or statement.strip():
+        raise ValueError("its braces or parentheses do not balance, so the functions after the mismatch were not read")
     return names
 
 
 def snake(name):
     return re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", name).lower() if name[:1].islower() else name
+
+
+def binding_spelling(function):
+    owner, _, name = function.rpartition("::")
+    return f"{owner}::{snake(name)}" if owner else snake(name)
+
+
+def expected_binding(function):
+    owner, _, name = function.rpartition("::")
+    if not owner:
+        return f'm.def("{snake(name)}")'
+    if owner == name:
+        return f'a constructor of {owner}: .def(nb::init...), .def("__init__"...) or nb::exception<{owner}>'
+    return f'.def("{snake(name)}") in nb::class_<{owner}>'
 
 
 def read_not_exposed(path):
@@ -176,41 +267,71 @@ def read_not_exposed(path):
 
 
 def check(headers, src_dir, not_exposed_file):
-    binding_text = " ".join(p.read_text(encoding="utf-8") for p in sorted(pathlib.Path(src_dir).glob("*.cpp")))
-    bound = without_comments(binding_text)
-    quoted = {name for pair in BOUND_NAME.findall(bound) for name in pair if name}
+    sources = {p.name: p.read_text(encoding="utf-8") for p in sorted(pathlib.Path(src_dir).glob("*.cpp"))}
+    binding_text = " ".join(sources.values())
+    bound, problems = bound_functions(binding_text)
+    for name, text in sources.items():
+        conditional = first_conditional(text)
+        if conditional:
+            problems.append(
+                f"{name}: {conditional}: a preprocessor conditional in a binding source: the check cannot tell which "
+                "branch is compiled, so it cannot tell what is bound; keep conditionals out of src/*.cpp or teach "
+                "check_parity.py"
+            )
     not_exposed = read_not_exposed(pathlib.Path(not_exposed_file))
     public = set()
     header_enums = {}
     for header in headers:
         text = pathlib.Path(header).read_text(encoding="utf-8")
-        public |= public_functions(text)
+        try:
+            public |= public_functions(text)
+        except ValueError as error:
+            problems.append(f"{header}: {error}")
         header_enums.update(enumerators(text))
-    problems = []
-    for name in sorted(public):
-        if snake(name) not in quoted and name not in not_exposed:
-            problems.append(f"{name}: no binding (expected \"{snake(name)}\" in src/*.cpp) and not listed in not_exposed.txt")
+    for function in sorted(public):
+        if binding_spelling(function) not in bound and function not in not_exposed:
+            problems.append(
+                f"{function}: no binding (expected {expected_binding(function)} in src/*.cpp) "
+                "and not listed in not_exposed.txt"
+            )
     for entry in sorted(not_exposed):
         if entry not in public:
             problems.append(f"{entry}: listed in not_exposed.txt but names no public function")
-    for name, members in sorted(bound_enumerators(binding_text).items()):
+        elif binding_spelling(entry) in bound:
+            problems.append(f"{entry}: listed in not_exposed.txt but bound: remove the entry")
+    bound_members = bound_enumerators(binding_text)
+    for name, members in sorted(bound_members.items()):
         if name not in header_enums:
+            problems.append(f"enum {name}: bound, but no enum class or enum struct of that name is in the headers")
             continue
-        named = {member for member in members if not re.fullmatch(r"Reserved\d+", member)}
+        named = {member for member in members if not RESERVED.fullmatch(member)}
         for member in sorted(header_enums[name] - named):
             problems.append(f"enum {name}: the header names {member} but the binding has no such member")
         for member in sorted(named - header_enums[name]):
             problems.append(f"enum {name}: the binding has {member} but the header does not name it")
+    for name, pairs in sorted(bound_pairs(binding_text).items()):
+        for member, enumerator in pairs:
+            if member != python_name(enumerator.split("::")[-1]):
+                problems.append(f"enum {name}: the member {member} is bound to {enumerator}")
+        plain = {member for member, _ in pairs}
+        for member in sorted(bound_members[name] - plain):
+            if not RESERVED.fullmatch(member):
+                problems.append(
+                    f"enum {name}: the member {member} is not bound to {name}::{member} itself "
+                    "(a cast or an expression hides which enumerator it carries)"
+                )
+    for statement in unplaced_enum_values(binding_text):
+        member = BOUND_MEMBER.search(statement).group(1)
+        problems.append(
+            f'.value("{member}") outside an nb::enum_ statement: the check cannot tell which enum it binds; '
+            "chain it onto nb::enum_<T>(...) or teach check_parity.py"
+        )
     return problems
 
 
 def public_headers(include):
-    return [
-        include / "gripper.hpp",
-        *sorted((include / "gripper").rglob("*.hpp")),
-        include / "detail" / "control.hpp",
-        include / "detail" / "motion_outcome.hpp",
-    ]
+    outside_detail = sorted(path for path in include.rglob("*.hpp") if "detail" not in path.relative_to(include).parts)
+    return [*outside_detail, *(include / name for name in BOUND_DETAIL_HEADERS)]
 
 
 def main():

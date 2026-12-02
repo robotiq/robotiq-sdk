@@ -99,7 +99,8 @@ with one `pip install` on Linux, Windows and macOS.
   and compares it with the committed file.
 - **A parity check keeps the bindings complete.** `tools/check_parity.py` lists
   the public functions of the SDK headers and fails in CI when one has neither
-  a binding nor an entry in `tools/not_exposed.txt`. It compares names only.
+  a binding nor an entry in `tools/not_exposed.txt`. It identifies a function
+  by its class and its name and compares no signatures.
 
 ## Consequences
 
