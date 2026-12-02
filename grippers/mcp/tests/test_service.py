@@ -3,13 +3,16 @@ import time
 from datetime import UTC, datetime
 
 import pytest
+import robotiq_grippers as sdk
 from fakes.gripper import MockGripperBackend
 from fastmcp.exceptions import ToolError
 
 from robotiq_mcp import discovery
 from robotiq_mcp.backend import BackendHealth, BackendMotion, BackendState
 from robotiq_mcp.config import GRIPPER_NAME
-from robotiq_mcp.errors import UnknownGripperError
+from robotiq_mcp.errors import ConfigurationError, DiscoveryError, UnknownGripperError
+from robotiq_mcp.models import GripperConfiguration
+from robotiq_mcp.sdk_backend import SdkBackend
 from robotiq_mcp.service import GripperService
 
 
@@ -147,3 +150,156 @@ def test_a_gripper_that_is_not_reachable_is_reported_as_such(service, gripper):
 
 def test_an_unknown_gripper_error_is_a_tool_error_so_that_its_text_is_never_masked():
     assert issubclass(UnknownGripperError, ToolError)
+
+
+def configured_service(gripper=None, fail_with=None):
+    searches, configured = [], []
+
+    def provider():
+        searches.append(1)
+        return {GRIPPER_NAME: gripper or MockGripperBackend()}
+
+    def configurator(model, port):
+        if fail_with:
+            raise fail_with
+        configured.append((model, port))
+        return GripperConfiguration(model=model, port=port, detail="")
+
+    return GripperService(provider, configurator), searches, configured
+
+
+def test_a_configuration_is_applied_and_the_grippers_are_looked_for_again():
+    service, searches, configured = configured_service()
+    service.list_grippers()
+
+    result = service.configure("2f_140", "/dev/ttyUSB1")
+    service.list_grippers()
+
+    assert configured == [("2f_140", "/dev/ttyUSB1")]
+    assert (result.model, result.port) == ("2f_140", "/dev/ttyUSB1")
+    assert len(searches) == 2
+
+
+def test_a_configuration_is_refused_once_a_gripper_has_connected(gripper):
+    service, searches, configured = configured_service(gripper)
+    service.get_state(GRIPPER_NAME)
+
+    with pytest.raises(ConfigurationError) as error:
+        service.configure("2f_85", None)
+
+    assert "restart" in str(error.value).lower()
+    assert configured == []
+    assert len(searches) == 1
+
+
+def test_a_configuration_that_is_not_valid_changes_nothing_and_the_grippers_are_found_again():
+    service, _, configured = configured_service(fail_with=DiscoveryError("Unknown gripper model"))
+    service.list_grippers()
+
+    with pytest.raises(DiscoveryError):
+        service.configure("2f_90", None)
+
+    assert [info.gripper_name for info in service.list_grippers()] == [GRIPPER_NAME]
+    assert configured == []
+
+
+def test_a_service_made_without_a_configurator_cannot_be_configured():
+    with pytest.raises(ConfigurationError):
+        GripperService(lambda: {}).configure("2f_85", None)
+
+
+def test_a_configuration_is_refused_while_the_first_call_is_still_connecting():
+    class Connecting(MockGripperBackend):
+        def __init__(self):
+            super().__init__()
+            self.started, self.release = threading.Event(), threading.Event()
+
+        def read_state(self):
+            self.used = True
+            self.started.set()
+            self.release.wait(5)
+            return super().read_state()
+
+    gripper = Connecting()
+    service, _, configured = configured_service(gripper)
+    first_call = threading.Thread(target=service.get_state, args=(GRIPPER_NAME,))
+    first_call.start()
+    assert gripper.started.wait(5)
+
+    with pytest.raises(ConfigurationError):
+        service.configure("2f_140", "/dev/ttyUSB1")
+    gripper.release.set()
+    first_call.join(5)
+
+    assert configured == []
+
+
+def test_a_configuration_is_accepted_after_a_connection_attempt_that_failed():
+    def refuse():
+        raise DiscoveryError("The port is in use by another program.")
+
+    searches, configured = [], []
+
+    def provider():
+        searches.append(1)
+        return {GRIPPER_NAME: SdkBackend("2f_85", sdk.profile_named("2f_85"), refuse)}
+
+    def configurator(model, port):
+        configured.append((model, port))
+        return GripperConfiguration(model=model, port=port, detail="")
+
+    service = GripperService(provider, configurator)
+    with pytest.raises(DiscoveryError):
+        service.get_state(GRIPPER_NAME)
+
+    service.configure("2f_85", "/dev/ttyUSB1")
+
+    assert configured == [("2f_85", "/dev/ttyUSB1")]
+
+
+def test_a_call_that_was_handed_the_old_gripper_cannot_connect_it_after_a_configuration():
+    backends, attempts = [], []
+
+    def provider():
+        backends.append(SdkBackend("2f_85", sdk.profile_named("2f_85"), lambda: attempts.append(1)))
+        return {GRIPPER_NAME: backends[-1]}
+
+    service = GripperService(provider, lambda model, port: GripperConfiguration(model=model, port=port, detail=""))
+    service.list_grippers()
+
+    service.configure("2f_140", "/dev/ttyUSB1")
+
+    with pytest.raises(ConfigurationError) as error:
+        backends[0].read_state()
+    assert "Repeat the call" in str(error.value)
+    assert attempts == []
+
+
+def test_a_configuration_waits_for_the_connection_being_made_and_is_then_refused():
+    started, release, answers, attempts = threading.Event(), threading.Event(), [], []
+
+    def connect():
+        attempts.append(1)
+        started.set()
+        release.wait(5)
+        return sdk.make_fake_gripper()
+
+    service, _, configured = configured_service(SdkBackend("2f_85", sdk.profile_named("2f_85"), connect))
+    first_call = threading.Thread(target=service.get_health, args=(GRIPPER_NAME,))
+    first_call.start()
+    assert started.wait(5)
+
+    def configure():
+        try:
+            service.configure("2f_140", "/dev/ttyUSB1")
+        except ConfigurationError as error:
+            answers.append(error)
+
+    attempt = threading.Thread(target=configure)
+    attempt.start()
+    release.set()
+    first_call.join(5)
+    attempt.join(5)
+
+    assert len(answers) == 1 and "restart" in str(answers[0]).lower()
+    assert configured == [] and attempts == [1]

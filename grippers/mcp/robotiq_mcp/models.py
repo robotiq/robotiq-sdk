@@ -14,6 +14,12 @@ class GripperInfo(BaseModel):
     max_speed_mm_s: float = Field(description="Fastest speed of each finger, in mm/s; a move naming none runs at it")
 
 
+class GripperConfiguration(BaseModel):
+    model: str
+    port: str | None = Field(description="The USB serial port to use; null when the port is detected automatically")
+    detail: str
+
+
 class GripperState(BaseModel):
     gripper_name: str
     opening_mm: float | None = Field(

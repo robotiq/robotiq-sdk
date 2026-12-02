@@ -10,7 +10,7 @@ from robotiq_mcp import two_finger
 from robotiq_mcp.config import GRIPPER_NAME
 from robotiq_mcp.discovery import discover_grippers
 from robotiq_mcp.errors import DiscoveryError
-from robotiq_mcp.two_finger import MODELS, discover, open_gripper
+from robotiq_mcp.two_finger import MODELS, configure, discover, open_gripper
 
 FTDI = SimpleNamespace(device="/dev/ttyUSB0", vid=0x0403)
 OTHER_FTDI = SimpleNamespace(device="/dev/ttyUSB1", vid=0x0403)
@@ -319,3 +319,60 @@ def test_a_port_named_in_the_environment_does_not_list_the_machine_ports():
 
 def test_the_discovery_errors_are_tool_errors_so_that_their_text_is_never_masked():
     assert issubclass(DiscoveryError, ToolError)
+
+
+def test_configuring_sets_the_model_and_the_port_in_the_environment():
+    environment = {}
+
+    result = configure(environment, "2f_140", "/dev/ttyUSB1")
+
+    assert environment == {"ROBOTIQ_GRIPPER_MODEL": "2f_140", "ROBOTIQ_GRIPPER_PORT": "/dev/ttyUSB1"}
+    assert (result.model, result.port) == ("2f_140", "/dev/ttyUSB1")
+    assert result.detail
+
+
+def test_configuring_without_a_port_leaves_the_port_as_it_is():
+    environment = {"ROBOTIQ_GRIPPER_PORT": "/dev/ttyUSB1"}
+
+    configure(environment, "2f_85", None)
+
+    assert environment == {"ROBOTIQ_GRIPPER_MODEL": "2f_85", "ROBOTIQ_GRIPPER_PORT": "/dev/ttyUSB1"}
+
+
+def test_an_empty_port_goes_back_to_detecting_the_port():
+    environment = {"ROBOTIQ_GRIPPER_PORT": "/dev/ttyUSB1"}
+
+    result = configure(environment, "2f_85", "")
+
+    assert result.port is None
+    assert two_finger.resolve_port(environment, ports(FTDI)) == "/dev/ttyUSB0"
+
+
+def test_configuring_an_unknown_model_changes_nothing_and_lists_the_known_names():
+    environment = {"ROBOTIQ_GRIPPER_MODEL": "2f_85"}
+
+    with pytest.raises(DiscoveryError) as error:
+        configure(environment, "2f_90", "/dev/ttyUSB1")
+
+    assert environment == {"ROBOTIQ_GRIPPER_MODEL": "2f_85"}
+    assert all(name in str(error.value) for name in MODELS)
+
+
+def test_what_was_configured_is_what_discovery_uses():
+    environment = {}
+    configure(environment, "2f_140", None)
+
+    backend = discover(environment, list_ports=ports(FTDI), open_port=opened([]))
+
+    assert backend.model == "2f_140"
+
+
+def test_a_backend_keeps_the_port_it_was_discovered_with_when_the_environment_changes_later():
+    environment = MODEL | {"ROBOTIQ_GRIPPER_PORT": "COM7"}
+    opens = []
+    backend = discover(environment, list_ports=ports(FTDI), open_port=opened(opens))
+
+    environment["ROBOTIQ_GRIPPER_PORT"] = "COM8"
+    backend.health()
+
+    assert opens == ["COM7"]

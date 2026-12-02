@@ -10,8 +10,9 @@ from robotiq_mcp.config import (
     MIN_EFFORT,
     MOTION_TIMEOUT_S,
 )
-from robotiq_mcp.errors import UnknownGripperError
+from robotiq_mcp.errors import ConfigurationError, UnknownGripperError
 from robotiq_mcp.models import (
+    GripperConfiguration,
     GripperHealth,
     GripperInfo,
     GripperMotionResult,
@@ -33,12 +34,34 @@ NO_FAULT = (
 )
 
 
+NOT_CONFIGURABLE = "This server cannot be configured from a conversation."
+ALREADY_IN_USE = (
+    "The gripper has already been used, so its model and port cannot change now: nothing was changed. Restart the "
+    "server (reconnect it from the client's MCP settings, or restart the client) and configure it before its "
+    "first use."
+)
+
+
 class GripperService:
-    def __init__(self, find_backends: Callable[[], Mapping[str, GripperBackend]]) -> None:
+    def __init__(
+        self,
+        find_backends: Callable[[], Mapping[str, GripperBackend]],
+        configure: Callable[[str, str | None], GripperConfiguration] | None = None,
+    ) -> None:
         self._find_backends = find_backends
+        self._configure = configure
         self._backends: dict[str, GripperBackend] | None = None
         self._command_locks: dict[str, threading.Lock] = {}
         self._search_lock = threading.Lock()
+
+    def configure(self, model: str, port: str | None) -> GripperConfiguration:
+        if self._configure is None:
+            raise ConfigurationError(NOT_CONFIGURABLE)
+        with self._search_lock:
+            if not all(backend.retire() for backend in (self._backends or {}).values()):
+                raise ConfigurationError(ALREADY_IN_USE)
+            self._backends = None
+            return self._configure(model, port)
 
     def list_grippers(self) -> list[GripperInfo]:
         infos = []

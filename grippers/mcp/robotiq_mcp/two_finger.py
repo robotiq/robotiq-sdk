@@ -1,12 +1,13 @@
 import re
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
 
 import robotiq_grippers as sdk
 from serial.tools.list_ports import comports
 from serial.tools.list_ports_common import ListPortInfo
 
 from robotiq_mcp.errors import DiscoveryError
+from robotiq_mcp.models import GripperConfiguration
 from robotiq_mcp.sdk_backend import SdkBackend
 
 MODEL_VARIABLE = "ROBOTIQ_GRIPPER_MODEL"
@@ -44,12 +45,22 @@ PERMISSION_DENIED_LINUX = (
     "uucp on some distributions; see ls -l {port}), for example sudo usermod -aG dialout $USER, then log out "
     "and back in."
 )
+CONFIGURED = "Nothing was sent to the gripper. The values apply to the next tool call that needs it."
 EXCEPTION_PREFIX = re.compile(r"\b(?:Driver|SerialIO)Exception: ")
 OPEN_FAILED = "Could not open {port}: {message}"
 NO_ANSWER = (
     "{port} opened but no gripper answered. Check that the gripper is powered and plugged in, and that no "
     "other program (another MCP server, a Robotiq tool, a serial terminal) is using the port. ({message})"
 )
+
+
+def configure(environment: MutableMapping[str, str], model: str, port: str | None) -> GripperConfiguration:
+    if sdk.profile_named(model) is None:
+        raise DiscoveryError(UNKNOWN_MODEL.format(model=model))
+    environment[MODEL_VARIABLE] = model
+    if port is not None:
+        environment[PORT_VARIABLE] = port
+    return GripperConfiguration(model=model, port=environment.get(PORT_VARIABLE) or None, detail=CONFIGURED)
 
 
 def discover(
@@ -66,7 +77,8 @@ def discover(
         raise DiscoveryError(UNKNOWN_MODEL.format(model=model))
     open_it = open_port or open_gripper
     find_ports = list_ports or comports
-    return SdkBackend(model, profile, lambda: open_it(resolve_port(environment, find_ports)))
+    snapshot = dict(environment)
+    return SdkBackend(model, profile, lambda: open_it(resolve_port(snapshot, find_ports)))
 
 
 def resolve_port(environment: Mapping[str, str], list_ports: Callable[[], Sequence[ListPortInfo]]) -> str:
