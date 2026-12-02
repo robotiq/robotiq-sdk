@@ -11,6 +11,7 @@
   "keywords": ["robotiq", "gripper", "robotics", "2f-85", "2f-140"],
   "icon": "./assets/robotiq-logo.png",
   "supportUrl": "https://github.com/robotiq/robotiq-sdk/issues",
+  "privacyPolicyUrl": "https://github.com/robotiq/robotiq-sdk/blob/main/claude-plugin/PRIVACY.md",
   "network": {
     "hosts": [
       "pypi.org",
