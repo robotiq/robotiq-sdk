@@ -1,33 +1,7 @@
 #!/usr/bin/env python3
 """Fail if a public function of the C++ SDK has neither a Python binding nor a reason.
 
-Lists the public functions of every header under Robotiq/ except detail/, plus the
-detail headers named in BOUND_DETAIL_HEADERS, which the bindings bind for the control
-functions, and checks each one against the binding sources in src/. A function is
-identified by its class and its name: `Class::name`, `Class::Class` for a constructor,
-the bare name for a free function.
-
-* bound: its snake_case name (a class name stays as it is) is the name of a
-  `.def`, `.def_rw`, `.def_ro`, `.def_prop_rw`, `.def_prop_ro` or `.def_static` in
-  the `nb::class_<Class>`, `nb::enum_<Class>` or `nb::exception<Class>` statement of a
-  src/*.cpp file, or, for a free function, of an `m.def` or of a call
-  `helper(m, "name", ...)` of a helper listed in BINDING_HELPERS; a constructor is bound by
-  `.def(nb::init...)`, by a `.def("__init__"...)` or by `nb::exception<Class>` (comments
-  and argument names do not count). A `.def` chained onto none of these and not called on
-  `m` is reported, because the check cannot tell what it binds;
-* or listed in not_exposed.txt: one C++ function per line (`Class::name`, or the
-  bare name of a free function), `#` starts a comment.
-
-An entry of not_exposed.txt that names no public function, or names one that is bound,
-is also a failure, so an entry cannot outlive the reason it was written. Names are
-compared, signatures are not: an overload that is not bound is not seen.
-
-The enumerators of every C++ enum that has a binding must also be the members of
-the bound enum (`None` becomes `None_`; `ReservedN` members stand for codes the
-header does not name), and each member must be bound to the enumerator of its own
-name.
-
-    python3 tools/check_parity.py
+What the check reads, what counts as bound and what it does not check: tools/README.md.
 """
 import argparse
 import keyword

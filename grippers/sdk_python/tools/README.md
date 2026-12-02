@@ -2,18 +2,19 @@
 
 Two checks keep the Python package in step with the SDK. Both use only the
 standard library, so CI runs them with the runner's `python3`, each after its
-own tests (job `python-bindings` in `.github/workflows/grippers.yml`). From
-`grippers/`:
+own tests (job `python-bindings` in `.github/workflows/grippers.yml`, which
+runs from `grippers/`). From the repository root, as in `../README.md`:
 
 ```sh
-python3 sdk_python/tools/test_check_parity.py
-python3 sdk_python/tools/check_parity.py
-python3 sdk_python/tools/test_check_wheel.py
-python3 sdk_python/tools/check_wheel.py dist/*.whl
+python3 grippers/sdk_python/tools/test_check_parity.py
+python3 grippers/sdk_python/tools/check_parity.py
+python3 grippers/sdk_python/tools/test_check_wheel.py
+python3 grippers/sdk_python/tools/check_wheel.py dist/*.whl
 ```
 
-`dist/` comes from `python -m build --outdir dist ./sdk_python`. Building the
-wheel, running pytest and regenerating the stubs are in `../README.md`.
+`dist/` comes from `python -m build --outdir dist ./grippers/sdk_python`.
+Building the wheel, running pytest and regenerating the stubs are in
+`../README.md`.
 
 ## check_parity.py
 
@@ -27,12 +28,13 @@ replaces them. A header added anywhere outside `detail/` is read without
 touching the tool.
 
 **What a function is.** `Class::name` for a member, `Class::Class` for a
-constructor, the bare name for a free function. It is bound when a `.def` of
-its snake_case name sits in the `nb::class_<Class>` statement, or in an `m.def`
-for a free function; a constructor is bound by `nb::init`, a `"__init__"` def or
-`nb::exception<Class>`. A call `helper(m, "name", ...)` of a helper listed in
-`BINDING_HELPERS` counts like `m.def("name", ...)`: that is how the motion
-options are written once. A `raw` bound on another class does not bind
+constructor, the bare name for a free function. It is bound when a `.def`,
+`.def_rw`, `.def_ro`, `.def_prop_rw`, `.def_prop_ro` or `.def_static` of its
+snake_case name sits in the `nb::class_<Class>` statement, or in an `m.def` for
+a free function; a constructor is bound by `nb::init`, a `"__init__"` def or
+`nb::exception<Class>`. Comments and argument names do not count. A call
+`helper(m, "name", ...)` of a helper listed in `BINDING_HELPERS` counts like
+`m.def("name", ...)`: that is how the motion options are written once. A `raw` bound on another class does not bind
 `FaultStatus::raw`. A class or an enum is found where its statement starts,
 either `nb::class_<T>(...)` or `auto name = nb::class_<T>(...)` (and likewise
 `nb::enum_<T>`, `nb::exception<T>`, or the `nanobind::` spelling). A `.def` the
@@ -51,9 +53,13 @@ A preprocessor conditional (`#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`,
 cannot tell which branch is compiled; the other preprocessor lines are skipped.
 
 **What it does not check.** Signatures: an overload that is not bound is not
-seen. Data members: only functions are required. The other direction: nothing
-says a binding has a C++ counterpart. Which files CMake compiles: every
-`src/*.cpp` is read as text.
+seen. Which function a binding calls: a function is matched by the Python name
+of the binding, not by the C++ function it binds, so
+`.def("activated", &GripperStatusFlags::goToEnabled)` and
+`defMotion(m, "open", &detail::close, ...)` pass; only an enum member is paired
+with its enumerator. Data members: only functions are required. The other
+direction: nothing says a binding has a C++ counterpart. Which files CMake
+compiles: every `src/*.cpp` is read as text.
 
 ### not_exposed.txt
 
