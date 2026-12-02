@@ -41,13 +41,7 @@ TEST_F(TestWaitForExchange, a_wait_for_a_count_returns_an_exchange_that_reached_
    ASSERT_TRUE(before.has_value());
    ASSERT_EQ(before->status.faultStatus.gripperFault(), GripperFault::None);
 
-   fakeServer.model.setFault(GripperFault::Overcurrent);
-   ASSERT_TRUE(Robotiq::waitFor(
-      gripper,
-      [](const StampedExchange& exchange) {
-         return exchange.status.faultStatus.gripperFault() == GripperFault::Overcurrent;
-      },
-      kWait));
+   latchFaultAndWait(fakeServer, gripper, GripperFault::Overcurrent);
 
    // Asking for one past the count acted on returns the exchange that carries it.
    const std::optional<StampedExchange> after = gripper.waitForExchangeCount(before->metadata.exchangeCount + 1, kWait);

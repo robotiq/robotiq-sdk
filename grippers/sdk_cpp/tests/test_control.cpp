@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -22,8 +23,10 @@
 #include <Robotiq/gripper/platform.hpp>
 #include <Robotiq/gripper/stamped_exchange.hpp>
 #include <Robotiq/gripper/status.hpp>
+#include <Robotiq/gripper/units.hpp>
 #include <Robotiq/gripper/wait.hpp>
 
+#include "fake/gripper_serial.hpp"
 #include "fake/status_writer.hpp"
 #include "fake_gripper_fixture.hpp"
 #include "gripper_test_helpers.hpp"
@@ -70,6 +73,90 @@ std::chrono::steady_clock::duration durationOf(Motion motion)
    motion();
    return std::chrono::steady_clock::now() - start;
 }
+
+class LeftoverStopRegisterModel : public InstrumentedRegisterModel
+{
+public:
+   std::atomic<int> motionsStarted{0};
+   std::atomic<int> lastMotionForce{-1};
+
+protected:
+   GripperStatus processCommand(const GripperCommand& command, const GripperStatus& currentStatus) override
+   {
+      const GripperStatus modelled = InstrumentedRegisterModel::processCommand(command, currentStatus);
+      const bool isStartingMotion = isNewMotion(command);
+      _previousGoTo = command.action.get(ActionRequestBit::GoTo);
+      _previousRequest = command.positionRequest;
+      if(!modelled.gripperStatus.goToEnabled())
+      {
+         return modelled;
+      }
+
+      const GripperStatus moving = movingStatus(modelled, currentStatus);
+      if(isStartingMotion)
+      {
+         beginMotion(command, modelled);
+         return moving;
+      }
+      return nextStatusOfMotion(moving);
+   }
+
+private:
+   static constexpr int kMovingStatusesPerMotion = 2;
+   static constexpr int kForceUnitsPerRegisterOfSqueeze = 64;
+
+   [[nodiscard]] bool isNewMotion(const GripperCommand& command) const
+   {
+      return command.action.get(ActionRequestBit::GoTo)
+          && (!_previousGoTo || command.positionRequest != _previousRequest);
+   }
+
+   static GripperStatus movingStatus(const GripperStatus& modelled, const GripperStatus& currentStatus)
+   {
+      GripperStatus moving = modelled;
+      fake::setObjectDetection(moving, ObjectDetection::Moving);
+      moving.position = currentStatus.position;
+      return moving;
+   }
+
+   void beginMotion(const GripperCommand& command, const GripperStatus& modelled)
+   {
+      motionsStarted.fetch_add(1);
+      lastMotionForce.store(command.force);
+      _stopped = modelled;
+      if(_stopped.gripperStatus.objectDetection() == ObjectDetection::DetectedWhileClosing)
+      {
+         _stopped.position = static_cast<uint8_t>(_stopped.position + command.force / kForceUnitsPerRegisterOfSqueeze);
+      }
+      _movingStatusesLeft = kMovingStatusesPerMotion;
+   }
+
+   GripperStatus nextStatusOfMotion(const GripperStatus& moving)
+   {
+      if(_movingStatusesLeft > 0)
+      {
+         --_movingStatusesLeft;
+         return moving;
+      }
+      return _stopped;
+   }
+
+   bool _previousGoTo = false;
+   uint8_t _previousRequest = 0;
+   int _movingStatusesLeft = 0;
+   GripperStatus _stopped{};
+};
+
+struct LeftoverStopFakeGripperServer
+{
+   LeftoverStopFakeGripperServer()
+      : server(model, kSlaveAddress)
+   {
+   }
+
+   LeftoverStopRegisterModel model;
+   GripperServer server;
+};
 } // namespace
 
 class TestControl : public ::testing::Test
@@ -81,14 +168,7 @@ protected:
       activate(gripper);
    }
 
-   void latchFault(GripperFault fault)
-   {
-      fakeServer.model.setFault(fault);
-      ASSERT_TRUE(waitFor(
-         gripper,
-         [fault](const StampedExchange& exchange) { return exchange.status.faultStatus.gripperFault() == fault; },
-         kWait));
-   }
+   void latchFault(GripperFault fault) { Robotiq::test::latchFaultAndWait(fakeServer, gripper, fault); }
 
    InstrumentedFakeGripperServer fakeServer;
    Gripper gripper;
@@ -133,15 +213,49 @@ TEST_F(TestControl, move_to_stops_on_an_obstacle_while_opening)
    EXPECT_EQ(result.finalStatus.gripperStatus.objectDetection(), ObjectDetection::DetectedWhileOpening);
 }
 
-TEST_F(TestControl, move_to_again_on_a_held_object_reports_the_same_stop)
+class TestControlLeftoverStop : public ::testing::Test
 {
-   fakeServer.model.setObjectAt(kObjectRegister);
+protected:
+   TestControlLeftoverStop()
+      : gripper(std::make_unique<fake::GripperSerial>(fakeServer.server),
+                kSlaveAddress,
+                kFastPeriod,
+                makeDefaultPlatform(),
+                std::make_shared<NullLogger>())
+   {
+      activate(gripper);
+      fakeServer.model.setObjectAt(kObjectRegister);
+   }
+
+   LeftoverStopFakeGripperServer fakeServer;
+   Gripper gripper;
+};
+
+TEST_F(TestControlLeftoverStop, move_to_again_on_a_held_object_restarts_the_motion_with_the_new_effort)
+{
+   const MotionResult first = close(gripper, k2F85, kSpeed, kEffort);
+   ASSERT_EQ(first.outcome, MotionOutcome::StoppedOnObject);
+   ASSERT_EQ(fakeServer.model.motionsStarted.load(), 1);
+   ASSERT_EQ(fakeServer.model.lastMotionForce.load(), kEffortRegister);
+
+   const MotionResult second = close(gripper, k2F85, kSpeed, kFullEffort);
+
+   EXPECT_EQ(second.outcome, MotionOutcome::StoppedOnObject);
+   EXPECT_EQ(fakeServer.model.motionsStarted.load(), 2);
+   EXPECT_EQ(fakeServer.model.lastMotionForce.load(), kMaxRegister);
+   EXPECT_GT(second.finalStatus.position, first.finalStatus.position);
+   const GripperCommand sent = gripper.getCommand();
+   EXPECT_TRUE(sent.action.get(ActionRequestBit::GoTo));
+   EXPECT_EQ(sent.force, kMaxRegister);
+}
+
+TEST_F(TestControlLeftoverStop, a_restart_that_times_out_during_the_release_puts_the_new_command_back_in_force)
+{
    ASSERT_EQ(close(gripper, k2F85, kSpeed, kEffort).outcome, MotionOutcome::StoppedOnObject);
 
-   const MotionResult result = close(gripper, k2F85, kSpeed, kFullEffort);
+   const MotionResult second = close(gripper, k2F85, kSpeed, kFullEffort, 0ms);
 
-   EXPECT_EQ(result.outcome, MotionOutcome::StoppedOnObject);
-   EXPECT_EQ(result.finalStatus.position, kObjectRegister);
+   EXPECT_EQ(second.outcome, MotionOutcome::TimedOut);
    const GripperCommand sent = gripper.getCommand();
    EXPECT_TRUE(sent.action.get(ActionRequestBit::GoTo));
    EXPECT_EQ(sent.force, kMaxRegister);
@@ -346,6 +460,28 @@ TEST_F(TestControl, get_health_asks_for_recovery_on_a_major_fault)
    EXPECT_TRUE(health.needsRecover);
 }
 
+TEST_F(TestControl, a_major_controller_fault_blocks_move_to_but_does_not_ask_for_recovery)
+{
+   GripperStatus stopped = gripper.getStatus();
+   fake::setControllerFault(stopped, ControllerFault::EmergencyStop);
+   fakeServer.model.pinStatus(stopped);
+   ASSERT_TRUE(waitFor(
+      gripper,
+      [](const StampedExchange& exchange) {
+         return exchange.status.faultStatus.controllerFault() == ControllerFault::EmergencyStop;
+      },
+      kWait));
+   const GripperCommand before = gripper.getCommand();
+
+   const Health health = getHealth(gripper);
+
+   EXPECT_TRUE(health.active);
+   EXPECT_EQ(health.fault.controllerFault(), ControllerFault::EmergencyStop);
+   EXPECT_FALSE(health.needsRecover);
+   EXPECT_EQ(moveTo(gripper, kOpening, k2F85, kSpeed, kEffort, kDefaultMotionTimeout).outcome, MotionOutcome::NotReady);
+   EXPECT_EQ(gripper.getCommand(), before);
+}
+
 TEST_F(TestControl, get_health_does_not_ask_for_recovery_after_a_communication_gap)
 {
    latchFault(GripperFault::NoCommunication);
@@ -384,16 +520,30 @@ TEST(TestControlHealth, a_gripper_never_activated_is_not_active)
    EXPECT_FALSE(health.needsRecover);
 }
 
-TEST(TestControlMotion, move_to_does_not_activate_a_gripper_that_is_not)
+TEST(TestControlMotion, move_to_on_an_inactive_gripper_is_not_ready_and_sends_nothing)
 {
    InstrumentedFakeGripperServer fakeServer;
    Gripper gripper = makeGripper(fakeServer, kFastPeriod);
+   const GripperCommand before = gripper.getCommand();
 
-   const MotionResult result = moveTo(gripper, kOpening, k2F85, kSpeed, kEffort, kShortTimeout);
+   const MotionResult result = moveTo(gripper, kOpening, k2F85, kSpeed, kEffort, kDefaultMotionTimeout);
 
-   EXPECT_EQ(result.outcome, MotionOutcome::TimedOut);
+   EXPECT_EQ(result.outcome, MotionOutcome::NotReady);
+   EXPECT_EQ(gripper.getCommand(), before);
    EXPECT_FALSE(gripper.getCommand().action.get(ActionRequestBit::Activate));
    EXPECT_FALSE(getHealth(gripper).active);
+}
+
+TEST_F(TestControl, move_to_does_not_move_a_gripper_with_a_major_fault)
+{
+   latchFault(GripperFault::Overcurrent);
+   const GripperCommand before = gripper.getCommand();
+
+   const MotionResult result = moveTo(gripper, kOpening, k2F85, kSpeed, kEffort, kDefaultMotionTimeout);
+
+   EXPECT_EQ(result.outcome, MotionOutcome::NotReady);
+   EXPECT_EQ(result.finalStatus.faultStatus.gripperFault(), GripperFault::Overcurrent);
+   EXPECT_EQ(gripper.getCommand(), before);
 }
 
 TEST(TestControlHealth, a_dead_link_is_not_reachable)
@@ -402,6 +552,47 @@ TEST(TestControlHealth, a_dead_link_is_not_reachable)
    const auto gripper = makeStalledGripper(fakeServer);
 
    EXPECT_FALSE(getHealth(*gripper).reachable);
+}
+
+namespace {
+State stateAfterMoveAndOvercurrentLatch(InstrumentedFakeGripperServer& fakeServer, Gripper& gripper)
+{
+   EXPECT_EQ(moveTo(gripper, kOpening, k2F85, kSpeed, kEffort).outcome, MotionOutcome::Reached);
+   latchFaultAndWait(fakeServer, gripper, GripperFault::Overcurrent);
+   return getState(gripper, k2F85);
+}
+} // namespace
+
+TEST(TestControlHealth, get_state_and_get_health_report_the_last_status_on_a_dead_link)
+{
+   InstrumentedFakeGripperServer fakeServer;
+   State stateBeforeLinkFails{};
+   const auto gripper = makeStalledGripper(fakeServer, [&](Gripper& live) {
+      activate(live);
+      stateBeforeLinkFails = stateAfterMoveAndOvercurrentLatch(fakeServer, live);
+   });
+
+   const Health health = getHealth(*gripper);
+   const State stateOnDeadLink = getState(*gripper, k2F85);
+
+   EXPECT_FALSE(health.reachable);
+   EXPECT_TRUE(health.active);
+   EXPECT_EQ(health.fault.gripperFault(), GripperFault::Overcurrent);
+   EXPECT_TRUE(health.needsRecover);
+   EXPECT_EQ(stateOnDeadLink.openingMetres, stateBeforeLinkFails.openingMetres);
+   EXPECT_EQ(stateOnDeadLink.objectDetection, stateBeforeLinkFails.objectDetection);
+}
+
+TEST(TestControlMotion, move_to_does_not_move_a_gripper_whose_link_is_dead)
+{
+   InstrumentedFakeGripperServer fakeServer;
+   const auto gripper = makeStalledGripper(fakeServer, [](Gripper& live) { activate(live); });
+   const GripperCommand before = gripper->getCommand();
+
+   const MotionResult result = moveTo(*gripper, kOpening, k2F85, kSpeed, kEffort, kDefaultMotionTimeout);
+
+   EXPECT_EQ(result.outcome, MotionOutcome::NotReady);
+   EXPECT_EQ(gripper->getCommand(), before);
 }
 
 TEST_F(TestControl, recover_from_fault_clears_the_fault_get_health_reported)
@@ -424,6 +615,7 @@ TEST(TestControlNames, motion_outcome_names_are_usable_at_compile_time)
    static_assert(toString(MotionOutcome::StoppedOnObject) == "StoppedOnObject");
    static_assert(toString(MotionOutcome::TimedOut) == "TimedOut");
    static_assert(toString(MotionOutcome::NotSent) == "NotSent");
+   static_assert(toString(MotionOutcome::NotReady) == "NotReady");
    static_assert(toString(static_cast<MotionOutcome>(0x7F)) == "Unrecognized");
 }
 

@@ -108,14 +108,28 @@ def test_an_opening_outside_the_range_is_clamped_and_reports_reached(gripper, pr
     assert rg.get_state(gripper, profile).opening_metres == pytest.approx(profile.max_opening, abs=0.003)
 
 
-def test_a_motion_on_an_inactive_gripper_times_out_and_releases_the_gil(idle_gripper, profile, options, motion, ticks_during):
+def test_a_motion_on_an_inactive_gripper_is_not_ready(idle_gripper, profile, options, motion):
+    result = motion(idle_gripper, profile, timeout=datetime.timedelta(seconds=5), **options)
+    assert result.outcome == rg.MotionOutcome.NotReady
+    assert not rg.get_health(idle_gripper).active
+
+
+SLOW_LINK_HZ = 2.0
+ACTIVATION_TIMEOUT_S = 30
+MIN_BLOCKED_S = 0.5
+MIN_OTHER_THREAD_TICKS = 3
+
+
+def test_a_motion_releases_the_gil_while_it_blocks(profile, options, motion, ticks_during):
+    config = rg.ConnectionConfig()
+    config.connection_frequency = SLOW_LINK_HZ
+    slow_gripper = rg.make_fake_gripper(config)
+    rg.activate(slow_gripper, datetime.timedelta(seconds=ACTIVATION_TIMEOUT_S))
     result = []
-    ticks, elapsed = ticks_during(
-        lambda: result.append(motion(idle_gripper, profile, timeout=datetime.timedelta(milliseconds=300), **options))
-    )
-    assert result[0].outcome == rg.MotionOutcome.TimedOut
-    assert elapsed > 0.25
-    assert ticks >= 3, "another thread starved while the motion blocked"
+    ticks, elapsed = ticks_during(lambda: result.append(motion(slow_gripper, profile, **options)))
+    assert result[0].outcome == rg.MotionOutcome.Reached
+    assert elapsed > MIN_BLOCKED_S
+    assert ticks >= MIN_OTHER_THREAD_TICKS, "another thread starved while the motion blocked"
 
 
 @pytest.mark.parametrize("timeout", [datetime.timedelta(0), datetime.timedelta(seconds=-1)], ids=["zero", "negative"])
@@ -137,11 +151,11 @@ HANDSHAKES = {
 @pytest.mark.parametrize("handshake", HANDSHAKES.values(), ids=HANDSHAKES.keys())
 def test_a_blocking_handshake_releases_the_gil(handshake, ticks_during):
     config = rg.ConnectionConfig()
-    config.connection_frequency = 2.0
+    config.connection_frequency = SLOW_LINK_HZ
     gripper = rg.make_fake_gripper(config)
-    ticks, elapsed = ticks_during(lambda: handshake(gripper, datetime.timedelta(seconds=30)))
-    assert elapsed > 0.5
-    assert ticks >= 3, "another thread starved while the handshake blocked"
+    ticks, elapsed = ticks_during(lambda: handshake(gripper, datetime.timedelta(seconds=ACTIVATION_TIMEOUT_S)))
+    assert elapsed > MIN_BLOCKED_S
+    assert ticks >= MIN_OTHER_THREAD_TICKS, "another thread starved while the handshake blocked"
 
 
 def test_results_are_read_only(gripper, profile, options):

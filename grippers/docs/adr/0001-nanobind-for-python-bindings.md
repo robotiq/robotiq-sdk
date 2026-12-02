@@ -82,10 +82,13 @@ with one `pip install` on Linux, Windows and macOS.
   AI model's output.
 - **`TimedOut` means the call stopped waiting, not that the motion was cancelled.**
   The request stays in force: the fingers may still move afterwards, for example
-  when a lost link comes back, and another command replaces it; nothing moves
-  when the request never reached an inactive gripper. A timeout of zero or less
-  still sends the request and returns `TimedOut` at once, so the fingers move
-  although the call reports a timeout, and the SDK has no stop call.
+  when a lost link comes back, and another command replaces it. A timeout of
+  zero or less still sends the request and returns `TimedOut` at once, so the
+  fingers move although the call reports a timeout, and the SDK has no stop
+  call.
+- **`NotReady` means nothing was sent.** The link is not operational, the
+  activation is not complete, or a major gripper or controller fault is latched;
+  `get_health` tells which.
 - **The SDK exceptions become Python exceptions**: `DriverException` and
   `SerialIOException`, both under a common `GripperError`.
 - **Every fault code has a member.** nanobind raises `ValueError` for an enum

@@ -8,10 +8,12 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
 #include <Robotiq/gripper.hpp>
+#include <Robotiq/gripper/fault_status.hpp>
 #include <Robotiq/gripper/platform.hpp>
 
 #include "fake_gripper_fixture.hpp"
@@ -48,6 +50,11 @@ public:
 
 //! A gripper whose link has already failed for good: no exchange will ever
 //! complete again, so nothing but the stop can end a wait on it.
-std::unique_ptr<Gripper> makeStalledGripper(InstrumentedFakeGripperServer& fakeServer);
+//! \param beforeLinkFails Called with the live gripper before its link is cut, to bring it to the state the test needs.
+std::unique_ptr<Gripper> makeStalledGripper(InstrumentedFakeGripperServer& fakeServer,
+                                            const std::function<void(Gripper&)>& beforeLinkFails = {});
+
+//! Sets \p fault on the fake and waits until an exchange shows it.
+void latchFaultAndWait(InstrumentedFakeGripperServer& fakeServer, Gripper& gripper, GripperFault fault);
 
 } // namespace Robotiq::test

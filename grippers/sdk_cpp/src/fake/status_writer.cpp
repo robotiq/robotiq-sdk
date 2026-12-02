@@ -71,6 +71,14 @@ void setGripperFault(GripperStatus& status, GripperFault fault)
    bits = withField(bits, rm::kGripperFaultMask, static_cast<uint8_t>(fault));
 }
 
+void setControllerFault(GripperStatus& status, ControllerFault fault)
+{
+   uint8_t& bits = status.data()[kFaultByte];
+   bits = withField(bits,
+                    rm::kControllerFaultMask,
+                    static_cast<uint8_t>(static_cast<uint8_t>(fault) << rm::kControllerFaultShift));
+}
+
 void setStatusFlagsByte(GripperStatus& status, uint8_t byte)
 {
    status.data()[kStatusFlagsByte] = byte;

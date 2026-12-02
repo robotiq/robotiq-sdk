@@ -31,6 +31,8 @@ void setObjectDetection(GripperStatus& status, ObjectDetection detection);
 
 void setGripperFault(GripperStatus& status, GripperFault fault);
 
+void setControllerFault(GripperStatus& status, ControllerFault fault);
+
 void setStatusFlagsByte(GripperStatus& status, uint8_t byte);
 void setFaultStatusByte(GripperStatus& status, uint8_t byte);
 } // namespace Robotiq::fake
