@@ -9,6 +9,8 @@
 
 #include <Robotiq/detail/motion_outcome.hpp>
 #include <Robotiq/gripper/command.hpp>
+#include <Robotiq/gripper/connection_state.hpp>
+#include <Robotiq/gripper/fault_status.hpp>
 #include <Robotiq/gripper/stamped_exchange.hpp>
 #include <Robotiq/gripper/status.hpp>
 
@@ -52,10 +54,20 @@ StampedExchange exchangeAt(std::chrono::milliseconds offset,
    return exchange;
 }
 
+StampedExchange idleExchange()
+{
+   StampedExchange exchange = exchangeAt(0ms, ObjectDetection::AtRequestedPosition, kOtherRequest);
+   fake::setActivationState(exchange.status, ActivationState::Complete);
+   return exchange;
+}
+
 class TestMotionTracker : public ::testing::Test
 {
 protected:
-   MotionTracker::Step begin(MotionTracker& tracker) { return tracker.start(); }
+   MotionTracker::Step begin(MotionTracker& tracker)
+   {
+      return tracker.start(idleExchange(), ConnectionState::Operational);
+   }
 
    static void expectWait(const MotionTracker::Step& step) { EXPECT_EQ(step.kind, Kind::Wait); }
 
@@ -80,6 +92,76 @@ TEST_F(TestMotionTracker, start_sends_the_command)
 
    EXPECT_EQ(step.kind, Kind::Send);
    EXPECT_EQ(step.command, moveCommand());
+}
+
+TEST_F(TestMotionTracker, a_link_that_is_not_operational_is_not_ready)
+{
+   for(const ConnectionState state :
+       {ConnectionState::Disconnected, ConnectionState::Connecting, ConnectionState::Faulted})
+   {
+      MotionTracker tracker = makeTracker();
+
+      expectDone(tracker.start(idleExchange(), state), MotionOutcome::NotReady);
+   }
+}
+
+TEST_F(TestMotionTracker, an_activation_that_is_not_complete_is_not_ready)
+{
+   for(const ActivationState state : {ActivationState::Reset, ActivationState::InProgress, ActivationState::Reserved})
+   {
+      MotionTracker tracker = makeTracker();
+      StampedExchange latest = idleExchange();
+      fake::setActivationState(latest.status, state);
+
+      expectDone(tracker.start(latest, ConnectionState::Operational), MotionOutcome::NotReady);
+   }
+}
+
+TEST_F(TestMotionTracker, a_major_gripper_fault_is_not_ready)
+{
+   MotionTracker tracker = makeTracker();
+   StampedExchange latest = idleExchange();
+   fake::setGripperFault(latest.status, GripperFault::Overcurrent);
+
+   expectDone(tracker.start(latest, ConnectionState::Operational), MotionOutcome::NotReady);
+}
+
+TEST_F(TestMotionTracker, a_major_controller_fault_is_not_ready)
+{
+   MotionTracker tracker = makeTracker();
+   StampedExchange latest = idleExchange();
+   fake::setControllerFault(latest.status, ControllerFault::EmergencyStop);
+
+   expectDone(tracker.start(latest, ConnectionState::Operational), MotionOutcome::NotReady);
+}
+
+TEST_F(TestMotionTracker, a_minor_fault_does_not_block_the_motion)
+{
+   MotionTracker tracker = makeTracker();
+   StampedExchange latest = idleExchange();
+   fake::setGripperFault(latest.status, GripperFault::NoCommunication);
+
+   EXPECT_EQ(tracker.start(latest, ConnectionState::Operational).kind, Kind::Send);
+}
+
+TEST_F(TestMotionTracker, a_controller_fault_that_is_not_major_does_not_block_the_motion)
+{
+   for(const ControllerFault fault : {ControllerFault::CommunicationNotReady, ControllerFault::Supply24VNotDetected})
+   {
+      SCOPED_TRACE(static_cast<int>(fault));
+      MotionTracker tracker = makeTracker();
+      StampedExchange latest = idleExchange();
+      fake::setControllerFault(latest.status, fault);
+
+      EXPECT_EQ(tracker.start(latest, ConnectionState::Operational).kind, Kind::Send);
+   }
+}
+
+TEST_F(TestMotionTracker, a_ready_gripper_is_sent_the_command)
+{
+   MotionTracker tracker = makeTracker();
+
+   EXPECT_EQ(tracker.start(idleExchange(), ConnectionState::Operational).kind, Kind::Send);
 }
 
 TEST_F(TestMotionTracker, a_motion_that_stops_at_the_request_is_reached)

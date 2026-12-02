@@ -8,6 +8,8 @@
 
 #include <Robotiq/detail/motion_outcome.hpp>
 #include <Robotiq/gripper/command.hpp>
+#include <Robotiq/gripper/connection_state.hpp>
+#include <Robotiq/gripper/fault_status.hpp>
 #include <Robotiq/gripper/stamped_exchange.hpp>
 #include <Robotiq/gripper/status.hpp>
 
@@ -19,6 +21,19 @@ MotionTracker::Step stoppedStep(const GripperStatus& status)
    return MotionTracker::Step::done(hasStoppedAtRequest ? MotionOutcome::Reached : MotionOutcome::StoppedOnObject);
 }
 } // namespace
+
+bool Readiness::canMove() const
+{
+   return reachable && active && !majorGripperFault && !majorControllerFault;
+}
+
+Readiness readinessOf(const GripperStatus& status, ConnectionState connectionState)
+{
+   return {connectionState == ConnectionState::Operational,
+           status.gripperStatus.activationState() == ActivationState::Complete,
+           severity(status.faultStatus.gripperFault()) == FaultSeverity::Major,
+           severity(status.faultStatus.controllerFault()) == FaultSeverity::Major};
+}
 
 MotionTracker::Step MotionTracker::Step::send(const GripperCommand& command)
 {
@@ -42,8 +57,15 @@ MotionTracker::MotionTracker(const GripperCommand& command, std::chrono::steady_
 {
 }
 
-MotionTracker::Step MotionTracker::start()
+MotionTracker::Step MotionTracker::start(const StampedExchange& latest, ConnectionState connectionState)
 {
+   const GripperStatus& status = latest.status;
+   const bool isReady = readinessOf(status, connectionState).canMove();
+   if(!isReady)
+   {
+      return Step::done(MotionOutcome::NotReady);
+   }
+
    return Step::send(_lastSent);
 }
 

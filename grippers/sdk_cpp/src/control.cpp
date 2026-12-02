@@ -61,9 +61,10 @@ MotionResult moveTo(Gripper& gripper,
 
    const auto deadline = deadlineAfter(timeout);
    MotionTracker tracker(*command, deadline);
-   MotionTracker::Step step = tracker.start();
-   uint64_t lastExchangeCount = gripper.getMostRecentStampedExchange().metadata.exchangeCount;
-   GripperStatus status = gripper.getStatus();
+   const StampedExchange latest = gripper.getMostRecentStampedExchange();
+   MotionTracker::Step step = tracker.start(latest, gripper.connectionState());
+   uint64_t lastExchangeCount = latest.metadata.exchangeCount;
+   GripperStatus status = latest.status;
    while(step.kind != MotionTracker::Step::Kind::Done)
    {
       if(step.kind == MotionTracker::Step::Kind::Send)
@@ -115,10 +116,8 @@ State getState(const Gripper& gripper, const DeviceProfile& profile)
 Health getHealth(const Gripper& gripper)
 {
    const GripperStatus status = gripper.getStatus();
-   const bool isReachable = gripper.connectionState() == ConnectionState::Operational;
-   const bool isActive = status.gripperStatus.activationState() == ActivationState::Complete;
-   const bool hasMajorFault = severity(status.faultStatus.gripperFault()) == FaultSeverity::Major;
-   return {isReachable, isActive, status.faultStatus, hasMajorFault};
+   const Readiness readiness = readinessOf(status, gripper.connectionState());
+   return {readiness.reachable, readiness.active, status.faultStatus, readiness.majorGripperFault};
 }
 
 } // namespace Robotiq::detail

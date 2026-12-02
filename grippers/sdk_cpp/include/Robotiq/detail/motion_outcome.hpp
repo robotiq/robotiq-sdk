@@ -21,6 +21,9 @@ enum class MotionOutcome
    NotSent, //!< nothing was sent: the opening, speed or effort is not
             //!< finite, the speed or effort is negative, or the profile
             //!< cannot be used for the conversion
+   NotReady, //!< nothing was sent: the gripper cannot move. The link is not
+             //!< operational, the activation is not complete, or a major
+             //!< gripper or controller fault is latched; getHealth() tells which
 };
 
 //! \param outcome Outcome of moveTo(), open() or close().
@@ -37,6 +40,8 @@ enum class MotionOutcome
       return "TimedOut";
    case MotionOutcome::NotSent:
       return "NotSent";
+   case MotionOutcome::NotReady:
+      return "NotReady";
    }
    return "Unrecognized";
 }

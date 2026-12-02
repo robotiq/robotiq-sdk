@@ -13,5 +13,6 @@ void bindMotionOutcome(nb::module_& m)
       .value("Reached", MotionOutcome::Reached)
       .value("StoppedOnObject", MotionOutcome::StoppedOnObject)
       .value("TimedOut", MotionOutcome::TimedOut)
-      .value("NotSent", MotionOutcome::NotSent);
+      .value("NotSent", MotionOutcome::NotSent)
+      .value("NotReady", MotionOutcome::NotReady);
 }

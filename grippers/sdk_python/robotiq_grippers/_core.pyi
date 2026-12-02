@@ -119,6 +119,8 @@ class MotionOutcome(enum.Enum):
 
     NotSent = 3
 
+    NotReady = 4
+
 class GripperFault(enum.Enum):
     None_ = 0
 

@@ -9,7 +9,9 @@
 
 #include <Robotiq/detail/motion_outcome.hpp>
 #include <Robotiq/gripper/command.hpp>
+#include <Robotiq/gripper/connection_state.hpp>
 #include <Robotiq/gripper/stamped_exchange.hpp>
+#include <Robotiq/gripper/status.hpp>
 
 namespace Robotiq::detail {
 
@@ -22,6 +24,24 @@ namespace Robotiq::detail {
 //! The window is a margin for other firmware and slower links, not a bound
 //! taken from that measurement.
 inline constexpr std::chrono::milliseconds kMotionStartWindow{200};
+
+//! What stands between a gripper and a motion, read from its status and its
+//! link.
+struct Readiness
+{
+   bool reachable; //!< the link is operational
+   bool active; //!< the activation is complete
+   bool majorGripperFault; //!< the gripper reports a major fault
+   bool majorControllerFault; //!< the controller reports a major fault
+
+   //! \return Whether a motion can start.
+   [[nodiscard]] bool canMove() const;
+};
+
+//! \param status The most recent status of the gripper.
+//! \param connectionState The state of the link.
+//! \return The readiness the gripper is in.
+[[nodiscard]] Readiness readinessOf(const GripperStatus& status, ConnectionState connectionState);
 
 //! \brief Decides what a blocking motion does next from the exchanges it
 //!        has seen.
@@ -55,8 +75,11 @@ public:
    //! \param deadline When to give up.
    MotionTracker(const GripperCommand& command, std::chrono::steady_clock::time_point deadline);
 
-   //! \return The first step: Send with the command.
-   [[nodiscard]] Step start();
+   //! \param latest The most recent exchange, before anything is sent.
+   //! \param connectionState The state of the link, before anything is sent.
+   //! \return The first step: Done with MotionOutcome::NotReady when the
+   //!         gripper cannot move, Send with the command otherwise.
+   [[nodiscard]] Step start(const StampedExchange& latest, ConnectionState connectionState);
 
    //! \param exchange An exchange completed after the last command sent.
    //! \return The next step. An exchange that carries a command other than the
