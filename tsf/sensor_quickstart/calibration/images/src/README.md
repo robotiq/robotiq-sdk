@@ -20,7 +20,9 @@ python fitted_response_one_line.py
 | fit-outliers.png | fit_outliers.py | calibrator_points_pad0_taxel13.csv |
 | fit-example-finger1-taxel13.png, count-newton-count.png | fit_figures.py | calibration_points.csv |
 | calibration-before-after.png | calibration_before_after.py | calibration_points.csv |
-| calibration-methods-comparison-v11.png | calibration_methods.py | calibration_points.csv |
+| calibration-methods-comparison-v12.png | calibration_methods.py | calibration_points.csv |
+| partial-cover.png | partial_cover.py | between_lines_grips.csv |
+| partial-cover-conversion.png, partial-cover-conversion-k6.png | partial_cover_conversion.py | none (model only) |
 | full-pad-vs-line-mismatch-v2.png | full_pad_vs_line.py | calibration_points.csv |
 | hysteresis-median-v2.png, hysteresis-loading-fit.png, hysteresis-unloading-fit.png, hysteresis-rate.png | hysteresis.py | hysteresis_loops.csv |
 

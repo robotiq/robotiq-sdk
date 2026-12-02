@@ -55,6 +55,20 @@ def fit(F, c, details=False):
     return (f, f0, sigma, keep) if details else f
 
 
+def fit_k6(F, c):
+    """Fit with K fixed at the standard 6 N (calibration.md 2.11): only Cmax is
+    fitted (closed form), with the same outlier step as fit()."""
+    F, c = np.asarray(F, dtype=float), np.asarray(c, dtype=float)
+    h = F / (F + 6)
+    C = (h @ c) / (h @ h)
+    gap = c - C * h
+    sigma = max(an.OUTLIER_FLOOR, 1.4826 * float(np.median(np.abs(gap - np.median(gap)))))
+    keep = np.abs(gap) <= an.OUTLIER_SIGMAS * sigma
+    if not keep.all() and keep.sum() >= an.MIN_POINTS:
+        C = (h[keep] @ c[keep]) / (h[keep] @ h[keep])
+    return {"Cmax": float(C), "K": 6.0}
+
+
 def to_newtons(f, c):
     """Count to force with the fitted formula of a taxel (2.9, step 1)."""
     c = np.minimum(np.asarray(c, dtype=float), f["Cmax"] * (1 - 1e-9))

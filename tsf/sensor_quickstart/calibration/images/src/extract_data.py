@@ -37,6 +37,16 @@ Files written:
 With a calibrator session folder (static_signal_calibrator/data/calib_...),
 also calibrator_points_pad0_taxel13.csv: the points of pad 0, taxel 13.
 
+    python extract_data.py --between <printer calibration session folder>
+
+writes between_lines_grips.csv from a printer calibration session
+(printer_calibration/data/cal_<sensor>_<date>/calib_..., file holds56.csv) on
+the same sensor: a full-length T indenter driven by a 3D printer presses on
+each line (L0-L6) and halfway between two lines (L0-1 ... L5-6), speeds 0 to
+250. One row per grip: position, speed, line load (grip force / 4, from the
+force profile of the speed) and the count of the 56 taxels (c0-c27 pad 0,
+c28-c55 pad 1, taxel = 4 x line + column), read as in calibration_points.csv.
+
     python extract_data.py --mark10 <Mark-10 DATA folder>
 
 writes hysteresis_loops.csv from the Mark-10 force gauge tests (Robotiq
@@ -169,6 +179,12 @@ def calibrator_points(session: Path):
               list(rows[0]), rows)
 
 
+def between_lines_grips(session: Path):
+    rows = list(csv.DictReader(open(session / "holds56.csv", newline="")))
+    write_csv("between_lines_grips.csv", f"Printer calibration session {session.name}: T indenter on each line and "
+              "halfway between two lines.", list(rows[0]), rows)
+
+
 def mark10_cycle(path: Path, bin_s):
     """One Mark-10 load/unload file: time-window averages, force and count
     zeroed on the rest reading before contact, split at the peak force."""
@@ -230,6 +246,10 @@ if __name__ == "__main__":
     if "--mark10" in args:
         i = args.index("--mark10")
         hysteresis_loops(Path(args[i + 1]))
+        args = args[:i] + args[i + 2:]
+    if "--between" in args:
+        i = args.index("--between")
+        between_lines_grips(Path(args[i + 1]))
         args = args[:i] + args[i + 2:]
     if args:
         root = Path(args[0])

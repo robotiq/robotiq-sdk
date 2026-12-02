@@ -14,6 +14,7 @@
   - [2.8 Fit the response curve to each taxel using the calibration points](#28-fit-the-response-curve-to-each-taxel-using-the-calibration-points)
   - [2.9 Convert the taxel response to a standard response](#29-convert-the-taxel-response-to-a-standard-response)
   - [2.10 Comparison of calibration methods](#210-comparison-of-calibration-methods)
+  - [2.11 Contacts that cover part of a taxel](#211-contacts-that-cover-part-of-a-taxel)
 
 ## 1 Introduction
 
@@ -110,6 +111,14 @@ unloading model:
 <p align="center">
   <img src="images/hysteresis-unloading-fit.png" width="560" alt="Measured loading and unloading of one taxel with its fitted loading hyperbola and unloading model anchored at the peak">
 </p>
+
+> [!WARNING]
+> The half-forces were observed on one sensor only: $K$ ≈ 6 N while loading
+> (median of the taxels, line test, loaded fast by the gripper) and $K_u$ ≈ 2 N
+> while unloading (median of one pad, force gauge test, loaded slowly; $K$ was
+> about 8 N on that test). Whether other sensors share these values is still to
+> be confirmed. $K$ depends mostly on the dielectric, so a different dielectric
+> or taxel layout needs new values.
 
 #### 2.1.3 Limits of the models
 
@@ -466,6 +475,9 @@ baseline:
 
    $$c_{std} = 1200\,\frac{F}{F + 6}$$
 
+   The 6 N is the median $K$ of one sensor (see the warning in
+   [section 2.1.2](#212-unloading-model)).
+
 After this conversion, every taxel of every sensor reports the same count for
 the same force, within the fit error, and a single threshold means the same
 force everywhere.
@@ -490,18 +502,24 @@ of the count.
 > the standard count stays moderate, but forces read above the calibrated
 > range (or above about 50 N per taxel) should not be trusted.
 
+This conversion is exact for a contact that covers the whole taxel. For a
+contact that covers only part of it, see
+[section 2.11](#211-contacts-that-cover-part-of-a-taxel).
+
 ### 2.10 Comparison of calibration methods
 
-Three methods, applied to full-pad measurements (0.6–4.4 N per taxel) and
+Four methods, applied to full-pad measurements (0.6–4.4 N per taxel) and
 line measurements (4–39 N per taxel) of the same 56 taxels:
 
 - **M1:** fit on full-pad data, then one gain per taxel so that its curve meets
   the standard curve at 5 N, 545 counts (gain = 545 / fitted count at 5 N);
 - **M2:** fit on full-pad data, then count → newtons → standard count;
-- **M3:** fit on line data, then count → newtons → standard count.
+- **M3:** fit on line data, then count → newtons → standard count;
+- **M4:** fit on line data with $K$ fixed at 6 N, then one gain per taxel,
+  $1200 / C_{max}$ (see [section 2.11.2](#2112-fix-k-at-6-n-one-gain-per-taxel)).
 
 <p align="center">
-  <img src="images/calibration-methods-comparison-v11.png" width="900" alt="Full-pad and line measurements before calibration with the envelope of the fitted curves, and after each of the three calibration methods">
+  <img src="images/calibration-methods-comparison-v12.png" width="900" alt="Full-pad and line measurements before calibration with the envelope of the fitted curves, and after each of the four calibration methods">
 </p>
 
 Spread $\sigma$ between taxels, before → after calibration:
@@ -511,9 +529,10 @@ Spread $\sigma$ between taxels, before → after calibration:
 | M1 | 30 % → 18 %: reduced a little | 13 % → 22 %: increased |
 | M2 | 30 % → 10 %: reduced well | 13 % → 19 %: increased |
 | M3 | 30 % → 22 %: reduced a little | 13 % → 1 %: reduced well |
+| M4 | 30 % → 24 %: reduced a little | 13 % → 2 %: reduced well |
 
 Each method reduces the spread for the loading it was calibrated with, and only
-M3 covers most of the measurement range of the TSF.
+M3 and M4 cover most of the measurement range of the TSF.
 
 #### 2.10.1 Why full-pad and line data do not match
 
@@ -537,3 +556,123 @@ taxel that matches at low force diverges at higher force.
 
 The same effects explain why M3 does not fit the full-pad points: each taxel
 reads differently under full-pad and line loading.
+
+### 2.11 Contacts that cover part of a taxel
+
+An object rarely covers whole taxels: an edge or a small object covers only
+part of some of them. With a line indenter pressed halfway between two lines,
+each taxel of the two lines reads about half of its count with the indenter on
+its own line, at every grip force. The response keeps its shape, and its
+ceiling drops with the share of the taxel that the contact covers:
+
+$$
+c(F) = C\,\frac{F}{F + K}, \qquad C = C_{max}\,\frac{S_{covered}}{S_{taxel}}
+$$
+
+Here $F$ is the force the taxel would carry if the contact covered all of it,
+and $K$ is the taxel's own half-force, unchanged by the partial cover: only
+the ceiling drops. Halfway between two lines, the shares
+of the two taxels add up to about 1 (median 1.02).
+
+#### 2.11.1 Why count → newtons → standard count is not exact
+
+The conversion of [section 2.9](#29-convert-the-taxel-response-to-a-standard-response)
+assumes that the load covers the whole taxel. If the covered surface were
+known, the taxel curve could be scaled by $S_{covered}/S_{taxel}$, but for an
+unknown object it is not. Step 1 therefore reads the count on the full-cover
+curve and finds a force far below the real one. Step 2 converts that force to
+a standard count, which differs from the count a standard taxel covered the
+same way would give. Example for a taxel of line 1 under 10 N per taxel
+width, with 50 % and 25 % of its surface loaded:
+
+<p align="center">
+  <img src="images/partial-cover-conversion.png" width="900" alt="A taxel of line 1 under 10 N. 50 % loaded: it reads 263 counts, step 1 reads them on the full-cover curve as 3.2 N, step 2 gives 419 instead of 375, +12 %. 25 % loaded: 132 counts, 1.4 N, 222 instead of 188, +19 %">
+</p>
+
+The smaller the loaded share, the larger the error.
+
+The two steps cancel only if the taxel curve has the same shape as the
+standard one, $K$ = 6 N: with $K$ fixed at 6 N (M4), the same example gives
+exactly 375 and 188 counts ([section 2.11.2](#2112-fix-k-at-6-n-one-gain-per-taxel)). A taxel with a larger $K$ overstates the covered
+share, and one with a smaller $K$ understates it
+([section 2.11.3](#2113-comparison-on-contacts-between-two-lines), figure,
+left).
+
+#### 2.11.2 Fix K at 6 N, one gain per taxel
+
+Fit each taxel with $K$ fixed at the standard 6 N and only $C_{max}$ free (M4
+in [section 2.10](#210-comparison-of-calibration-methods)). The two steps of
+section 2.9 then give the right standard count for any covered share.
+
+Write $h(F) = F/(F + 6)$. A taxel fitted with $K$ = 6 N reads
+$C_{max}\,h(F)$ when it is fully covered, and $u\,C_{max}\,h(F)$ when a share
+$u$ of it is covered:
+
+1. **Count → newtons:** step 1 finds the force $F'$ whose full-cover count
+   equals the reading: $C_{max}\,h(F') = u\,C_{max}\,h(F)$, so
+   $h(F') = u\,h(F)$. $F'$ is not the real force, but $h(F')$ is exactly
+   $u$ times $h(F)$.
+2. **Newtons → standard count:** $c_{std} = 1200\,h(F') = u \cdot 1200\,h(F)$,
+   which is the count of a standard taxel covered by the same share $u$.
+
+Both steps use the same $h$, so the wrong force of step 1 cancels in step 2.
+With another $K$, step 1 gives $h_K(F') = u\,h_K(F)$ but step 2 uses $h_6$,
+and $h_6(F') \ne u\,h_6(F)$. The same example as in section 2.11.1, with the
+taxel fitted with $K$ = 6 N:
+
+<p align="center">
+  <img src="images/partial-cover-conversion-k6.png" width="900" alt="A taxel of line 1 fitted with K = 6 N under 10 N. 50 % loaded: it reads 312 counts, step 1 gives 2.7 N, step 2 gives exactly 375 = 50 % of 750. 25 % loaded: 156 counts, 1.1 N, exactly 188 = 25 % of 750">
+</p>
+
+Combined, the two steps reduce to one gain per taxel:
+
+$$
+c_{std} = \frac{1200}{C_{max}}\;c
+$$
+
+A gain keeps proportions: a taxel covered by half reads half the standard
+count, as a standard taxel would. With $K$ fixed, $C_{max}$ has a closed form.
+Use the same outlier step as in section 2.8:
+
+```python
+def fit_k6(F, c):
+    h = F / (F + 6)
+    return (h @ c) / (h @ h)          # Cmax with K = 6 N
+
+c_std = 1200 / fit_k6(F, c) * c_raw
+```
+
+#### 2.11.3 Comparison on contacts between two lines
+
+Same sensor as in section 2.10, indented line by line as in the
+[one-line indenter plan](#272-one-line-indenter-recommended), and also halfway
+between each pair of lines, at 11 grip forces (4 to 31 N per taxel). Both
+methods are fitted on the on-line grips.
+
+<p align="center">
+  <img src="images/partial-cover.png" width="900" alt="Left: share after calibration divided by the real share against the covered share, for taxels with K of 3, 4.5, 9 and 12 N, and exact for K = 6 N. Right: between-line taxels, share after calibration against the share in raw counts, M3 coloured by K, M4 on the diagonal">
+</p>
+
+In one grip, the 8 taxels of a loaded line (4 per pad, both pads) carry the
+same load, so after a perfect calibration they would read the same count. The
+spread below is how much they still differ: the standard deviation of their 8
+counts divided by their mean, median over all grips.
+
+| | Raw | M3: count → N → standard | M4: K = 6 N, gain |
+| --- | --- | --- | --- |
+| Spread, indenter on the line (taxels fully covered) | 14 % | 1 % | 3 % |
+| Spread, indenter halfway between two lines (taxels half covered) | 18 % | 13 % | 10 % |
+| Share after calibration ÷ share in raw counts, halfway (10th / 50th / 90th percentile) | | 0.88 / 1.00 / 1.12 | 1.00 |
+
+Halfway between two lines, the covered share itself differs by about 10 %
+between the 8 taxels, so 10 % is the lowest spread a calibration can reach
+there. M4 reaches it. M3 adds error on the taxels whose $K$ is far from 6 N,
+up to 1.26× the share (median) on those with $K$ above 12 N.
+
+- **M3** is the most precise when contacts cover whole taxels.
+- **M4** costs about 2 % on whole taxels and keeps the covered share exact,
+  so it suits objects smaller than a taxel or off the taxel grid.
+
+With either method, one standard count still mixes force and covered share:
+a small contact pressing hard and a large one pressing lightly can give the
+same count.
