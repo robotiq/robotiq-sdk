@@ -4,7 +4,6 @@
 
 #include <Robotiq/detail/control.hpp>
 
-#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -19,10 +18,10 @@
 #include <Robotiq/gripper/units.hpp>
 #include <Robotiq/gripper/wait.hpp>
 
+#include "motion_tracker.hpp"
+
 namespace Robotiq::detail {
 namespace {
-constexpr std::chrono::milliseconds kMotionStartWindow{200};
-
 std::optional<GripperCommand> motionCommand(const Gripper& gripper,
                                             double openingMetres,
                                             const DeviceProfile& profile,
@@ -44,17 +43,6 @@ std::optional<GripperCommand> motionCommand(const Gripper& gripper,
    command.force = *force;
    return command;
 }
-
-bool sendAndWaitForEcho(Gripper& gripper, const GripperCommand& command, std::chrono::steady_clock::time_point deadline)
-{
-   return setCommandAndWaitForExchange(gripper, command, remainingUntil(deadline))
-       && waitForPositionEcho(gripper, command.positionRequest, remainingUntil(deadline));
-}
-
-void allowMotionToStart(const Gripper& gripper, std::chrono::steady_clock::time_point deadline)
-{
-   waitForObjectDetection(gripper, ObjectDetection::Moving, std::min(kMotionStartWindow, remainingUntil(deadline)));
-}
 } // namespace
 
 MotionResult moveTo(Gripper& gripper,
@@ -72,22 +60,32 @@ MotionResult moveTo(Gripper& gripper,
    }
 
    const auto deadline = deadlineAfter(timeout);
-   if(!sendAndWaitForEcho(gripper, *command, deadline))
+   MotionTracker tracker(*command, deadline);
+   MotionTracker::Step step = tracker.start();
+   uint64_t lastExchangeCount = gripper.getMostRecentStampedExchange().metadata.exchangeCount;
+   GripperStatus status = gripper.getStatus();
+   while(step.kind != MotionTracker::Step::Kind::Done)
    {
-      return {MotionOutcome::TimedOut, gripper.getStatus()};
+      if(step.kind == MotionTracker::Step::Kind::Send)
+      {
+         gripper.setCommand(*step.command);
+      }
+
+      const std::optional<StampedExchange> exchange =
+         gripper.waitForExchangeCount(lastExchangeCount + 1, remainingUntil(deadline));
+      if(!exchange)
+      {
+         step = tracker.timedOut();
+         status = gripper.getStatus();
+         break;
+      }
+
+      lastExchangeCount = exchange->metadata.exchangeCount;
+      status = exchange->status;
+      step = tracker.observe(*exchange);
    }
 
-   allowMotionToStart(gripper, deadline);
-
-   const std::optional<StampedExchange> settled = waitForMotionEnd(gripper, remainingUntil(deadline));
-   if(!settled)
-   {
-      return {MotionOutcome::TimedOut, gripper.getStatus()};
-   }
-
-   const bool hasStoppedAtRequest =
-      settled->status.gripperStatus.objectDetection() == ObjectDetection::AtRequestedPosition;
-   return {hasStoppedAtRequest ? MotionOutcome::Reached : MotionOutcome::StoppedOnObject, settled->status};
+   return {*step.outcome, status};
 }
 
 MotionResult open(Gripper& gripper,
