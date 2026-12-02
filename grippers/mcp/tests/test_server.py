@@ -341,6 +341,11 @@ def test_the_recovery_and_the_listing_state_their_conditions(tools):
     assert "Does not contact the gripper" in tools["gripper_list_grippers"].description
 
 
+def test_the_instructions_tell_the_caller_to_ask_when_a_named_gripper_is_not_listed():
+    assert "does not list" in INSTRUCTIONS
+    assert "ask which one they mean" in INSTRUCTIONS
+
+
 def test_the_instructions_say_openings_assume_the_parallel_finger_mode():
     assert "parallel-finger" in INSTRUCTIONS
 
