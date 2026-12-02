@@ -58,6 +58,11 @@ for sdk in grippers tsf; do
   echo; echo "-- removed or changed lines (check whether any breaks a setup that worked on $last) --"
   git diff -U0 "$last" origin/main -- "${paths[@]}" | grep '^-' | grep -v '^--- ' || echo "(none: additions only)"
 done
+echo; echo "== mcp: documented API changes since $last (tools, arguments, outcome values, result fields) =="
+MCP_API=(grippers/mcp/robotiq_mcp/server.py grippers/mcp/robotiq_mcp/models.py grippers/mcp/robotiq_mcp/backend.py)
+git diff --stat "$last" origin/main -- "${MCP_API[@]}"
+echo; echo "-- removed or changed lines (a renamed or removed tool, argument, outcome value or field is breaking) --"
+git diff -U0 "$last" origin/main -- "${MCP_API[@]}" | grep '^-' | grep -v '^--- ' || echo "(none: additions only)"
 echo; echo "-- tsf tools changed since $last (behaviour, not headers: read their PRs for what changed for users) --"
 git diff --stat=100 "$last" origin/main -- "${T_TOOLS[@]}"
 echo; echo "-- grippers detail/ changes (not public API, for information) --"
