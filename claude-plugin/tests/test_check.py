@@ -191,6 +191,52 @@ class CheckTest(unittest.TestCase):
         self.build()
         self.assertEqual(self.rules(), set())
 
+    def test_the_launcher_is_uvx_with_one_exact_pin(self) -> None:
+        self.expect(
+            "launcher",
+            {
+                "unpinned": self.set_server(args=["robotiq-mcp"]),
+                "range": self.set_server(args=["robotiq-mcp>=3"]),
+                "two-part version": self.set_server(args=["robotiq-mcp==3.2"]),
+                "trailing newline": self.set_server(args=["robotiq-mcp==3.2.0\n"]),
+                "non-ASCII digit": self.set_server(args=["robotiq-mcp==٣.2.0"]),
+                "extra argument": self.set_server(args=["robotiq-mcp==3.2.0", "--extra"]),
+                "other package": self.set_server(args=["other==1.0.0"]),
+                "other command": self.set_server(command="npx"),
+                "working directory": self.set_server(cwd="/tmp"),
+                "environment variable": self.set_server(env={"HOME": "/tmp"}),
+                "option reference": self.set_server(env={"ROBOTIQ_GRIPPER_MODEL": "${user_config.gripper_model}"}),
+            },
+        )
+
+    def test_the_launcher_names_the_server_gripper_and_has_exactly_one_pin_argument(self) -> None:
+        def rename_server() -> None:
+            update_json(self.servers, lambda d: d["mcpServers"].update(robotiq=d["mcpServers"].pop("gripper")))
+
+        def add_server() -> None:
+            update_json(self.servers, lambda d: d["mcpServers"].update(extra=dict(d["mcpServers"]["gripper"])))
+
+        self.expect(
+            "launcher",
+            {
+                "renamed server": rename_server,
+                "second server": add_server,
+                "no servers": lambda: update_json(self.servers, lambda d: d.pop("mcpServers")),
+                "no arguments": lambda: update_json(self.servers, lambda d: d["mcpServers"]["gripper"].pop("args")),
+                "argument that is not a string": self.set_server(args=[3]),
+            },
+        )
+
+    def test_the_plugin_declares_no_options(self) -> None:
+        self.expect(
+            "options",
+            {
+                "an option": self.set_manifest(
+                    lambda data: data.update(userConfig={"gripper_model": {"type": "string", "default": ""}})
+                ),
+            },
+        )
+
     def test_a_missing_file_is_reported_as_a_structure_problem(self) -> None:
         self.build()
         self.servers.unlink()
@@ -200,6 +246,16 @@ class CheckTest(unittest.TestCase):
         self.build()
         self.manifest.write_text("{")
         self.assertEqual(self.rules(), {"structure"})
+
+    def test_a_servers_file_of_the_wrong_shape_is_reported_as_a_structure_problem(self) -> None:
+        self.expect(
+            "structure",
+            {
+                "servers file is a list": lambda: write_json(self.servers, []),
+                "servers entry is a list": lambda: write_json(self.servers, {"mcpServers": ["gripper"]}),
+                "server is a list": lambda: write_json(self.servers, {"mcpServers": {"gripper": []}}),
+            },
+        )
 
 
 if __name__ == "__main__":
