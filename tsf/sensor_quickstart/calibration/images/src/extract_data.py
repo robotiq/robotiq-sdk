@@ -36,6 +36,22 @@ Files written:
 
 With a calibrator session folder (static_signal_calibrator/data/calib_...),
 also calibrator_points_pad0_taxel13.csv: the points of pad 0, taxel 13.
+
+    python extract_data.py --mark10 <Mark-10 DATA folder>
+
+writes hysteresis_loops.csv from the Mark-10 force gauge tests (Robotiq
+internal, TSF-85 pad D0, one taxel pressed by a 4 x 4 mm tip, one load/unload
+cycle to about 60 N per file, ';' separated: time, -, force, count):
+
+- "full pad slow histeresis": one hand-driven cycle per taxel, 28 taxels;
+- "taxel 18 histeresis at different speed": taxel T18 cycled with a speed
+  dial; the files ending in _1Nps, _5Nps and _50Nps are kept.
+
+Each file is averaged in time windows (0.2 s; for the speed series, about 300
+windows over the ramp, 0.02-0.2 s), force and count are zeroed on the rest
+reading before contact, and the cycle is split at the peak force into loading
+and unloading. rate_Nps: sqrt(loading x unloading rate), each the mean between
+10 % and 90 % of the peak force.
 """
 
 import csv
@@ -153,11 +169,73 @@ def calibrator_points(session: Path):
               list(rows[0]), rows)
 
 
+def mark10_cycle(path: Path, bin_s):
+    """One Mark-10 load/unload file: time-window averages, force and count
+    zeroed on the rest reading before contact, split at the peak force."""
+    with open(path, newline="", encoding="utf-8-sig") as fh:
+        rows = list(csv.reader(fh, delimiter=";"))
+    taxel = rows[0][3]
+    num = lambda s: float(s.replace(",", "."))
+    data = []
+    for r in rows[1:]:
+        try:
+            data.append((num(r[0]), num(r[2]), num(r[3])))
+        except (ValueError, IndexError):
+            pass  # the "ligne de base" row and blanks
+    t, F, C = np.array(data).T
+    if bin_s == "auto":  # fast ramps: about 300 windows over the active part, 0.02-0.2 s
+        fr = float(np.median(F[: max(20, len(F) // 20)]))
+        act = np.where(F > fr + 0.5)[0]
+        bin_s = float(min(0.2, max(0.02, (t[act[-1]] - t[act[0]]) / 300)))
+    b = np.floor(t / bin_s).astype(int)
+    keys, inv = np.unique(b, return_inverse=True)
+    n = np.bincount(inv)
+    Fb, Cb = np.bincount(inv, F) / n, np.bincount(inv, C) / n
+    f_rest = float(np.median(Fb[: max(5, len(Fb) // 20)]))
+    active = np.where(Fb > f_rest + 0.3)[0]
+    pre = Cb[: max(1, active[0] - int(0.5 / bin_s))]
+    Cb = Cb - float(np.median(pre[-max(5, len(pre) // 2):]))
+    Fb = Fb - f_rest
+    pad = int(3 / bin_s)
+    i0, i1 = max(0, active[0] - pad), min(len(Fb), active[-1] + pad + 1)
+    Fb, Cb = Fb[i0:i1], Cb[i0:i1]
+    ip = int(np.argmax(Fb))
+    rate = lambda Fs, ts: 0.8 * Fb[ip] / max(abs(ts[np.argmax(Fs >= 0.9 * Fb[ip])] - ts[np.argmax(Fs >= 0.1 * Fb[ip])]), bin_s)
+    tb = (keys * bin_s)[i0:i1]
+    rl = rate(Fb[: ip + 1], tb[: ip + 1])
+    ru = rate(Fb[ip:][::-1], tb[ip:][::-1])
+    return taxel, float(np.sqrt(rl * ru)), {"load": (Fb[: ip + 1], Cb[: ip + 1]), "unload": (Fb[ip:], Cb[ip:])}
+
+
+def hysteresis_loops(mark10: Path):
+    """Mark-10 load/unload cycles of pad D0: the 28-taxel survey and taxel T18
+    at 1, 5 and 50 N/s."""
+    rows = []
+    for f in sorted((mark10 / "full pad slow histeresis").glob("*.csv")):
+        taxel, r, br = mark10_cycle(f, 0.2)
+        rows += [dict(test="pad survey", taxel=taxel, rate_target_Nps="", rate_Nps=f"{r:.2f}", branch=b,
+                      force_N=f"{x:.3f}", count=f"{c:.1f}") for b, (Fs, Cs) in br.items() for x, c in zip(Fs, Cs)]
+    for target in ("1", "5", "50"):
+        f = next((mark10 / "taxel 18 histeresis at different speed").glob(f"*_{target}Nps.csv"))
+        taxel, r, br = mark10_cycle(f, "auto")
+        rows += [dict(test="speed", taxel=taxel, rate_target_Nps=f"{float(target):.1f}", rate_Nps=f"{r:.2f}", branch=b,
+                      force_N=f"{x:.3f}", count=f"{c:.1f}") for b, (Fs, Cs) in br.items() for x, c in zip(Fs, Cs)]
+    write_csv("hysteresis_loops.csv", "Mark-10 force gauge pressing one taxel of TSF pad D0 (4 x 4 mm tip), one "
+              "load/unload cycle to about 60 N. 'pad survey': the 28 taxels, hand-driven at 1-8 N/s; 'speed': taxel "
+              "T18 cycled at a set rate.", list(rows[0]), rows)
+
+
 if __name__ == "__main__":
-    root = Path(sys.argv[1])
-    calibration_points(root)
-    grip_force_points(root)
-    grip_signals(root)
-    indenter_grips(root)
-    if len(sys.argv) > 2:
-        calibrator_points(Path(sys.argv[2]))
+    args = sys.argv[1:]
+    if "--mark10" in args:
+        i = args.index("--mark10")
+        hysteresis_loops(Path(args[i + 1]))
+        args = args[:i] + args[i + 2:]
+    if args:
+        root = Path(args[0])
+        calibration_points(root)
+        grip_force_points(root)
+        grip_signals(root)
+        indenter_grips(root)
+        if len(args) > 1:
+            calibrator_points(Path(args[1]))

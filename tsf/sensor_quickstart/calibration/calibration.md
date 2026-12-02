@@ -46,8 +46,29 @@ This document suggests methods to calibrate the static force response.
 
 ### 2.1 Typical static response
 
-A taxel typically has a hyperbolic response to a static force. The response
-can be modelled by the following equation:
+The count of a taxel rises with the static force applied on it, following a
+hyperbola: fast at low force, then levelling off. The hyperbola is not the
+same while the force increases (loading) and while it decreases (unloading):
+for the same force, the taxel reads more counts on the way down. This is
+hysteresis.
+
+<p align="center">
+  <img src="images/hysteresis-median-v2.png" width="560" alt="Median loading and unloading curves of one pad, smoothed with the models, with the hysteresis in % of the count range on a right-hand axis">
+</p>
+
+The sensitivity range of the sensor is roughly 0 to 50 N:
+
+| Force range | Sensitivity |
+| --- | --- |
+| 0–10 N | High |
+| 10–30 N | Medium |
+| 30–50 N | Low |
+| > 50 N | Saturated |
+
+#### 2.1.1 Loading model
+
+While the force increases, a taxel has roughly a hyperbolic response. The
+response can be modelled by the following equation:
 
 $$
 c(F) = C_{max}\,\frac{F}{F + K}
@@ -67,32 +88,49 @@ Where:
 | $C_{max}$ | Ceiling of the response, in counts (fitted per taxel): the highest reading the taxel can give |
 | $K$ | Half-force, in N (fitted per taxel); a small $K$ rises fast and saturates early |
 
-This is an empirical model, not one derived from the sensor physics. It was
-chosen on a taxel-by-taxel indentation of one TSF pad with a force gauge
-(28 taxels, each loaded from 0 to about 70 N), and checked on full-pad loads
-from a production test bench.
+Example of the loading model fitted on one taxel:
 
-The model is static: it gives one count per force. It does not capture:
+<p align="center">
+  <img src="images/hysteresis-loading-fit.png" width="560" alt="Measured loading of one taxel with its fitted loading hyperbola">
+</p>
 
-- **hysteresis:** for the same force, loading and unloading give different
-  counts;
-- **relaxation:** at constant force the count keeps creeping (see
-  [section 2.4](#24-read-the-count-at-a-given-grip-force))
+#### 2.1.2 Unloading model
 
-Below the lowest calibrated force, the curve runs from 0 counts at 0 N to the
-lowest point: it still gives a useful estimate, but a less precise one (see
-[section 2.10](#210-comparison-of-calibration-methods)). Above the highest
-calibrated force, the curve goes beyond the data and should not be trusted.
+The unloading curve roughly follows the same hyperbola as loading, with a
+smaller half-force $K_u$, scaled to pass through the peak point $(F_p, C_p)$
+where unloading starts:
 
+$$
+c_u(F) = C_p\,\frac{h(F; K_u)}{h(F_p; K_u)}, \qquad h(F; K) = \frac{F}{F + K}
+$$
 
-The sensitivity range of the sensor is roughly 0 to 50 N:
+The same taxel as in section 2.1.1, with its unloading and the fitted
+unloading model:
 
-| Force range | Sensitivity |
-| --- | --- |
-| 0–10 N | High |
-| 10–30 N | Medium |
-| 30–50 N | Low |
-| > 50 N | Saturated |
+<p align="center">
+  <img src="images/hysteresis-unloading-fit.png" width="560" alt="Measured loading and unloading of one taxel with its fitted loading hyperbola and unloading model anchored at the peak">
+</p>
+
+#### 2.1.3 Limits of the models
+
+Both models ignore time. They do not capture:
+
+- **relaxation:** at constant force the count keeps creeping, and some counts
+  are still present when the force is back at 0 (see
+  [section 2.4](#24-read-the-count-at-a-given-grip-force));
+- **the loading rate:** the loading curve changes a little with the loading
+  rate. From 1 to 50 N/s, the count at 10 N drops by about 15 %, and by less
+  than 5 % above 40 N. The unloading curve stays about the same (within about
+  4 %).
+
+<p align="center">
+  <img src="images/hysteresis-rate.png" width="560" alt="One taxel cycled at 1, 5 and 50 N/s: faster loading reads a bit lower, unloading barely moves">
+</p>
+
+The gripper applies and removes the force very fast, so the calibration of
+this document gives the response at high loading and unloading rates. If you
+apply the force gradually with the gripper, expect a somewhat higher count
+while the force increases.
 
 ### 2.2 Typical variability
 
@@ -109,8 +147,9 @@ and 10th–90th percentile envelopes):
 </p>
 
 The way the force is distributed on the TSF surface (along 1 line, 2 lines,
-the full pad, …) changes the taxel response. This is partly because the taxels are linked to each other by the
-dielectric elastomer and the skin of the sensor. A force applied on one taxel
+the full pad, …) changes the taxel response. This is partly because the
+taxels are linked to each other by the dielectric elastomer and the skin of
+the sensor. A force applied on one taxel
 also raises the count of the surrounding taxels (load spread). A side
 neighbour of a loaded taxel reads up to about 10 % of the loaded taxel's
 count, for 3 to 40 N per loaded taxel. The share is higher at low force
@@ -133,10 +172,15 @@ one set line by line.
 It is difficult to make sure the load is equally distributed on each
 taxel when you apply a reference force on the pad.
 
-Using the grip force of the gripper as the calibration reference is not as
-precise as a metrology force bench, but it is convenient.
+The calibration proposed in this document (sections 2.7 to 2.9) evens out the
+spread of the loading curve between taxels. It does not correct the load
+spread to neighbouring taxels or the hysteresis: a count read while the force
+decreases converts to a force that is too high.
 
 ### 2.3 Use the 2F-85 grip force as reference
+
+Using the grip force of the gripper as the calibration reference is not as
+precise as a metrology force bench, but it is convenient.
 
 When its force parameter is very low (0 or 1 out of 255), the grip force of
 the gripper is set by its speed parameter. It stays at 15–21 N up to speed 50,

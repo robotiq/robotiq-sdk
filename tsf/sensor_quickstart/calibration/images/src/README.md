@@ -22,6 +22,7 @@ python fitted_response_one_line.py
 | calibration-before-after.png | calibration_before_after.py | calibration_points.csv |
 | calibration-methods-comparison-v11.png | calibration_methods.py | calibration_points.csv |
 | full-pad-vs-line-mismatch-v2.png | full_pad_vs_line.py | calibration_points.csv |
+| hysteresis-median-v2.png, hysteresis-loading-fit.png, hysteresis-unloading-fit.png, hysteresis-rate.png | hysteresis.py | hysteresis_loops.csv |
 
 The data files are extracts of the raw test sessions, written by
 [extract_data.py](extract_data.py); its docstring gives the sessions and how
