@@ -41,12 +41,18 @@ struct MotionResult
 //!        requested opening or on an object, or until \p timeout elapses.
 //!
 //! The opening, speed and effort convert as units::openingToRegister(),
-//! units::speedToRegister() and units::effortToRegister() describe; when
-//! one of them cannot, nothing is sent and the call reports
-//! MotionOutcome::NotSent. The gripper must be activated first, see
-//! activate(): one that is not does not move, and the call reports
-//! MotionOutcome::TimedOut. The request stays in force after
-//! MotionOutcome::TimedOut, so the fingers may still move afterwards.
+//! units::speedToRegister() and units::effortToRegister() describe. An
+//! opening outside the profile's range is clamped to the nearest end, and
+//! the call reports MotionOutcome::Reached when the fingers get there. When
+//! a quantity cannot convert (a non-finite opening, a non-finite or
+//! negative speed or effort, or a profile the conversion cannot use),
+//! nothing is sent and the call reports MotionOutcome::NotSent. The gripper
+//! must be activated first, see activate(): one that is not does not move,
+//! and the call reports MotionOutcome::TimedOut. A \p timeout of zero or
+//! less is no special case: the command is still sent, and the call reports
+//! MotionOutcome::TimedOut at once. The request stays in force after
+//! MotionOutcome::TimedOut, so the fingers may still move afterwards; send
+//! another command to replace it.
 //! Asking again for the opening the fingers already stopped at starts no
 //! motion, whatever the new speed or effort, and reports that stop. The
 //! caller is the one commander of \p gripper for the duration of the call;
@@ -106,7 +112,9 @@ struct Health
 //!
 //! Only a fault of FaultSeverity::Major sets \ref Health::needsRecover. A
 //! minor one such as GripperFault::NoCommunication, which a gripper reports
-//! after a second without an exchange, clears on its own.
+//! after a second without an exchange, clears on its own. Only the gripper
+//! fault is read: a controller fault does not set it, so also check
+//! severity() of FaultStatus::controllerFault().
 [[nodiscard]] Health getHealth(const Gripper& gripper);
 
 } // namespace Robotiq::detail

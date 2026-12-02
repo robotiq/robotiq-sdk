@@ -1,0 +1,72 @@
+# Public C++ functions that the Python bindings do not bind, one name
+# per line. tools/check_parity.py compares names only, so an entry covers every
+# overload and every class that has a function of that name.
+
+# Raw process-image access, not bound yet: Python goes through the control
+# functions (move_to, get_state, get_health).
+getCommand
+setCommand
+getStatus
+getMostRecentStampedExchange
+waitForExchange
+waitForExchangeCount
+platform
+data
+defaults
+size
+fromRaw
+
+# The waits of the control functions, not bound yet.
+setCommandAndWaitForExchange
+waitForPositionEcho
+waitForObjectDetection
+waitForMotionEnd
+
+# Application-supplied waits, loggers, platforms and transports. Serial::open
+# and Serial::close are left out too; the bound open and close share their
+# names, so the check cannot tell them apart.
+waitFor
+waitUntil
+log
+makeDefaultLogger
+StderrLogger
+makeDefaultPlatform
+makeMutex
+makeConditionVariable
+lock
+unlock
+notifyAll
+sleepFor
+sleepUntil
+spawn
+join
+read
+write
+isOpen
+getTimeout
+
+# Modbus layer.
+GripperModbusClient
+exchange
+readStatus
+writeCommand
+
+# Register-unit conversions, not bound yet: GripperStatus.position and
+# .current reach Python as register values, so Python has no current in amperes.
+openingToRegister
+openingFromRegister
+speedToRegister
+effortToRegister
+normalizedToRegister
+normalizedFromRegister
+valueInSpanFromRegister
+registerFromSpan
+knuckleAngleToRegister
+knuckleAngleFromRegister
+motorCurrentFromRegister
+
+# Enums print by name in Python, so their overloads are not needed; the
+# overloads of the status structs are not bound yet, and those print as plain
+# objects. std::exception::what() is str(exception).
+toString
+what

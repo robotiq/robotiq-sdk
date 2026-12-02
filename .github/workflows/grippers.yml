@@ -200,7 +200,7 @@ jobs:
 
       - name: clang-format check
         run: |
-          git ls-files ':(glob)sdk_cpp/include/**/*.hpp' ':(glob)sdk_cpp/src/**/*.[ch]pp' ':(glob)sdk_cpp/tests/**/*.[ch]pp' ':(glob)sdk_cpp/examples/**/*.cpp' \
+          git ls-files ':(glob)sdk_cpp/include/**/*.hpp' ':(glob)sdk_cpp/src/**/*.[ch]pp' ':(glob)sdk_cpp/tests/**/*.[ch]pp' ':(glob)sdk_cpp/examples/**/*.cpp' ':(glob)sdk_python/src/**/*.[ch]pp' \
             | xargs clang-format --dry-run --Werror
 
       # Runs the generator with the runner's Python directly: CMake leaves the
@@ -240,6 +240,48 @@ jobs:
       - name: Check every symbol is grouped or explicitly excluded
         run: python3 tools/check_doc_groups.py
         working-directory: grippers/sdk_cpp
+
+  # The Python bindings: the wheel built from the sdist, tested on two Pythons, and the checks on the stubs and on the
+  # parity with the C++ headers. Linux only: Windows and macOS wheels and publication come later (ADR 0001).
+  python-bindings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: |
+            3.13
+            3.12
+      - name: Test the parity check
+        run: python3 sdk_python/tools/test_check_parity.py
+      - name: Test the wheel check
+        run: python3 sdk_python/tools/test_check_wheel.py
+      - name: Check every public function is bound or listed as not exposed
+        run: python3 sdk_python/tools/check_parity.py
+      - name: Build the sdist, then the wheel from it
+        run: |
+          python3.12 -m pip install build
+          python3.12 -m build --outdir dist ./sdk_python
+      - name: Check the wheel
+        run: python3 sdk_python/tools/check_wheel.py dist/*.whl
+      - name: Test the wheel on Python 3.12 and 3.13
+        run: |
+          for py in python3.12 python3.13; do
+            "$py" -m venv "$RUNNER_TEMP/venv-$py"
+            "$RUNNER_TEMP/venv-$py/bin/pip" install pytest dist/*.whl
+            timeout 300 "$RUNNER_TEMP/venv-$py/bin/pytest" sdk_python/tests
+          done
+      - name: Check the stubs against the module
+        run: |
+          nanobind=$(python3.12 -c "import tomllib; print(next(r for r in tomllib.load(open('sdk_python/pyproject.toml', 'rb'))['build-system']['requires'] if r.startswith('nanobind')))")
+          "$RUNNER_TEMP/venv-python3.12/bin/pip" install "$nanobind"
+          "$RUNNER_TEMP/venv-python3.12/bin/python" -m nanobind.stubgen -m robotiq_grippers._core -P -q -o "$RUNNER_TEMP/_core.pyi"
+          diff "$RUNNER_TEMP/_core.pyi" sdk_python/robotiq_grippers/_core.pyi
 
   coverage:
     runs-on: ubuntu-latest
@@ -285,9 +327,11 @@ jobs:
   #                   code fences against tagged source
   #   coverage        gcovr report
   #   api-docs        Doxygen build (WARN_AS_ERROR)
+  #   python-bindings wheel from the sdist, pytest on the fake gripper, stubs,
+  #                   parity check
   grippers-ci-gate:
     if: always()
-    needs: [build-and-test, arm, install, lint, coverage, api-docs]
+    needs: [build-and-test, arm, install, lint, coverage, api-docs, python-bindings]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

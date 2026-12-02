@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""Fail if a public function of the C++ SDK has neither a Python binding nor a reason.
+
+Lists the public functions of Robotiq/gripper.hpp and Robotiq/gripper/**/*.hpp,
+and those of the two internal headers the bindings bind for the control
+functions, Robotiq/detail/control.hpp and Robotiq/detail/motion_outcome.hpp
+(free functions, public methods, constructors, by name only), and checks each
+one against the binding sources in src/:
+
+* bound: its snake_case name (a class name stays as it is) is the name of a
+  `.def`, `.def_rw`, `.def_ro`, `.def_prop_rw`, `.def_prop_ro`, `.def_static`,
+  `class_`, `enum_` or `exception` in a src/*.cpp file (comments and argument
+  names do not count);
+* or listed in not_exposed.txt: one C++ name per line, `#` starts a comment.
+
+An entry of not_exposed.txt that names no public function is also a failure,
+so the list cannot rot. Names are compared, signatures are not.
+
+The enumerators of every C++ enum that has a binding must also be the members of
+the bound enum (`None` becomes `None_`; `ReservedN` members stand for codes the
+header does not name).
+
+    python3 tools/check_parity.py
+"""
+import argparse
+import keyword
+import pathlib
+import re
+import sys
+
+KEYWORDS = {
+    "if", "for", "while", "switch", "return", "static_assert", "sizeof", "alignas", "noexcept",
+    "decltype", "deprecated", "nodiscard", "operator", "defined", "throw", "requires",
+}
+BOUND_NAME = re.compile(
+    r'\.def(?:_rw|_ro|_static|_prop_rw|_prop_ro)?\(\s*"(\w+)"'
+    r'|(?:class_|enum_|exception)<[^>]*>\s*(?:\w+\s*)?\(\s*\w+\s*,\s*"(\w+)"'
+)
+
+
+TOKEN = re.compile(r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\\n])*\"|'(?:\\[^\n]|[^'\\\n])'", re.S)
+ENUM = re.compile(r"\benum\s+class\s+(\w+)\s*(?::[^{;]*)?\{([^}]*)\}")
+BOUND_ENUM = re.compile(r'enum_<[^>]*>\s*\(\s*\w+\s*,\s*"(\w+)"\s*\)([^;]*);')
+
+
+def blank_tokens(text, keep_strings):
+    def replace(match):
+        token = match.group(0)
+        if token.startswith("/"):
+            return " "
+        return token if keep_strings else token[0] * 2
+
+    return TOKEN.sub(replace, text)
+
+
+def without_comments(text):
+    return blank_tokens(text, keep_strings=True)
+
+
+def strip(text):
+    text = blank_tokens(text, keep_strings=False)
+    return re.sub(r"^\s*#[^\n]*(?:\\\n[^\n]*)*", " ", text, flags=re.M)
+
+
+def enumerators(text):
+    found = {}
+    for name, body in ENUM.findall(strip(text)):
+        names = [re.match(r"\s*(\w+)", piece).group(1) for piece in body.split(",") if piece.strip()]
+        found[name] = {member + "_" if keyword.iskeyword(member) else member for member in names}
+    return found
+
+
+def bound_enumerators(text):
+    return {
+        name: set(re.findall(r'\.value\(\s*"(\w+)"', chain))
+        for name, chain in BOUND_ENUM.findall(without_comments(text))
+    }
+
+
+def skip_parens(text, i):
+    depth = 0
+    while i < len(text):
+        depth += {"(": 1, ")": -1}.get(text[i], 0)
+        i += 1
+        if depth == 0:
+            return i
+    return i
+
+
+def declared_name(statement):
+    """The function a declaration statement declares, or None."""
+    statement = re.sub(r"\[\[[^\]]*\]\]", " ", statement)
+    i = 0
+    while i < len(statement):
+        match = re.compile(r"(~?\w+)\s*\(").search(statement, i)
+        if not match:
+            return None
+        name = match.group(1)
+        before = statement[: match.start()]
+        if name in KEYWORDS or "operator" in before.split()[-1:] or before.rstrip().endswith("::"):
+            i = skip_parens(statement, match.end() - 1)
+            continue
+        if name.startswith("~") or "=" in before.replace("==", "") and "<" not in before.split("=")[0]:
+            return None
+        if re.search(r"=\s*delete", statement):
+            return None
+        return name
+    return None
+
+
+def public_functions(text):
+    text = strip(text)
+    names = set()
+    stack = []
+    statement = ""
+    i = 0
+    while i < len(text):
+        char = text[i]
+        in_public = all(kind == "namespace" or public for kind, public in stack if kind != "other") and not any(
+            kind == "other" for kind, _ in stack
+        )
+        in_detail = any(kind == "namespace" and public == "detail" for kind, public in stack)
+        if char == "(":
+            j = skip_parens(text, i)
+            statement += text[i:j]
+            i = j
+            continue
+        if char in ";{":
+            words = statement.split()
+            head = words[0] if words else ""
+            if char == "{":
+                if head == "extern" and words[-1] == '""':
+                    stack.append(("namespace", ""))
+                elif head in ("namespace",) or (len(words) > 1 and words[0] == "inline" and words[1] == "namespace"):
+                    stack.append(("namespace", words[-1] if words[-1] != "namespace" else "detail"))
+                elif re.match(r"(template\s*<.*>\s*)?(class|struct)\b", statement.strip(), re.S):
+                    is_struct = bool(re.search(r"\bstruct\b", statement))
+                    stack.append(("class", is_struct))
+                elif re.match(r"\s*(enum|union)\b", statement) or "=" in statement and "(" not in statement:
+                    stack.append(("other", False))
+                else:
+                    name = declared_name(statement) if in_public and not in_detail else None
+                    if name:
+                        names.add(name)
+                    stack.append(("other", False))
+            else:
+                name = declared_name(statement) if in_public and not in_detail and head not in (
+                    "using", "typedef", "friend", "namespace", "static_assert") else None
+                if name:
+                    names.add(name)
+            statement = ""
+        elif char == "}":
+            if stack:
+                stack.pop()
+            statement = ""
+        elif char == ":" and stack and stack[-1][0] == "class" and re.fullmatch(r"\s*(public|private|protected)\s*", statement):
+            stack[-1] = ("class", statement.strip() == "public")
+            statement = ""
+        else:
+            statement += char
+        i += 1
+    return names
+
+
+def snake(name):
+    return re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", name).lower() if name[:1].islower() else name
+
+
+def read_not_exposed(path):
+    entries = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        entry = line.split("#", 1)[0].strip()
+        if entry:
+            entries[entry] = line
+    return entries
+
+
+def check(headers, src_dir, not_exposed_file):
+    binding_text = " ".join(p.read_text(encoding="utf-8") for p in sorted(pathlib.Path(src_dir).glob("*.cpp")))
+    bound = without_comments(binding_text)
+    quoted = {name for pair in BOUND_NAME.findall(bound) for name in pair if name}
+    not_exposed = read_not_exposed(pathlib.Path(not_exposed_file))
+    public = set()
+    header_enums = {}
+    for header in headers:
+        text = pathlib.Path(header).read_text(encoding="utf-8")
+        public |= public_functions(text)
+        header_enums.update(enumerators(text))
+    problems = []
+    for name in sorted(public):
+        if snake(name) not in quoted and name not in not_exposed:
+            problems.append(f"{name}: no binding (expected \"{snake(name)}\" in src/*.cpp) and not listed in not_exposed.txt")
+    for entry in sorted(not_exposed):
+        if entry not in public:
+            problems.append(f"{entry}: listed in not_exposed.txt but names no public function")
+    for name, members in sorted(bound_enumerators(binding_text).items()):
+        if name not in header_enums:
+            continue
+        named = {member for member in members if not re.fullmatch(r"Reserved\d+", member)}
+        for member in sorted(header_enums[name] - named):
+            problems.append(f"enum {name}: the header names {member} but the binding has no such member")
+        for member in sorted(named - header_enums[name]):
+            problems.append(f"enum {name}: the binding has {member} but the header does not name it")
+    return problems
+
+
+def public_headers(include):
+    return [
+        include / "gripper.hpp",
+        *sorted((include / "gripper").rglob("*.hpp")),
+        include / "detail" / "control.hpp",
+        include / "detail" / "motion_outcome.hpp",
+    ]
+
+
+def main():
+    here = pathlib.Path(__file__).resolve().parent
+    root = here.parent
+    include = root.parent / "sdk_cpp" / "include" / "Robotiq"
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--src", default=root / "src", type=pathlib.Path)
+    parser.add_argument("--not-exposed", default=here / "not_exposed.txt", type=pathlib.Path)
+    args = parser.parse_args()
+    problems = check(public_headers(include), args.src, args.not_exposed)
+    for problem in problems:
+        print(f"parity: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

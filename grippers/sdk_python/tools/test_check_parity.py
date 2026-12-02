@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Tests for check_parity.py: run with `python3 test_check_parity.py`."""
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+import check_parity as cp  # noqa: E402
+
+TOOLS = pathlib.Path(__file__).resolve().parent
+PROJECT = TOOLS.parent
+INCLUDE = PROJECT.parent / "sdk_cpp" / "include" / "Robotiq"
+
+HEADER = textwrap.dedent(
+    """\
+    #pragma once
+    namespace Robotiq {
+    //! doc mentioning ghost(), not a function
+    class Widget
+    {
+    public:
+       explicit Widget(int a = std::chrono::seconds(3).count());
+       ~Widget();
+       Widget(const Widget&) = delete;
+       [[nodiscard]] int spinSpeed() const;
+       void inlineBody() { helperCall(); }
+    private:
+       void hidden();
+    };
+    namespace detail { void internal(); }
+    ActivationResult doThing(Widget& w, int t = 5);
+    inline constexpr int kLimit = 3;
+    [[nodiscard]] constexpr double convert(double x) { return x * scale(x); }
+    enum class Level : unsigned char { None = 0, Low = 1, High = 2 };
+    }
+    """
+)
+
+
+def public_names(text):
+    return cp.public_functions(text)
+
+
+class PublicFunctions(unittest.TestCase):
+    def test_finds_free_functions_methods_and_constructors(self):
+        names = public_names(HEADER)
+        self.assertEqual({"Widget", "spinSpeed", "inlineBody", "doThing", "convert"}, names)
+
+    def test_reads_a_class_template_whose_header_holds_nested_angle_brackets(self):
+        header = (
+            "namespace Robotiq {\n"
+            "template <typename T, typename = std::enable_if_t<std::is_integral<T>::value>>\n"
+            "class Box { public: void put(T value); };\n"
+            "}\n"
+        )
+        self.assertEqual({"put"}, public_names(header))
+
+    def test_reads_the_functions_of_an_extern_c_block(self):
+        self.assertEqual({"c_function"}, public_names('extern "C" { void c_function(int); }'))
+
+    def test_ignores_the_functions_of_an_anonymous_namespace(self):
+        self.assertEqual({"shown"}, public_names("namespace { void hidden(); }\nvoid shown();\n"))
+
+    def test_a_line_comment_holding_a_block_comment_opener_hides_nothing(self):
+        header = "void before();\n// see the /* marker\nvoid hidden();\n/* later */\nvoid after();\n"
+        self.assertEqual({"before", "hidden", "after"}, public_names(header))
+
+    def test_a_string_holding_two_slashes_hides_nothing(self):
+        header = 'inline const char* url() { return "https://x"; }\nvoid after();\n'
+        self.assertEqual({"url", "after"}, public_names(header))
+
+    def test_a_quote_character_literal_hides_nothing(self):
+        self.assertEqual({"quote", "after"}, public_names("char quote() { return '\"'; }\nvoid after();\n"))
+
+
+class Enumerators(unittest.TestCase):
+    def test_reads_the_enumerators_and_renames_python_keywords(self):
+        self.assertEqual({"Level": {"None_", "Low", "High"}}, cp.enumerators(HEADER))
+
+    def test_reads_bound_enum_members(self):
+        binding = 'nb::enum_<Level>(m, "Level").value("None_", Level::None).value("Low", Level::Low);'
+        self.assertEqual({"Level": {"None_", "Low"}}, cp.bound_enumerators(binding))
+
+    def test_the_real_headers_and_bindings_share_enums_to_compare(self):
+        header_text = " ".join(path.read_text(encoding="utf-8") for path in cp.public_headers(INCLUDE))
+        binding_text = " ".join(path.read_text(encoding="utf-8") for path in (PROJECT / "src").glob("*.cpp"))
+        shared = set(cp.enumerators(header_text)) & set(cp.bound_enumerators(binding_text))
+        self.assertGreaterEqual(shared, {"GripperFault", "ControllerFault", "FaultSeverity", "MotionOutcome"})
+
+
+class RealHeaders(unittest.TestCase):
+    def test_finds_the_functions_the_bindings_exist_for(self):
+        found = set()
+        for header in cp.public_headers(INCLUDE):
+            found |= public_names(header.read_text(encoding="utf-8"))
+        canaries = {
+            "Gripper",
+            "activate",
+            "recoverFromFault",
+            "makeFakeGripper",
+            "profileNamed",
+            "severity",
+            "moveTo",
+            "open",
+            "close",
+            "getState",
+            "getHealth",
+        }
+        self.assertLessEqual(canaries, found)
+
+
+class Naming(unittest.TestCase):
+    def test_snake_case(self):
+        self.assertEqual("spin_speed", cp.snake("spinSpeed"))
+        self.assertEqual("move_to", cp.snake("moveTo"))
+        self.assertEqual("open", cp.snake("open"))
+        self.assertEqual("Widget", cp.snake("Widget"))
+        self.assertEqual("make_fake_gripper", cp.snake("makeFakeGripper"))
+
+
+class Check(unittest.TestCase):
+    FULL = (
+        'm.def(\n   "do_thing", f); c.def("spin_speed"); c.def("inline_body"); m.def("convert");'
+        ' nb::exception<Widget>(m, "Widget", base);'
+        ' nb::enum_<Level>(m, "Level").value("None_", Level::None).value("Low", Level::Low)'
+        '.value("High", Level::High);'
+    )
+
+    def run_check(self, binding, not_exposed):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "include").mkdir()
+            (root / "include" / "w.hpp").write_text(HEADER)
+            (root / "src").mkdir()
+            (root / "src" / "w.cpp").write_text(binding)
+            (root / "not_exposed.txt").write_text(not_exposed)
+            return cp.check([root / "include" / "w.hpp"], root / "src", root / "not_exposed.txt")
+
+    def test_passes_when_everything_is_bound(self):
+        self.assertEqual([], self.run_check(self.FULL, ""))
+
+    def test_binds_through_def_prop_and_def_static_forms(self):
+        binding = self.FULL.replace('c.def("spin_speed");', 'c.def_prop_ro("spin_speed", f); c.def_static("inline_body", g);')
+        self.assertEqual([], self.run_check(binding, ""))
+
+    def test_an_argument_name_does_not_count_as_a_binding(self):
+        binding = self.FULL.replace('c.def("spin_speed");', 'c.def("other", nb::arg("spin_speed"));')
+        problems = self.run_check(binding, "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("spinSpeed", problems[0])
+
+    def test_a_commented_out_binding_does_not_count(self):
+        binding = self.FULL.replace('c.def("spin_speed");', '// c.def("spin_speed");\n/* c.def("spin_speed"); */')
+        problems = self.run_check(binding, "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("spinSpeed", problems[0])
+
+    def test_fails_on_an_unbound_function(self):
+        problems = self.run_check(self.FULL.replace('c.def("spin_speed");', ""), "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("spinSpeed", problems[0])
+
+    def test_not_exposed_entry_satisfies_the_check(self):
+        problems = self.run_check(self.FULL.replace('c.def("spin_speed");', ""), "spinSpeed  # raw access\n")
+        self.assertEqual([], problems)
+
+    def test_fails_on_a_stale_not_exposed_entry(self):
+        problems = self.run_check(self.FULL, "vanished\n")
+        self.assertEqual(1, len(problems))
+        self.assertIn("vanished", problems[0])
+
+    def test_fails_when_the_header_names_an_enumerator_the_binding_lacks(self):
+        problems = self.run_check(self.FULL.replace('.value("High", Level::High)', ""), "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("High", problems[0])
+
+    def test_fails_when_the_binding_has_a_member_the_header_does_not_name(self):
+        problems = self.run_check(self.FULL.replace('.value("Low"', '.value("Medium", Level::Medium).value("Low"'), "")
+        self.assertEqual(1, len(problems))
+        self.assertIn("Medium", problems[0])
+
+    def test_reserved_members_stand_for_codes_the_header_does_not_name(self):
+        binding = self.FULL.replace('.value("Low"', '.value("Reserved3", Level(3)).value("Low"')
+        self.assertEqual([], self.run_check(binding, ""))
+
+
+class Main(unittest.TestCase):
+    def run_main(self, src):
+        return subprocess.run(
+            [sys.executable, str(TOOLS / "check_parity.py"), "--src", str(src)], capture_output=True, text=True
+        )
+
+    def copy_src(self, tmp):
+        target = pathlib.Path(tmp) / "src"
+        shutil.copytree(PROJECT / "src", target)
+        return target
+
+    def test_the_real_tree_passes(self):
+        result = self.run_main(PROJECT / "src")
+        self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_a_missing_binding_in_the_real_sources_fails_and_names_the_function(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self.copy_src(tmp)
+            control = src / "control.cpp"
+            control.write_text(control.read_text().replace('"move_to"', '"renamed"'))
+            result = self.run_main(src)
+        self.assertEqual(1, result.returncode)
+        self.assertIn("moveTo", result.stderr)
+
+    def test_a_missing_enum_member_in_the_real_sources_fails_and_names_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self.copy_src(tmp)
+            motion = src / "motion_outcome.cpp"
+            motion.write_text(motion.read_text().replace('.value("NotSent", MotionOutcome::NotSent)', ""))
+            result = self.run_main(src)
+        self.assertEqual(1, result.returncode)
+        self.assertIn("NotSent", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
