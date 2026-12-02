@@ -56,7 +56,8 @@ void bindControl(nb::module_& m)
              "documented on Robotiq::detail::moveTo in the C++ SDK.\n\n"
              "TimedOut means the call stopped waiting, not that the motion was cancelled: the request stays in force, "
              "so the fingers may still move afterwards. There is no stop call: send another command to replace it. "
-             "After a TimedOut, read get_health and then get_state.",
+             "After a TimedOut, read get_health and then get_state.\n\n"
+             "Provisional: this function will change when the SDK's public control API is defined.",
              nb::arg("gripper"),
              nb::arg("opening_metres"),
              nb::arg("profile"));
@@ -65,7 +66,8 @@ void bindControl(nb::module_& m)
              "open",
              &detail::open,
              "Open the fingers fully and block until the motion ends. See move_to for the arguments and for what "
-             "TimedOut means.",
+             "TimedOut means.\n\n"
+             "Provisional: this function will change when the SDK's public control API is defined.",
              nb::arg("gripper"),
              nb::arg("profile"));
 
@@ -74,7 +76,8 @@ void bindControl(nb::module_& m)
              &detail::close,
              "Close the fingers fully and block until the motion ends. StoppedOnObject means the fingers stopped "
              "before the closed position, on a part or on anything else between them. See move_to for the arguments "
-             "and for what TimedOut means.",
+             "and for what TimedOut means.\n\n"
+             "Provisional: this function will change when the SDK's public control API is defined.",
              nb::arg("gripper"),
              nb::arg("profile"));
 
@@ -84,12 +87,14 @@ void bindControl(nb::module_& m)
          nb::arg("profile"),
          "Read the opening in metres and the object detection from the latest status. Non-blocking.\n\n"
          "Only current while get_health(gripper).reachable is true. opening_metres is None when the profile cannot "
-         "convert the position.");
+         "convert the position.\n\n"
+         "Provisional: this function will change when the SDK's public control API is defined.");
 
    m.def("get_health",
          &getHealth,
          nb::arg("gripper"),
          "Read the link, activation and fault state from the latest status. Non-blocking.\n\n"
          "See Robotiq::detail::getHealth in the C++ SDK for when the fields are stale and what needs_recover "
-         "covers.");
+         "covers.\n\n"
+         "Provisional: this function will change when the SDK's public control API is defined.");
 }

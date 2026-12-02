@@ -313,16 +313,22 @@ def move_to(gripper: Gripper, opening_metres: float, profile: DeviceProfile, *, 
     speed is in metres per second and effort is 0 to 1; both are required and keyword-only, and timeout is a datetime.timedelta. Returns a MotionResult. How the arguments convert, and what each outcome means, is documented on Robotiq::detail::moveTo in the C++ SDK.
 
     TimedOut means the call stopped waiting, not that the motion was cancelled: the request stays in force, so the fingers may still move afterwards. There is no stop call: send another command to replace it. After a TimedOut, read get_health and then get_state.
+
+    Provisional: this function will change when the SDK's public control API is defined.
     """
 
 def open(gripper: Gripper, profile: DeviceProfile, *, speed: float, effort: float, timeout: datetime.timedelta = ...) -> MotionResult:
     """
     Open the fingers fully and block until the motion ends. See move_to for the arguments and for what TimedOut means.
+
+    Provisional: this function will change when the SDK's public control API is defined.
     """
 
 def close(gripper: Gripper, profile: DeviceProfile, *, speed: float, effort: float, timeout: datetime.timedelta = ...) -> MotionResult:
     """
     Close the fingers fully and block until the motion ends. StoppedOnObject means the fingers stopped before the closed position, on a part or on anything else between them. See move_to for the arguments and for what TimedOut means.
+
+    Provisional: this function will change when the SDK's public control API is defined.
     """
 
 def get_state(gripper: Gripper, profile: DeviceProfile) -> State:
@@ -330,6 +336,8 @@ def get_state(gripper: Gripper, profile: DeviceProfile) -> State:
     Read the opening in metres and the object detection from the latest status. Non-blocking.
 
     Only current while get_health(gripper).reachable is true. opening_metres is None when the profile cannot convert the position.
+
+    Provisional: this function will change when the SDK's public control API is defined.
     """
 
 def get_health(gripper: Gripper) -> Health:
@@ -337,4 +345,6 @@ def get_health(gripper: Gripper) -> Health:
     Read the link, activation and fault state from the latest status. Non-blocking.
 
     See Robotiq::detail::getHealth in the C++ SDK for when the fields are stale and what needs_recover covers.
+
+    Provisional: this function will change when the SDK's public control API is defined.
     """
