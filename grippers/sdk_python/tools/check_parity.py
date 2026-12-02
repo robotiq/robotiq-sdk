@@ -40,15 +40,16 @@ KEYWORDS = {
     "decltype", "deprecated", "nodiscard", "operator", "defined", "throw", "requires",
 }
 BOUND_DEF = re.compile(r'\.def(?:_rw|_ro|_static|_prop_rw|_prop_ro)?\(\s*(?:"(\w+)"|(nb::init\b))')
-OWNER = re.compile(r"\s*nb::(class_|enum_|exception)<\s*([\w:]+)")
+OWNER = re.compile(r"\s*(?:auto\s+\w+\s*=\s*)?(?:nb|nanobind)::(class_|enum_|exception)\s*<\s*([\w:]+)")
 RECEIVER = re.compile(r"\s*(\w+)\s*\.\s*def")
 CLASS_HEAD = re.compile(r"(?:template\s*<.*>\s*)?(class|struct)\b\s*(?:\[\[[^\]]*\]\]\s*)*(\w+)?", re.S)
 BOUND_DETAIL_HEADERS = ("detail/control.hpp", "detail/motion_outcome.hpp")
 
+DIRECTIVE = re.compile(r"^[ \t]*#(?:\\\n|[^\n])*", re.M)
+CONDITIONAL = re.compile(r"#\s*(?:if|ifdef|ifndef|elif|else|endif)\b")
 TOKEN = re.compile(r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\\n])*\"|'(?:\\[^\n]|[^'\\\n])'", re.S)
 ENUM = re.compile(r"\benum\s+(?:class|struct)\s+(\w+)\s*(?::[^{;]*)?\{([^}]*)\}")
 BOUND_MEMBER = re.compile(r'\.value\(\s*"(\w+)"')
-ENUM_OWNER = re.compile(r"\benum_\s*<\s*([\w:]+)")
 BOUND_VALUE = re.compile(r'\.value\(\s*"(\w+)"\s*,\s*(?:::)?(\w+(?:::\w+)*)\s*[,)]')
 RESERVED = re.compile(r"Reserved\d+")
 BINDING_HELPERS = ("defMotion",)
@@ -67,13 +68,21 @@ def blank_tokens(text, keep_strings):
     return TOKEN.sub(replace, text)
 
 
+def without_directives(text):
+    return DIRECTIVE.sub(" ", text)
+
+
 def without_comments(text):
-    return blank_tokens(text, keep_strings=True)
+    return without_directives(blank_tokens(text, keep_strings=True))
 
 
 def strip(text):
-    text = blank_tokens(text, keep_strings=False)
-    return re.sub(r"^\s*#[^\n]*(?:\\\n[^\n]*)*", " ", text, flags=re.M)
+    return without_directives(blank_tokens(text, keep_strings=False))
+
+
+def first_conditional(text):
+    directives = DIRECTIVE.findall(blank_tokens(text, keep_strings=True))
+    return next((line.strip() for line in directives if CONDITIONAL.match(line.strip())), None)
 
 
 def python_name(enumerator):
@@ -88,18 +97,23 @@ def enumerators(text):
     return found
 
 
+def bound_type(statement, kind):
+    owner = OWNER.match(statement)
+    return owner.group(2).split("::")[-1] if owner and owner.group(1) == kind else None
+
+
 def enum_chains(text):
     for statement in statements(without_comments(text)):
-        owner = ENUM_OWNER.search(statement)
-        if owner:
-            yield owner.group(1).split("::")[-1], statement
+        name = bound_type(statement, "enum_")
+        if name:
+            yield name, statement
 
 
 def unplaced_enum_values(text):
     return [
         statement
         for statement in statements(without_comments(text))
-        if BOUND_MEMBER.search(statement) and not ENUM_OWNER.search(statement)
+        if BOUND_MEMBER.search(statement) and not bound_type(statement, "enum_")
     ]
 
 
@@ -271,8 +285,17 @@ def read_not_exposed(path):
 
 
 def check(headers, src_dir, not_exposed_file):
-    binding_text = " ".join(p.read_text(encoding="utf-8") for p in sorted(pathlib.Path(src_dir).glob("*.cpp")))
+    sources = {p.name: p.read_text(encoding="utf-8") for p in sorted(pathlib.Path(src_dir).glob("*.cpp"))}
+    binding_text = " ".join(sources.values())
     bound, problems = bound_functions(binding_text)
+    for name, text in sources.items():
+        conditional = first_conditional(text)
+        if conditional:
+            problems.append(
+                f"{name}: {conditional}: a preprocessor conditional in a binding source: the check cannot tell which "
+                "branch is compiled, so it cannot tell what is bound; keep conditionals out of src/*.cpp or teach "
+                "check_parity.py"
+            )
     not_exposed = read_not_exposed(pathlib.Path(not_exposed_file))
     public = set()
     header_enums = {}

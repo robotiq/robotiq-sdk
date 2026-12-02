@@ -33,8 +33,11 @@ for a free function; a constructor is bound by `nb::init`, a `"__init__"` def or
 `nb::exception<Class>`. A call `helper(m, "name", ...)` of a helper listed in
 `BINDING_HELPERS` counts like `m.def("name", ...)`: that is how the motion
 options are written once. A `raw` bound on another class does not bind
-`FaultStatus::raw`. A `.def` the check cannot place (bound through a variable,
-or a helper it was not taught) is reported, never skipped.
+`FaultStatus::raw`. A class or an enum is found where its statement starts,
+either `nb::class_<T>(...)` or `auto name = nb::class_<T>(...)` (and likewise
+`nb::enum_<T>`, `nb::exception<T>`, or the `nanobind::` spelling). A `.def` the
+check cannot place (bound through a variable, or a helper it was not taught) is
+reported, never skipped.
 
 **Enums.** The members of a bound enum must be the header's enumerators
 (`None` is `None_`; `ReservedN` members stand for codes the header does not
@@ -43,6 +46,9 @@ its own name. A bound enum that no header declares fails.
 
 **Unreadable input fails.** A header whose braces or parentheses do not balance
 is refused by path, because the functions after the mismatch would not be read.
+A preprocessor conditional (`#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`,
+`#endif`) in a `src/*.cpp` file is refused by file name, because the check
+cannot tell which branch is compiled; the other preprocessor lines are skipped.
 
 **What it does not check.** Signatures: an overload that is not bound is not
 seen. Data members: only functions are required. The other direction: nothing

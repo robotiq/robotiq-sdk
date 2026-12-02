@@ -99,6 +99,10 @@ class PublicFunctions(unittest.TestCase):
     def test_a_quote_character_literal_hides_nothing(self):
         self.assertEqual({"quote", "after"}, public_names("char quote() { return '\"'; }\nvoid after();\n"))
 
+    def test_a_macro_continued_over_several_lines_declares_nothing(self):
+        header = "#define DECLARE(x) \\\n   void leaked(x); \\\n   void alsoLeaked(x)\nvoid after();\n"
+        self.assertEqual({"after"}, public_names(header))
+
 
 class Unbalanced(unittest.TestCase):
     CONDITIONAL = "#if A\nclass W {\n#else\nclass W : public B {\n#endif\npublic: void alpha(); };\nvoid after();\n"
@@ -304,11 +308,36 @@ class Check(unittest.TestCase):
         self.assertIn("doThing", problems[0])
 
     def test_a_def_on_an_expression_is_reported(self):
-        binding = self.FULL + ' auto cls = nb::class_<Widget>(m, "Widget").def("extra", f);'
+        binding = self.FULL + ' wrap(nb::class_<Widget>(m, "Widget")).def("extra", f);'
         problems = self.run_check(binding, "")
         self.assertEqual(1, len(problems))
         self.assertIn("an expression", problems[0])
         self.assertIn("extra", problems[0])
+
+    def test_a_class_is_read_wherever_its_statement_starts_like_an_enum(self):
+        for opener in ('auto widget = nb::class_<Widget>(m, "Widget")', 'nanobind::class_<Widget>(m, "Widget")'):
+            binding = self.FULL.replace('nb::class_<Widget>(m, "Widget")', opener)
+            self.assertEqual([], self.run_check(binding, ""), opener)
+            problems = self.run_check(binding.replace('.def("spin_speed", f)', ""), "")
+            self.assertEqual(1, len(problems), opener)
+            self.assertIn("Widget::spinSpeed", problems[0])
+
+    def test_a_preprocessor_line_between_bindings_does_not_hide_them(self):
+        binding = self.WIDGET + "\n#define LOCAL(x) \\\n   x\n" + self.FREE + "\n#pragma once\n" + self.LEVEL
+        self.assertEqual([], self.run_check(binding, ""))
+
+    def test_a_preprocessor_conditional_in_a_binding_source_is_reported(self):
+        for opener in ("#if 0", "#ifdef FEATURE", "#ifndef FEATURE"):
+            binding = self.WIDGET + f"\n{opener}\n" + self.FREE + "\n#endif\n" + self.LEVEL
+            problems = self.run_check(binding, "")
+            self.assertEqual(1, len(problems), opener)
+            self.assertIn("w.cpp", problems[0])
+            self.assertIn(opener, problems[0])
+            self.assertIn("which branch is compiled", problems[0])
+
+    def test_a_commented_out_conditional_is_not_reported(self):
+        binding = self.FULL + "\n// #if 0\n/* #endif */\n"
+        self.assertEqual([], self.run_check(binding, ""))
 
     def test_the_message_tells_what_to_write_for_each_kind_of_function(self):
         expected = {
