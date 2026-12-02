@@ -237,6 +237,33 @@ class CheckTest(unittest.TestCase):
             },
         )
 
+    def test_the_marketplace_entry_points_at_the_plugin(self) -> None:
+        self.expect(
+            "names",
+            {
+                "entry name": self.set_marketplace(lambda d: d["plugins"][0].update(name="grippers")),
+                "entry source": self.set_marketplace(lambda d: d["plugins"][0].update(source="./plugins/other")),
+                "entry source without ./": self.set_marketplace(
+                    lambda d: d["plugins"][0].update(source="claude-plugin/robotiq-connector")
+                ),
+                "entry description": self.set_marketplace(lambda d: d["plugins"][0].update(description="Other.")),
+                "two plugins": self.set_marketplace(lambda d: d["plugins"].append(dict(d["plugins"][0]))),
+                "no plugin": self.set_marketplace(lambda d: d.update(plugins=[])),
+            },
+        )
+
+    def test_the_manifest_declares_the_hosts_it_reaches(self) -> None:
+        self.expect(
+            "hosts",
+            {
+                "missing": self.set_manifest(lambda d: d.pop("network")),
+                "empty": self.set_manifest(lambda d: d.update(network={"hosts": []})),
+                "not a list of names": self.set_manifest(lambda d: d.update(network={"hosts": [1]})),
+                "empty name": self.set_manifest(lambda d: d.update(network={"hosts": ["pypi.org", ""]})),
+                "a string": self.set_manifest(lambda d: d.update(network={"hosts": "pypi.org"})),
+            },
+        )
+
     def test_a_missing_file_is_reported_as_a_structure_problem(self) -> None:
         self.build()
         self.servers.unlink()

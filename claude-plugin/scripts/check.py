@@ -49,9 +49,31 @@ def check_options(manifest: Any) -> list[Finding]:
     return []
 
 
+def check_names(marketplace: Any, manifest: Any) -> list[Finding]:
+    entries = marketplace.get("plugins", [])
+    if len(entries) != 1:
+        return [Finding("names", "the marketplace must list exactly one plugin")]
+    findings = []
+    if entries[0].get("name") != manifest.get("name"):
+        findings.append(Finding("names", "the marketplace entry name differs from the plugin name"))
+    if entries[0].get("description") != manifest.get("description"):
+        findings.append(Finding("names", "the marketplace entry description differs from the plugin description"))
+    if entries[0].get("source") != f"./{PLUGIN_PATH.as_posix()}":
+        findings.append(Finding("names", f"the marketplace entry source must be ./{PLUGIN_PATH.as_posix()}"))
+    return findings
+
+
+def check_hosts(manifest: Any) -> list[Finding]:
+    hosts = manifest.get("network", {}).get("hosts")
+    if not (isinstance(hosts, list) and hosts and all(isinstance(host, str) and host for host in hosts)):
+        return [Finding("hosts", "plugin.json must list the hosts the plugin reaches under network.hosts")]
+    return []
+
+
 def check_repository(root: Path) -> list[Finding]:
     plugin = root / PLUGIN_PATH
     try:
+        marketplace = load(root / ".claude-plugin" / "marketplace.json")
         manifest = load(plugin / ".claude-plugin" / "plugin.json")
         servers = load(plugin / ".mcp.json")
     except (OSError, ValueError) as error:
@@ -60,6 +82,8 @@ def check_repository(root: Path) -> list[Finding]:
         return [
             *check_launcher(servers),
             *check_options(manifest),
+            *check_names(marketplace, manifest),
+            *check_hosts(manifest),
         ]
     except (AttributeError, TypeError) as error:
         return [Finding("structure", f"a file holds a value of the wrong type: {error}")]
