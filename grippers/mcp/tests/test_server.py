@@ -25,7 +25,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from robotiq_mcp import __version__, server
 from robotiq_mcp.backend import BackendState
-from robotiq_mcp.defaults import DEFAULT_EFFORT, GRIPPER_NAME
+from robotiq_mcp.defaults import DEFAULT_EFFORT, GRIPPER_NAME, REAL_BACKEND
 from robotiq_mcp.discovery import discover_grippers
 from robotiq_mcp.errors import DiscoveryError
 from robotiq_mcp.models import GripperConfiguration, GripperMotionResult
@@ -655,7 +655,7 @@ def test_the_configure_tool_applies_the_values_through_the_service(gripper):
 
     def configurator(model, port):
         configured.append((model, port))
-        return GripperConfiguration(model=model, port=port, detail="Applied.")
+        return GripperConfiguration(model=model, port=port, detail="Applied.", backend=REAL_BACKEND)
 
     mcp = build_mcp(GripperService(lambda: {GRIPPER_NAME: gripper}, configurator))
 

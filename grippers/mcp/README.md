@@ -36,9 +36,10 @@ variables below, or in the conversation, where Claude asks the user and calls
 | Variable | Meaning |
 |---|---|
 | `ROBOTIQ_GRIPPER_MODEL` | `2f_85` or `2f_140`. The Hand-E names `hand_e`, `hand_e_100` and `hand_e_c10` are accepted and not tested. Without it, Claude asks which gripper the user has. |
-| `ROBOTIQ_GRIPPER_PORT` | Optional. The serial port of the gripper. Without it, the one FTDI USB serial port found is used; zero or several is an error that lists the ports and tells Claude to ask. |
+| `ROBOTIQ_GRIPPER_PORT` | Optional. The serial port of the gripper. Without it, the one FTDI USB serial port found is used; zero or several is an error that lists the ports and tells Claude to ask. Ignored when `ROBOTIQ_GRIPPER_SIMULATED` is `1`. |
+| `ROBOTIQ_GRIPPER_SIMULATED` | Optional. `1` for a simulated gripper, which uses no port and still needs a model, from `ROBOTIQ_GRIPPER_MODEL` or `gripper_configure`; `0`, empty or unset for a real one. Any other value is refused, so that a mistyped value never selects a real gripper by accident. |
 
-A change to either variable applies once the server is reconnected (in Claude Code, run
+A change to one of these variables applies once the server is reconnected (in Claude Code, run
 `/mcp`) or the client is restarted. `gripper_configure` accepts a serial port that the
 computer lists (also by its stable name, such as one in `/dev/serial/by-id`) or a device file such
 as a pseudo-terminal, and it says what it replaced. What it sets applies at the next call that
@@ -49,7 +50,7 @@ Claude asks again unless the variables are set.
 
 | Tool | What it does |
 |---|---|
-| `gripper_list_grippers` | Name, model, fully-open width and finger speed range. Does not contact the gripper. |
+| `gripper_list_grippers` | Name, model, backend (`sdk` or `simulated`), fully-open width and finger speed range. Does not contact the gripper. |
 | `gripper_configure` | Name the gripper model and, when needed, the serial port. Sends nothing to the gripper and moves nothing. Refused once the gripper has been used: restart the server first. |
 | `gripper_get_state` | Opening in millimetres and the gripper's own object detection. |
 | `gripper_get_health` | Reachable, active, fault, and whether a recovery is needed. |
@@ -94,13 +95,14 @@ Claude asks again unless the variables are set.
 ## Troubleshooting
 
 A connection that failed is tried again at the next tool call, so fixing the cause is
-enough. A change to the two variables needs a reconnect; a model or a port given with
+enough. A change to the environment variables needs a reconnect; a model or a port given with
 `gripper_configure` applies at the next call that needs the gripper, until the gripper has been
 used.
 
 | Message or symptom | What to do |
 |---|---|
 | The gripper model is not set | Claude asks which gripper the user has and calls `gripper_configure`. To set it once for every session, set `ROBOTIQ_GRIPPER_MODEL` in the server's configuration, then reconnect. |
+| `ROBOTIQ_GRIPPER_SIMULATED` is '…', which is neither 1 nor 0 | Set it to `1` for the simulation, or remove it for a real gripper, then reconnect. |
 | No Robotiq gripper port was found | Plug in the gripper's USB cable, or give Claude the port: it calls `gripper_configure`. To set it for every session, set `ROBOTIQ_GRIPPER_PORT`. |
 | Several FTDI USB serial ports were found | Tell Claude which port is the gripper's: it calls `gripper_configure`. To set it for every session, set `ROBOTIQ_GRIPPER_PORT`. |
 | The port is in use by another program | Close the other MCP server, Robotiq tool or serial terminal. |
@@ -140,9 +142,9 @@ Contact: support@robotiq.com.
 ## Versioning
 
 The version is the repository's `VERSION`. What counts as the documented API: the tool
-names and their arguments, the `outcome` values, the result field names and the two
-environment variables. The wording of the descriptions and of `detail` is for the model,
-not for parsers.
+names and their arguments, the `outcome` values, the result field names, the `backend`
+values `sdk` and `simulated`, and the environment variables. The wording of the
+descriptions and of `detail` is for the model, not for parsers.
 
 ## License
 

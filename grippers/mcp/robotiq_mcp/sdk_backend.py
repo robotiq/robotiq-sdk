@@ -21,6 +21,7 @@ from robotiq_mcp.backend import (
     BackendState,
     Outcome,
 )
+from robotiq_mcp.defaults import REAL_BACKEND
 from robotiq_mcp.errors import ConfigurationError
 
 MM_PER_M = 1000.0
@@ -137,9 +138,10 @@ RECOVERY_TIMEOUT = (
 
 
 class SdkBackend:
-    name: str = "sdk"
-
-    def __init__(self, model: str, profile: DeviceProfile, connect: Callable[[], Gripper]) -> None:
+    def __init__(
+        self, model: str, profile: DeviceProfile, connect: Callable[[], Gripper], name: str = REAL_BACKEND
+    ) -> None:
+        self.name = name
         self.model = model
         self._profile = profile
         self._connect = connect
