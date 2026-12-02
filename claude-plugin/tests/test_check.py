@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import struct
 import subprocess
@@ -10,6 +12,7 @@ import zlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -96,6 +99,54 @@ def stage(root: Path) -> None:
 class RepositoryTest(unittest.TestCase):
     def test_the_repository_passes_every_check(self) -> None:
         self.assertEqual(check.check_repository(REPOSITORY), [])
+
+    def test_the_validation_commands_are_exactly_these(self) -> None:
+        plugin = str(REPOSITORY / "claude-plugin" / "robotiq-connector")
+        self.assertEqual(
+            check.claude_commands(REPOSITORY),
+            [
+                ["claude", "plugin", "validate", "--profile", "directory", "--strict", plugin],
+                ["claude", "plugin", "validate", "--strict", str(REPOSITORY)],
+            ],
+        )
+
+
+class MainTest(unittest.TestCase):
+    PASS = [sys.executable, "-c", "pass"]
+    FAIL = [sys.executable, "-c", "raise SystemExit(1)"]
+
+    def run_main(self, findings: list[check.Finding], commands: list[list[str]]) -> tuple[int, str]:
+        output = io.StringIO()
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(check, "check_repository", return_value=findings))
+            stack.enter_context(mock.patch.object(check, "claude_commands", return_value=commands))
+            stack.enter_context(contextlib.redirect_stdout(output))
+            return check.main(), output.getvalue()
+
+    def test_a_clean_repository_and_passing_validations_exit_zero(self) -> None:
+        self.assertEqual(self.run_main([], [self.PASS, self.PASS])[0], 0)
+
+    def test_a_finding_fails_the_run_and_is_printed(self) -> None:
+        code, output = self.run_main([check.Finding("launcher", "bad")], [self.PASS, self.PASS])
+        self.assertEqual((code, output), (1, "launcher: bad\n"))
+
+    def test_either_validation_failing_fails_the_run(self) -> None:
+        for label, commands in {"first": [self.FAIL, self.PASS], "second": [self.PASS, self.FAIL]}.items():
+            with self.subTest(label):
+                self.assertEqual(self.run_main([], commands)[0], 1)
+
+    def test_a_missing_claude_command_fails_the_run(self) -> None:
+        code, output = self.run_main([], [["no-such-command-anywhere"]])
+        self.assertEqual(code, 1)
+        self.assertIn("claude is not installed", output)
+
+    def test_the_checks_run_on_the_repository_root(self) -> None:
+        with (
+            mock.patch.object(check, "check_repository", return_value=[]) as checked,
+            mock.patch.object(check, "claude_commands", return_value=[]),
+        ):
+            check.main()
+        checked.assert_called_once_with(REPOSITORY)
 
 
 class CheckTest(unittest.TestCase):
