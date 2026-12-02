@@ -5,6 +5,8 @@ gripper over a serial port (RS-485), usually through a USB adapter. It speaks MC
 stdio and drives it through the
 `robotiq-grippers` Python bindings of the SDK (`grippers/sdk_python`).
 
+No gripper at hand? See [Try it without a gripper](#try-it-without-a-gripper).
+
 ## Requirements
 
 - Linux. The bindings are built and tested on Linux only so far.
@@ -27,6 +29,49 @@ toolchain. Once the package is published, the path source is dropped and the pin
 stays. The first start builds the bindings, which takes about a minute: run
 `uv sync --directory grippers/mcp` once beforehand so that the client does not wait for it.
 
+## Try it without a gripper
+
+The simulation is for trying the server, and for reviewing it, when no gripper is at hand: it
+shows that the server starts, that the tools answer and how Claude behaves with them. It
+says nothing about how a real gripper moves, grips or releases, and it is not a substitute for
+a test on one.
+
+From the root of the repository (the same `uv` and C++ toolchain as above are needed until
+`robotiq-grippers` is published):
+
+```
+claude mcp add robotiq-simulated -e ROBOTIQ_GRIPPER_MODEL=2f_85 -e ROBOTIQ_GRIPPER_SIMULATED=1 -- uv run --directory grippers/mcp robotiq-mcp
+```
+
+Then try:
+
+- "Which grippers are connected, and which backend answers?"
+- "Close the gripper, then tell me its opening and whether it is healthy."
+- "Move the gripper to 40 mm and tell me what it reached."
+
+To stop, run `claude mcp remove robotiq-simulated`.
+
+The SDK's own simulated gripper stands in for the device, so no port is needed and nothing
+moves. The listing reports the backend `simulated` under the name `gripper_simulated`, and every
+result carries the backend. Check that before relying on it: a mistyped value of the variable, and
+a mistyped name that starts with `ROBOTIQ_GRIPPER_SIM`, are refused, but any other mistyped
+variable name is not caught, and a real gripper is used if one is connected.
+
+The simulated gripper starts like one that was just powered: it is not active, so its first
+motion is refused until `gripper_activate` has run. The instructions of the simulated server tell
+Claude to call it without asking, since no finger moves for real.
+
+Keep the simulated server under its own name and do not allow-list its tools: a permission rule
+belongs to the server's name, so it would still apply if that name were later pointed at a real
+gripper. To use hardware, add the server again under another name.
+
+What the simulation does not show: it has no travel time, so every motion ends after about a
+quarter of a second whatever the speed and the effort; nothing in it stands between the fingers
+or raises a fault, so `stopped_on_object` does not occur and `gripper_recover` is refused; and
+openings come back rounded the way the gripper's registers round them (asking for 40 mm
+reports about 40.07 mm). It runs on Linux and on macOS (arm64): the launch test that drives it
+through the installed command runs on Linux in CI. Windows has not been tried.
+
 ## Configuration
 
 The model and the port can be given in two ways: by whoever runs the server, with the
@@ -37,7 +82,7 @@ variables below, or in the conversation, where Claude asks the user and calls
 |---|---|
 | `ROBOTIQ_GRIPPER_MODEL` | `2f_85` or `2f_140`. The Hand-E names `hand_e`, `hand_e_100` and `hand_e_c10` are accepted and not tested. Without it, Claude asks which gripper the user has. |
 | `ROBOTIQ_GRIPPER_PORT` | Optional. The serial port of the gripper. Without it, the one FTDI USB serial port found is used; zero or several is an error that lists the ports and tells Claude to ask. Ignored when `ROBOTIQ_GRIPPER_SIMULATED` is `1`. |
-| `ROBOTIQ_GRIPPER_SIMULATED` | Optional. `1` for a simulated gripper, which uses no port and still needs a model, from `ROBOTIQ_GRIPPER_MODEL` or `gripper_configure`; `0`, empty or unset for a real one. Any other value is refused, so that a mistyped value never selects a real gripper by accident. |
+| `ROBOTIQ_GRIPPER_SIMULATED` | Optional. `1` for a simulated gripper, which uses no port (a port given to `gripper_configure` is neither checked nor stored) and still needs a model, from `ROBOTIQ_GRIPPER_MODEL` or `gripper_configure`; `0`, empty or unset for a real one. Any other value, and any other name that starts with `ROBOTIQ_GRIPPER_SIM`, is refused, so that a mistyped value or name never selects a real gripper by accident. |
 
 A change to one of these variables applies once the server is reconnected (in Claude Code, run
 `/mcp`) or the client is restarted. `gripper_configure` accepts a serial port that the
@@ -105,7 +150,8 @@ used.
 |---|---|
 | The gripper model is not set | Claude asks which gripper the user has and calls `gripper_configure`. To set it once for every session, set `ROBOTIQ_GRIPPER_MODEL` in the server's configuration, then reconnect. |
 | `ROBOTIQ_GRIPPER_SIMULATED` is '…', which is neither 1 nor 0 | Set it to `1` for the simulation, or remove it for a real gripper, then reconnect. |
-| No Robotiq gripper port was found | Plug in the gripper's USB cable, or give Claude the port: it calls `gripper_configure`. To set it for every session, set `ROBOTIQ_GRIPPER_PORT`. |
+| … looks like a mistyped `ROBOTIQ_GRIPPER_SIMULATED` | Correct the variable name, or remove it for a real gripper, then reconnect. |
+| No Robotiq gripper port was found | Plug in the gripper's USB cable, or give Claude the port: it calls `gripper_configure`. To set it for every session, set `ROBOTIQ_GRIPPER_PORT`. No gripper at hand? See [Try it without a gripper](#try-it-without-a-gripper). |
 | Several FTDI USB serial ports were found | Tell Claude which port is the gripper's: it calls `gripper_configure`. To set it for every session, set `ROBOTIQ_GRIPPER_PORT`. |
 | The port is in use by another program | Close the other MCP server, Robotiq tool or serial terminal. |
 | Permission denied | On Linux, add the user to the group that owns the port, usually `dialout` (`uucp` on some distributions), then log out and back in. |

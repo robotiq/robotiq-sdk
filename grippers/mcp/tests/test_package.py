@@ -1,4 +1,5 @@
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -6,10 +7,24 @@ from pathlib import Path
 import pytest
 
 from robotiq_mcp import __version__
-from robotiq_mcp.connection import MODEL_VARIABLE, PORT_VARIABLE, TESTED_MODELS
-from robotiq_mcp.defaults import DEFAULT_EFFORT, MOTION_TIMEOUT_S
+from robotiq_mcp.connection import (
+    BAD_SIMULATED_VALUE,
+    MODEL_VARIABLE,
+    PORT_VARIABLE,
+    SIMULATED_PREFIX,
+    SIMULATED_VARIABLE,
+    TESTED_MODELS,
+    discover,
+)
+from robotiq_mcp.defaults import DEFAULT_EFFORT, MOTION_TIMEOUT_S, SIMULATED_BACKEND
+from robotiq_mcp.discovery import discover_grippers
 
 REPOSITORY_VERSION = (Path(__file__).parents[3] / "VERSION").read_text().strip()
+README_PATH = Path(__file__).parents[1] / "README.md"
+
+
+def readme_text():
+    return " ".join(README_PATH.read_text().split())
 
 
 def test_the_package_version_is_the_repository_version():
@@ -40,8 +55,38 @@ def test_the_licence_shipped_with_the_package_is_the_repository_licence():
 
 
 def test_the_readme_states_the_values_the_code_uses():
-    readme = (Path(__file__).parents[1] / "README.md").read_text()
+    readme = readme_text()
 
     assert f"{DEFAULT_EFFORT:g} when omitted" in readme
     assert f"after {MOTION_TIMEOUT_S:g} s" in readme
-    assert all(name in readme for name in (*TESTED_MODELS, MODEL_VARIABLE, PORT_VARIABLE))
+    assert all(name in readme for name in (*TESTED_MODELS, MODEL_VARIABLE, PORT_VARIABLE, SIMULATED_VARIABLE))
+
+
+def test_the_documented_simulation_command_selects_the_simulation():
+    command = next(
+        line for line in README_PATH.read_text().splitlines() if line.startswith("claude mcp add robotiq-simulated")
+    )
+    arguments = shlex.split(command)
+    environment = dict(pair.split("=", 1) for flag, pair in zip(arguments, arguments[1:], strict=False) if flag == "-e")
+
+    backends = discover_grippers(environment)
+
+    assert [backend.name for backend in backends.values()] == [SIMULATED_BACKEND]
+
+
+def test_the_readme_quotes_what_the_simulated_gripper_and_the_error_say():
+    readme = readme_text()
+    backend = discover({"ROBOTIQ_GRIPPER_MODEL": "2f_85", "ROBOTIQ_GRIPPER_SIMULATED": "1"})
+    backend.activate()
+    opening = backend.move_to(40.0, DEFAULT_EFFORT, backend.speed_range_mm_s()[1], MOTION_TIMEOUT_S).final_opening_mm
+
+    assert f"{opening:.2f}" in readme
+    assert "which is neither 1 nor 0" in readme
+    assert "which is neither 1 nor 0" in BAD_SIMULATED_VALUE
+
+
+def test_the_readme_keeps_its_two_safety_statements_about_the_simulation():
+    readme = readme_text()
+
+    assert SIMULATED_PREFIX in readme
+    assert "allow-list" in readme
