@@ -187,6 +187,20 @@ class CheckTest(unittest.TestCase):
 
         return write
 
+    def rename(self, name: str) -> Callable[[], None]:
+        def apply() -> None:
+            self.set_manifest(lambda data: data.update(name=name))()
+            self.set_marketplace(lambda data: data["plugins"][0].update(name=name))()
+
+        return apply
+
+    def describe(self, text: str) -> Callable[[], None]:
+        def apply() -> None:
+            self.set_manifest(lambda data: data.update(description=text))()
+            self.set_marketplace(lambda data: data["plugins"][0].update(description=text))()
+
+        return apply
+
     def test_a_valid_tree_has_no_findings(self) -> None:
         self.build()
         self.assertEqual(self.rules(), set())
@@ -237,6 +251,52 @@ class CheckTest(unittest.TestCase):
             },
         )
 
+    def test_the_listing_text_avoids_reserved_and_misleading_words(self) -> None:
+        def skill_description(text: str) -> Callable[[], None]:
+            return self.add(
+                "skills/gripper-setup/SKILL.md", f"---\nname: gripper-setup\ndescription: {text}\n---\n".encode()
+            )
+
+        mutations = {
+            "mcp in the description": self.describe("MCP server for grippers"),
+            "mcp inside a word": self.describe("The robotiqmcp program"),
+            "mcp with an underscore": self.describe("Run mcp_server"),
+            "mcp in a keyword": self.set_manifest(lambda d: d["keywords"].append("mcp")),
+            "official": self.set_manifest(lambda d: d.update(displayName="Official Robotiq Gripper Connector")),
+            "endorsement": self.describe("Gripper plugin, with endorsement"),
+            "partners": self.describe("Built with partners"),
+            "author": self.set_manifest(lambda d: d.update(author={"name": "Official Robotiq"})),
+            "marketplace name": self.set_marketplace(lambda d: d.update(name="mcp-plugins")),
+            "marketplace description": self.set_marketplace(lambda d: d.update(description="MCP plugins")),
+            "marketplace owner": self.set_marketplace(lambda d: d.update(owner={"name": "Official Robotiq"})),
+            "skill description": skill_description("Start the MCP server"),
+        }
+        for name in ("claude", "anthropic", "plugin", "test"):
+            mutations[f"reserved name {name}"] = self.rename(name)
+        self.expect("listing-text", mutations)
+
+    def test_every_name_is_scanned_for_distrusted_words(self) -> None:
+        for label, mutate in {
+            "plugin name only": self.set_manifest(lambda d: d.update(name="robotiq-mcp-connector")),
+            "marketplace entry name only": self.set_marketplace(
+                lambda d: d["plugins"][0].update(name="robotiq-mcp-connector")
+            ),
+        }.items():
+            with self.subTest(label):
+                self.build()
+                mutate()
+                self.assertIn("listing-text", self.rules())
+
+    def test_the_names_are_ascii(self) -> None:
+        self.expect(
+            "listing-text",
+            {
+                "look-alike letter in the display name": self.set_manifest(lambda d: d.update(displayName="Robоtiq")),
+                "invisible character in the author": self.set_manifest(lambda d: d.update(author={"name": "Robotiq​"})),
+                "look-alike letter in the plugin name": self.rename("robоtiq-connector"),
+            },
+        )
+
     def test_the_marketplace_entry_points_at_the_plugin(self) -> None:
         self.expect(
             "names",
@@ -264,6 +324,29 @@ class CheckTest(unittest.TestCase):
             },
         )
 
+    def test_the_icon_is_a_square_png_between_512_and_2048_pixels(self) -> None:
+        def icon(data: bytes) -> Callable[[], None]:
+            return self.add("assets/robotiq-logo.png", data)
+
+        signature = b"\x89PNG\r\n\x1a\n"
+        self.expect(
+            "icon",
+            {
+                "not declared": self.set_manifest(lambda d: d.pop("icon")),
+                "missing file": self.set_manifest(lambda d: d.update(icon="./assets/other.png")),
+                "not a png": icon(b"GIF89a"),
+                "signature only": icon(signature[:4]),
+                "truncated png": icon(signature + b"\0" * 8),
+                "not square": icon(png(512, 600)),
+                "too small": icon(png(511, 511)),
+                "too large": icon(png(2049, 2049)),
+                "over 2 MiB": icon(png(512, 512) + b"\0" * 2_097_152),
+            },
+        )
+        self.build()
+        icon(png(2048, 2048))()
+        self.assertEqual(self.rules(), set())
+
     def test_a_missing_file_is_reported_as_a_structure_problem(self) -> None:
         self.build()
         self.servers.unlink()
@@ -281,6 +364,20 @@ class CheckTest(unittest.TestCase):
                 "servers file is a list": lambda: write_json(self.servers, []),
                 "servers entry is a list": lambda: write_json(self.servers, {"mcpServers": ["gripper"]}),
                 "server is a list": lambda: write_json(self.servers, {"mcpServers": {"gripper": []}}),
+            },
+        )
+
+    def test_json_of_the_wrong_shape_is_reported_as_a_structure_problem(self) -> None:
+        self.expect(
+            "structure",
+            {
+                "manifest is a list": lambda: write_json(self.manifest, []),
+                "author is a string": self.set_manifest(lambda d: d.update(author="Robotiq")),
+                "keywords is null": self.set_manifest(lambda d: d.update(keywords=None)),
+                "name is a list": self.set_manifest(lambda d: d.update(name=["a"])),
+                "network is a string": self.set_manifest(lambda d: d.update(network="x")),
+                "marketplace is a list": lambda: write_json(self.marketplace, []),
+                "plugins are strings": self.set_marketplace(lambda d: d.update(plugins=["a"])),
             },
         )
 
