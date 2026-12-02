@@ -34,6 +34,7 @@ import keyword
 import pathlib
 import re
 import sys
+from typing import NamedTuple, Optional
 
 KEYWORDS = {
     "if", "for", "while", "switch", "return", "static_assert", "sizeof", "alignas", "noexcept",
@@ -200,6 +201,12 @@ def declared_name(statement):
     return None
 
 
+class Scope(NamedTuple):
+    kind: str
+    name: Optional[str] = None
+    public: bool = False
+
+
 def public_functions(text):
     text = strip(text)
     names = set()
@@ -208,11 +215,11 @@ def public_functions(text):
     i = 0
     while i < len(text):
         char = text[i]
-        in_public = all(kind == "namespace" or public for kind, public, _ in stack if kind != "other") and not any(
-            kind == "other" for kind, _, _ in stack
+        in_public = all(scope.public for scope in stack if scope.kind == "class") and not any(
+            scope.kind == "other" for scope in stack
         )
-        in_detail = any(kind == "namespace" and public == "detail" for kind, public, _ in stack)
-        owner = next((name for kind, _, name in reversed(stack) if kind == "class"), None)
+        in_detail = any(scope.kind == "hidden" for scope in stack)
+        owner = next((scope.name for scope in reversed(stack) if scope.kind == "class"), None)
         if char == "(":
             j = skip_parens(text, i)
             statement += text[i:j]
@@ -224,18 +231,19 @@ def public_functions(text):
             if char == "{":
                 class_head = CLASS_HEAD.match(statement.strip())
                 if head == "extern" and words[-1] == '""':
-                    stack.append(("namespace", "", None))
-                elif head in ("namespace",) or (len(words) > 1 and words[0] == "inline" and words[1] == "namespace"):
-                    stack.append(("namespace", words[-1] if words[-1] != "namespace" else "detail", None))
+                    stack.append(Scope("namespace"))
+                elif head == "namespace" or words[:2] == ["inline", "namespace"]:
+                    hidden = words[-1] in ("namespace", "detail")
+                    stack.append(Scope("hidden" if hidden else "namespace"))
                 elif class_head:
-                    stack.append(("class", class_head.group(1) == "struct", class_head.group(2)))
+                    stack.append(Scope("class", class_head.group(2), class_head.group(1) == "struct"))
                 elif re.match(r"\s*(enum|union)\b", statement) or "=" in statement and "(" not in statement:
-                    stack.append(("other", False, None))
+                    stack.append(Scope("other"))
                 else:
                     name = declared_name(statement) if in_public and not in_detail else None
                     if name:
                         names.add(f"{owner}::{name}" if owner else name)
-                    stack.append(("other", False, None))
+                    stack.append(Scope("other"))
             else:
                 name = declared_name(statement) if in_public and not in_detail and head not in (
                     "using", "typedef", "friend", "namespace", "static_assert") else None
@@ -246,8 +254,8 @@ def public_functions(text):
             if stack:
                 stack.pop()
             statement = ""
-        elif char == ":" and stack and stack[-1][0] == "class" and re.fullmatch(r"\s*(public|private|protected)\s*", statement):
-            stack[-1] = ("class", statement.strip() == "public", stack[-1][2])
+        elif char == ":" and stack and stack[-1].kind == "class" and re.fullmatch(r"\s*(public|private|protected)\s*", statement):
+            stack[-1] = stack[-1]._replace(public=statement.strip() == "public")
             statement = ""
         else:
             statement += char
