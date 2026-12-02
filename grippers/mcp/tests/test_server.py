@@ -346,6 +346,12 @@ def test_the_instructions_tell_the_caller_to_ask_when_a_named_gripper_is_not_lis
     assert "ask which one they mean" in INSTRUCTIONS
 
 
+def test_the_instructions_tell_the_caller_to_ask_before_the_first_sweep_of_an_inactive_gripper():
+    assert "active=false in gripper_get_health" in INSTRUCTIONS
+    assert "sweeping the fingers through their full range" in INSTRUCTIONS
+    assert "ask before sending it" in INSTRUCTIONS
+
+
 def test_the_instructions_say_openings_assume_the_parallel_finger_mode():
     assert "parallel-finger" in INSTRUCTIONS
 

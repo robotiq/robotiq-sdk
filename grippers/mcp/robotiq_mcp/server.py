@@ -34,7 +34,10 @@ INSTRUCTIONS = (
     "nothing was cancelled and the fingers may still move: read gripper_get_health, then gripper_get_state, "
     "before acting. The fingers can pinch: keep hands clear of them while the server is connected, because "
     "after incomplete they can still move. If the user names a gripper that gripper_list_grippers does not "
-    "list, do not use another one in its place: say which grippers there are and ask which one they mean."
+    "list, do not use another one in its place: say which grippers there are and ask which one they mean. "
+    "The first motion on a gripper that is not active (active=false in gripper_get_health) calibrates it by "
+    "sweeping the fingers through their full range: unless the user has already said that the fingers and "
+    "what is near them are clear, tell them and ask before sending it."
 )
 
 READ_ONLY = {

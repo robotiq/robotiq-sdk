@@ -57,7 +57,9 @@ A change to either variable applies once the server is reconnected (in Claude Co
 - The connection opens at the first tool that needs it. Reads never activate the
   gripper: the first motion on a gripper that is not active runs its calibration,
   which moves the fingers through their full range; until then `gripper_get_state`
-  reports no opening.
+  reports no opening. The server's instructions tell Claude to say so and ask before
+  that first motion, unless the user has already said the fingers and what is near
+  them are clear.
 - Opening, speed and effort are limited by the server whatever the model asks for:
   the opening to the model's range, the speed to the model's speed range (full
   speed when omitted), the effort to 0.0 to 1.0 (0.2 when omitted). Every clamp is
