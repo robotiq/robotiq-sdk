@@ -44,6 +44,8 @@ MARKETPLACE_ENTRY_KEYS = {"name", "source", "description"}
 RESERVED_NAMES = {"claude", "anthropic", "official", "plugin", "mcp", "test"}
 AVOIDED_WORDS = re.compile(r"mcp|official|endorse|partner", re.IGNORECASE)
 CREDENTIAL = re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}")
+REFUSED_ATTRIBUTES = "export-ignore|export-subst|filter|ident|working-tree-encoding"
+REFUSED_ATTRIBUTE = re.compile(rf"(?:^|\s)[-!]?(?:{REFUSED_ATTRIBUTES})(?:=|\s|$)")
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 TEXT_FILE_LIMIT = 256 * 1024
 ICON_LIMIT = 2 * 1024 * 1024
@@ -194,6 +196,27 @@ def tracked_files(root: Path) -> list[str]:
     return [name for name in listing.stdout.split("\0") if name]
 
 
+def check_attributes(root: Path, tracked: list[str]) -> list[Finding]:
+    findings = []
+    for name in tracked:
+        if Path(name).name != ".gitattributes":
+            continue
+        try:
+            text = (root / name).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            findings.append(Finding("files", f"{name} cannot be read as text"))
+            continue
+        if any(REFUSED_ATTRIBUTE.search(line) for line in text.splitlines() if not line.lstrip().startswith("#")):
+            findings.append(
+                Finding(
+                    "files",
+                    f"{name} sets export-ignore, export-subst, filter, ident or working-tree-encoding: "
+                    "the directory refuses these attributes",
+                )
+            )
+    return findings
+
+
 def check_files(root: Path, tracked: list[str]) -> list[Finding]:
     prefix = f"{PLUGIN_PATH.as_posix()}/"
     inside = {name[len(prefix) :] for name in tracked if name.startswith(prefix)}
@@ -201,6 +224,7 @@ def check_files(root: Path, tracked: list[str]) -> list[Finding]:
         Finding("files", f"{name} is not allowed in the plugin folder") for name in sorted(inside - PLUGIN_FILES)
     ]
     findings += [Finding("files", f"{name} is missing or not tracked by git") for name in sorted(PLUGIN_FILES - inside)]
+    findings += check_attributes(root, tracked)
     for name in sorted(inside & PLUGIN_FILES):
         findings.extend(check_file(root / PLUGIN_PATH / name, name))
     return findings

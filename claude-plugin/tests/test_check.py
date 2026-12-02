@@ -405,6 +405,40 @@ class CheckTest(unittest.TestCase):
         self.assertEqual({finding.rule for finding in findings}, {"structure"})
         self.assertIn("not a git repository", findings[0].message)
 
+    def test_git_attributes_that_rewrite_the_checkout_are_refused_at_any_depth(self) -> None:
+        for line in (
+            "*.png filter=lfs diff=lfs merge=lfs -text\n",
+            "* export-ignore\n",
+            "* export-subst\n",
+            "* ident\n",
+            "*.txt working-tree-encoding=UTF-16\n",
+            "* export-ignore text\n",
+            "* -export-ignore\n",
+        ):
+            for name in (".gitattributes", "claude-plugin/.gitattributes"):
+                with self.subTest(f"{name}: {line.strip()}"):
+                    self.build()
+                    self.add(name, line.encode(), under="root")()
+                    self.assertEqual(self.rules(), {"files"})
+        with self.subTest("in the plugin"):
+            self.build()
+            self.add(".gitattributes", b"* ident\n")()
+            self.assertEqual(self.rules(), {"files"})
+
+    def test_a_git_attributes_file_that_changes_no_content_is_accepted(self) -> None:
+        self.build()
+        self.add(
+            ".gitattributes",
+            b"# filter=lfs is refused\n*.sh text eol=lf\n*.min.js -text\ndocs/filter text\nfilterx text\n",
+            under="root",
+        )()
+        self.assertEqual(self.rules(), set())
+
+    def test_an_unreadable_git_attributes_file_is_reported(self) -> None:
+        self.build()
+        self.add(".gitattributes", b"\xff\xfe\x00\x01", under="root")()
+        self.assertEqual(self.rules(), {"files"})
+
     def test_the_manifest_declares_the_hosts_it_reaches(self) -> None:
         self.expect(
             "hosts",
