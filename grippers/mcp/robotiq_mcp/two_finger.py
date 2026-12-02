@@ -23,21 +23,26 @@ APPLIES_AFTER_RECONNECT = (
     "run /mcp) or the client is restarted."
 )
 MISSING_MODEL = (
-    f"The gripper model is not set. Ask the user which Robotiq gripper model they have, then tell them to "
-    f"set the {MODEL_VARIABLE} environment variable of this MCP server to its name: "
-    f"{' or '.join(TESTED_MODELS)} (the Hand-E names {', '.join(MODELS[len(TESTED_MODELS) :])} are accepted "
-    f"but not tested yet). {APPLIES_AFTER_RECONNECT}"
+    f"The gripper model is not set. Ask the user which Robotiq gripper model they have and never guess it, then "
+    f"call gripper_configure with its name: {' or '.join(TESTED_MODELS)} (the Hand-E names "
+    f"{', '.join(MODELS[len(TESTED_MODELS) :])} are accepted but not tested yet). Whoever runs the server can "
+    f"instead set the {MODEL_VARIABLE} environment variable of this MCP server. {APPLIES_AFTER_RECONNECT}"
 )
 UNKNOWN_MODEL = (
-    f"Unknown gripper model '{{model}}'. Ask the user which Robotiq gripper model they have, then tell them "
-    f"to set {MODEL_VARIABLE} to one of: {', '.join(MODELS)}. {APPLIES_AFTER_RECONNECT}"
+    f"Unknown gripper model '{{model}}'. Ask the user which Robotiq gripper model they have, then call "
+    f"gripper_configure with one of: {', '.join(MODELS)}. Whoever runs the server can instead set "
+    f"{MODEL_VARIABLE} to one of them. {APPLIES_AFTER_RECONNECT}"
 )
 NO_PORT = (
     f"No Robotiq gripper port was found: no FTDI USB serial port (vendor 0x0403) is connected. Plug in the "
-    f"gripper's USB cable, or set {PORT_VARIABLE} to its port (for example /dev/ttyUSB0 or COM3). "
-    f"USB serial ports found: {{ports}}."
+    f"gripper's USB cable and try again, or ask the user for its port (for example /dev/ttyUSB0 or COM3) and "
+    f"call gripper_configure with the model and that port; whoever runs the server can set {PORT_VARIABLE} "
+    f"instead. USB serial ports found: {{ports}}."
 )
-SEVERAL_PORTS = f"Several FTDI USB serial ports were found: {{ports}}. Set {PORT_VARIABLE} to the gripper's port."
+SEVERAL_PORTS = (
+    f"Several FTDI USB serial ports were found: {{ports}}. Ask the user which one is the gripper's and call "
+    f"gripper_configure with the model and that port; whoever runs the server can set {PORT_VARIABLE} instead."
+)
 PORT_BUSY = (
     "The port {port} is in use by another program. Close it (another MCP server, a Robotiq tool or a "
     "serial terminal) and try again."
@@ -49,7 +54,7 @@ PERMISSION_DENIED_LINUX = (
 )
 UNKNOWN_CONFIGURED_MODEL = (
     "'{model}' is not a gripper model this server knows. Use exactly one of: {names}. If the user named something "
-    "else, check the name with them and try again."
+    "else, check the name with them and call gripper_configure again."
 )
 UNKNOWN_PORT = (
     "{port} is not a serial port on this computer, so it was not used. USB serial ports found: {ports}. "

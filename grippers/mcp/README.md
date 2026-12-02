@@ -1,7 +1,8 @@
 # robotiq-mcp
 
 MCP server that lets Claude open, close, move, read and recover a Robotiq 2F
-gripper over USB serial. It speaks MCP over stdio and drives it through the
+gripper over a serial port (RS-485), usually through a USB adapter. It speaks MCP over
+stdio and drives it through the
 `robotiq-grippers` Python bindings of the SDK (`grippers/sdk_python`).
 
 ## Requirements
@@ -28,19 +29,28 @@ stays. The first start builds the bindings, which takes about a minute: run
 
 ## Configuration
 
+The model and the port can be given in two ways: by whoever runs the server, with the
+variables below, or in the conversation, where Claude asks the user and calls
+`gripper_configure`. Values given with `gripper_configure` replace the variables.
+
 | Variable | Meaning |
 |---|---|
-| `ROBOTIQ_GRIPPER_MODEL` | Required. `2f_85` or `2f_140`. The Hand-E names `hand_e`, `hand_e_100` and `hand_e_c10` are accepted and not tested. |
-| `ROBOTIQ_GRIPPER_PORT` | Optional. The serial port of the gripper. Without it, the one FTDI USB serial port found is used; zero or several is an error that lists the ports. |
+| `ROBOTIQ_GRIPPER_MODEL` | `2f_85` or `2f_140`. The Hand-E names `hand_e`, `hand_e_100` and `hand_e_c10` are accepted and not tested. Without it, Claude asks which gripper the user has. |
+| `ROBOTIQ_GRIPPER_PORT` | Optional. The serial port of the gripper. Without it, the one FTDI USB serial port found is used; zero or several is an error that lists the ports and tells Claude to ask. |
 
 A change to either variable applies once the server is reconnected (in Claude Code, run
-`/mcp`) or the client is restarted.
+`/mcp`) or the client is restarted. `gripper_configure` accepts a serial port that the
+computer lists (also by its stable name, such as one in `/dev/serial/by-id`) or a device file such
+as a pseudo-terminal, and it says what it replaced. What it sets applies at the next call that
+needs the gripper, and lasts until the server stops: it is not saved, so after a restart
+Claude asks again unless the variables are set.
 
 ## Tools
 
 | Tool | What it does |
 |---|---|
 | `gripper_list_grippers` | Name, model, fully-open width and finger speed range. Does not contact the gripper. |
+| `gripper_configure` | Name the gripper model and, when needed, the serial port. Sends nothing to the gripper and moves nothing. Refused once the gripper has been used: restart the server first. |
 | `gripper_get_state` | Opening in millimetres and the gripper's own object detection. |
 | `gripper_get_health` | Reachable, active, fault, and whether a recovery is needed. |
 | `gripper_open`, `gripper_close`, `gripper_move_to` | Move the fingers. Return an `outcome`: `reached`, `stopped_on_object`, `incomplete` or `refused`. |
@@ -85,13 +95,15 @@ A change to either variable applies once the server is reconnected (in Claude Co
 ## Troubleshooting
 
 A connection that failed is tried again at the next tool call, so fixing the cause is
-enough, except for the two variables, which need a reconnect.
+enough. A change to the two variables needs a reconnect; a model or a port given with
+`gripper_configure` applies at the next call that needs the gripper, until the gripper has been
+used.
 
 | Message or symptom | What to do |
 |---|---|
-| The gripper model is not set | Set `ROBOTIQ_GRIPPER_MODEL` in the server's configuration, then reconnect. |
-| No Robotiq gripper port was found | Plug in the gripper's USB cable, or set `ROBOTIQ_GRIPPER_PORT`. |
-| Several FTDI USB serial ports were found | Set `ROBOTIQ_GRIPPER_PORT` to the gripper's port. |
+| The gripper model is not set | Claude asks which gripper the user has and calls `gripper_configure`. To set it once for every session, set `ROBOTIQ_GRIPPER_MODEL` in the server's configuration, then reconnect. |
+| No Robotiq gripper port was found | Plug in the gripper's USB cable, or give Claude the port: it calls `gripper_configure`. To set it for every session, set `ROBOTIQ_GRIPPER_PORT`. |
+| Several FTDI USB serial ports were found | Tell Claude which port is the gripper's: it calls `gripper_configure`. To set it for every session, set `ROBOTIQ_GRIPPER_PORT`. |
 | The port is in use by another program | Close the other MCP server, Robotiq tool or serial terminal. |
 | Permission denied | On Linux, add the user to the group that owns the port, usually `dialout` (`uucp` on some distributions), then log out and back in. |
 | The port opened but no gripper answered | Check that the gripper is powered and plugged in, and that no other program is using the port. |

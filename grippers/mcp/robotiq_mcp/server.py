@@ -12,6 +12,7 @@ from robotiq_mcp import __version__
 from robotiq_mcp.config import DEFAULT_EFFORT, MOTION_TIMEOUT_S
 from robotiq_mcp.discovery import discover_grippers
 from robotiq_mcp.models import (
+    GripperConfiguration,
     GripperHealth,
     GripperInfo,
     GripperMotionResult,
@@ -19,6 +20,7 @@ from robotiq_mcp.models import (
     GripperState,
 )
 from robotiq_mcp.service import GripperService
+from robotiq_mcp.two_finger import MODELS, TESTED_MODELS, configure
 
 Finite = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 
@@ -123,6 +125,41 @@ def build_mcp(service: GripperService) -> FastMCP:
     )
     def gripper_list_grippers() -> list[GripperInfo]:
         return service.list_grippers()
+
+    @mcp.tool(
+        name="gripper_configure",
+        annotations={
+            "read_only_hint": False,
+            "destructive_hint": False,
+            "idempotent_hint": True,
+            "open_world_hint": False,
+            "title": "Set the gripper model and port",
+        },
+        description=describe(
+            f"""
+            Tell the server which Robotiq gripper is connected and, when needed, which serial port
+            it is on. Use it when a tool says that the gripper model is not set or is unknown, or that
+            the port was not found or that several were found: ask the user and never guess the model or
+            the port, then call this tool with their answer and repeat the user's request if it still
+            stands.
+
+            It replaces any model or port that whoever runs the server set, and says what it replaced.
+            It sends nothing to the gripper and moves nothing: the values apply at the next call that
+            needs the gripper. It is refused once the gripper has been used (read, moved or recovered):
+            then the server has to be restarted first.
+
+            Args:
+                model: Required each time. The model the user named: {" or ".join(TESTED_MODELS)} (the Hand-E names
+                    {", ".join(MODELS[len(TESTED_MODELS) :])} are accepted and not tested).
+                port: The serial port, for example /dev/ttyUSB0 or COM3: a port that this computer lists,
+                    its stable name, or a device file such as a pseudo-terminal; anything else is refused.
+                    Omit it to keep the current one; an empty string goes back to finding the port
+                    automatically.
+            """
+        ),
+    )
+    def gripper_configure(model: str, port: str | None = None) -> GripperConfiguration:
+        return service.configure(model, port)
 
     @mcp.tool(
         name="gripper_get_state",
@@ -245,5 +282,9 @@ def build_mcp(service: GripperService) -> FastMCP:
 
 
 def main() -> None:
-    service = GripperService(lambda: discover_grippers(os.environ))
+    environment = dict(os.environ)
+    service = GripperService(
+        lambda: discover_grippers(environment),
+        lambda model, port: configure(environment, model, port),
+    )
     build_mcp(service).run(transport="stdio", show_banner=False)

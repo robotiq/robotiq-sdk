@@ -45,7 +45,7 @@ def test_each_model_gives_a_backend_with_the_ranges_of_its_profile(name):
     assert backend.opening_range_mm() == pytest.approx((profile.min_opening * 1000, profile.max_opening * 1000))
 
 
-def test_a_missing_model_tells_claude_to_ask_the_user_and_how_to_set_it():
+def test_a_missing_model_tells_claude_to_ask_the_user_and_how_to_name_it():
     with pytest.raises(DiscoveryError) as error:
         discover({}, list_ports=ports(FTDI))
 
@@ -53,6 +53,32 @@ def test_a_missing_model_tells_claude_to_ask_the_user_and_how_to_set_it():
     assert "Ask the user" in message
     assert "ROBOTIQ_GRIPPER_MODEL" in message
     assert "2f_85" in message and "2f_140" in message
+
+
+def test_a_missing_model_tells_claude_never_to_guess_and_to_use_the_configure_tool():
+    with pytest.raises(DiscoveryError) as error:
+        discover({}, list_ports=ports(FTDI))
+
+    message = str(error.value)
+    assert "never guess" in message
+    assert "gripper_configure" in message
+
+
+def test_an_unknown_model_tells_claude_to_ask_the_user_and_to_use_the_configure_tool():
+    with pytest.raises(DiscoveryError) as error:
+        discover({"ROBOTIQ_GRIPPER_MODEL": "2f_90"}, list_ports=ports(FTDI))
+
+    assert "gripper_configure" in str(error.value)
+
+
+def test_a_missing_or_ambiguous_port_tells_claude_to_ask_the_user_and_to_use_the_configure_tool():
+    for found in ((BLUETOOTH,), (FTDI, OTHER_FTDI)):
+        backend = discover(MODEL, list_ports=ports(*found), open_port=opened([]))
+
+        with pytest.raises(DiscoveryError) as error:
+            backend.health()
+
+        assert "gripper_configure" in str(error.value)
 
 
 def test_an_unknown_model_lists_the_known_names():

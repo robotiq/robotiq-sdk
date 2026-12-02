@@ -16,7 +16,7 @@ class GripperInfo(BaseModel):
 
 class GripperConfiguration(BaseModel):
     model: str
-    port: str | None = Field(description="The USB serial port to use; null when the port is detected automatically")
+    port: str | None = Field(description="The serial port to use; null when the port is detected automatically")
     detail: str
 
 

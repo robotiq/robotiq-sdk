@@ -18,7 +18,7 @@ from robotiq_mcp.backend import BackendState
 from robotiq_mcp.config import DEFAULT_EFFORT, GRIPPER_NAME, MOTION_TIMEOUT_S
 from robotiq_mcp.discovery import discover_grippers
 from robotiq_mcp.errors import DiscoveryError
-from robotiq_mcp.models import GripperMotionResult
+from robotiq_mcp.models import GripperConfiguration, GripperMotionResult
 from robotiq_mcp.sdk_backend import SdkBackend
 from robotiq_mcp.server import INSTRUCTIONS, Finite, build_mcp, main
 from robotiq_mcp.service import GripperService
@@ -31,6 +31,7 @@ EXPECTED_TOOLS = {
     "gripper_move_to",
     "gripper_get_health",
     "gripper_recover",
+    "gripper_configure",
 }
 MOTIONS = {"gripper_open", "gripper_close", "gripper_move_to"}
 
@@ -62,7 +63,7 @@ def call(mcp, tool, **arguments):
     return asyncio.run(run())
 
 
-def test_the_server_offers_the_seven_tools_and_nothing_else(tools):
+def test_the_server_offers_the_eight_tools_and_nothing_else(tools):
     assert set(tools) == EXPECTED_TOOLS
 
 
@@ -82,11 +83,12 @@ def test_every_tool_has_a_title_on_the_wire_and_says_whether_it_reads_or_changes
         assert isinstance(tool.annotations.destructive_hint, bool), tool.name
 
 
-def test_every_tool_but_the_listing_requires_an_explicit_target_and_a_move_requires_a_position(tools):
+def test_every_gripper_tool_requires_a_target_the_configuration_a_model_and_a_move_a_position(tools):
     for name, tool in tools.items():
-        if name != "gripper_list_grippers":
+        if name not in {"gripper_list_grippers", "gripper_configure"}:
             assert "gripper_name" in tool.parameters["required"], name
     assert "position_mm" in tools["gripper_move_to"].parameters["required"]
+    assert tools["gripper_configure"].parameters["required"] == ["model"]
 
 
 WHEN_TO_CALL = ("Use it when", "Call it before", "Call this before", "call it only when")
@@ -190,7 +192,7 @@ def test_the_health_is_returned_with_its_fault_and_recovery_flag():
     assert (health.reachable, health.fault, health.fault_needs_recover) == (True, "gripper fault InternalFault", True)
 
 
-@pytest.mark.parametrize("tool", sorted(EXPECTED_TOOLS - {"gripper_list_grippers"}))
+@pytest.mark.parametrize("tool", sorted(EXPECTED_TOOLS - {"gripper_list_grippers", "gripper_configure"}))
 def test_an_unknown_gripper_comes_back_as_an_error_listing_the_known_ones(mcp, gripper, tool):
     arguments = {"position_mm": 40.0} if tool == "gripper_move_to" else {}
 
@@ -612,3 +614,48 @@ def test_the_result_says_that_a_refused_motion_still_carries_a_target_nothing_wa
     description = GripperMotionResult.model_json_schema()["properties"]["commanded_opening_mm"]["description"]
 
     assert "refused" in description
+
+
+def test_the_configure_tool_is_neither_read_only_nor_destructive_and_can_be_repeated(mcp):
+    async def listed():
+        async with Client(mcp) as client:
+            return {tool.name: tool for tool in await client.list_tools()}
+
+    annotations = asyncio.run(listed())["gripper_configure"].annotations
+
+    assert (annotations.read_only_hint, annotations.destructive_hint, annotations.idempotent_hint) == (
+        False,
+        False,
+        True,
+    )
+
+
+def test_the_configure_tool_says_never_to_guess_and_that_it_sends_nothing_to_the_gripper(tools):
+    description = " ".join(tools["gripper_configure"].description.split())
+
+    assert "never guess" in description
+    assert "sends nothing to the gripper" in description
+    assert "restarted" in description
+
+
+def test_the_configure_tool_applies_the_values_through_the_service(gripper):
+    configured = []
+
+    def configurator(model, port):
+        configured.append((model, port))
+        return GripperConfiguration(model=model, port=port, detail="Applied.")
+
+    mcp = build_mcp(GripperService(lambda: {GRIPPER_NAME: gripper}, configurator))
+
+    result = call(mcp, "gripper_configure", model="2f_140", port="/dev/ttyUSB1")
+
+    assert configured == [("2f_140", "/dev/ttyUSB1")]
+    assert (result.model, result.port, result.detail) == ("2f_140", "/dev/ttyUSB1", "Applied.")
+
+
+def test_the_configure_tool_is_refused_in_words_once_the_gripper_was_used(gripper):
+    mcp = build_mcp(GripperService(lambda: {GRIPPER_NAME: gripper}, lambda model, port: None))
+    call(mcp, "gripper_get_health", gripper_name=GRIPPER_NAME)
+
+    with pytest.raises(ToolError, match="restart"):
+        call(mcp, "gripper_configure", model="2f_85")

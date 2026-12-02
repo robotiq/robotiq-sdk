@@ -35,7 +35,7 @@ def test_the_installed_command_serves_the_tools_over_stdio():
 
     names, (info,) = run_against_the_server({"ROBOTIQ_GRIPPER_MODEL": "2f_85"}, interaction)
 
-    assert "gripper_move_to" in names and len(names) == 7
+    assert "gripper_move_to" in names and len(names) == 8
     assert (info.model, info.max_opening_mm, info.backend) == ("2f_85", 85.0, "sdk")
 
 
@@ -48,7 +48,7 @@ def test_a_missing_model_is_explained_by_the_tool_and_does_not_stop_the_server()
     message, tool_count = run_against_the_server({}, interaction)
 
     assert "Ask the user which Robotiq gripper model they have" in message
-    assert tool_count == 7
+    assert tool_count == 8
 
 
 def test_a_port_that_does_not_exist_is_explained_at_the_first_tool_that_needs_the_gripper():
@@ -85,3 +85,21 @@ def test_nothing_but_json_rpc_goes_to_stdout():
 
     assert done.stdout
     assert all(json.loads(line)["jsonrpc"] == "2.0" for line in done.stdout.splitlines())
+
+
+def test_a_user_can_name_the_model_in_the_conversation_and_a_port_that_does_not_exist_is_refused():
+    async def interaction(client):
+        with pytest.raises(ToolError) as missing:
+            await client.call_tool("gripper_list_grippers", {})
+        configured = (await client.call_tool("gripper_configure", {"model": "2f_140"})).data
+        (info,) = (await client.call_tool("gripper_list_grippers", {})).data
+        with pytest.raises(ToolError) as refused:
+            await client.call_tool("gripper_configure", {"model": "2f_140", "port": "/dev/robotiq-does-not-exist"})
+        return str(missing.value), configured, info, str(refused.value)
+
+    missing, configured, info, refused = run_against_the_server({}, interaction)
+
+    assert "gripper_configure" in missing
+    assert (configured.model, configured.port) == ("2f_140", None)
+    assert info.model == "2f_140" and info.max_opening_mm == 140.0
+    assert "/dev/robotiq-does-not-exist is not a serial port on this computer" in refused
