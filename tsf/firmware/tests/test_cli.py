@@ -107,8 +107,14 @@ def test_refuses_before_rebooting(hub, run, setup, argv, typed, message):
     assert_nothing_flashed(hub)
 
 
-def test_refuses_a_2_x_hub_while_bin_ships_no_2_x_firmware(hub, run, monkeypatch):
-    monkeypatch.setattr(bh, "BIN_DIR", str(SHIPPED_BIN_DIR))
+@pytest.fixture
+def bin_without_2_x(monkeypatch, tmp_path):
+    shutil.copy(SHIPPED_BIN_DIR / "Master_hub_1.1.8.cyacd", tmp_path)
+    monkeypatch.setattr(bh, "BIN_DIR", str(tmp_path))
+    return tmp_path
+
+
+def test_refuses_a_2_x_hub_while_bin_has_no_2_x_firmware(hub, run, bin_without_2_x):
 
     code, err = run()
 
@@ -117,14 +123,13 @@ def test_refuses_a_2_x_hub_while_bin_ships_no_2_x_firmware(hub, run, monkeypatch
     assert_nothing_flashed(hub)
 
 
-def test_unknown_revision_says_when_bin_has_no_firmware_of_the_running_family(hub, run, monkeypatch):
-    monkeypatch.setattr(bh, "BIN_DIR", str(SHIPPED_BIN_DIR))
+def test_unknown_revision_says_when_bin_has_no_firmware_of_the_running_family(hub, run, bin_without_2_x):
     no_revision_in_eeprom(hub)
 
     code, err = run()
 
     assert code == 1
-    assert "--firmware and --force (none in {} yet: ask Robotiq support for the file).".format(SHIPPED_BIN_DIR) in err
+    assert "--firmware and --force (none in {} yet: ask Robotiq support for the file).".format(bin_without_2_x) in err
     assert_nothing_flashed(hub)
 
 

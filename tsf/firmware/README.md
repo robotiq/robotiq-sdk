@@ -18,6 +18,10 @@ stock Ubuntu: run as a regular user, the script reboots the hub into its
 bootloader, can't open it, and leaves the hub there. A udev rule giving your
 user access to `04b4:b71d` works too.
 
+Plug the hub into a USB port of the computer, not into a USB hub or a
+docking station. Behind a USB hub, the computer can take over a minute to
+see the hub's bootloader after the reboot.
+
 ## Firmware compatibility
 
 Each hardware revision runs a firmware family. A hub and its fingers always
@@ -26,11 +30,8 @@ share the same hardware revision.
 | Hardware revision | Firmware | Latest |
 |---|---|---|
 | 2.1 | 1.x | 1.1.8 |
-| 2.2 | 2.x | not in `bin/` yet |
-| 2.3 | 2.x | not in `bin/` yet |
-
-No 2.x firmware is released in `bin/` yet: on a 2.2 or 2.3 hub the script
-stops before rebooting it, and nothing is flashed.
+| 2.2 | 2.x | 2.4.0 |
+| 2.3 | 2.x | 2.4.0 |
 
 The script reads the hardware revision from the EEPROM, where production
 writes it since June 2026. On older units, the two digits after the dash of
@@ -41,6 +42,8 @@ serial number.
 
 Don't flash firmware from the other family: the hub also reprograms its
 fingers with the firmware it carries.
+
+What each version changes is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Usage
 
@@ -102,8 +105,9 @@ this command with the file it was flashing.
 4. Reads the `.cyacd` file and checks that it is for this chip, so a missing
    or corrupt file is caught before the hub reboots
 5. Sends a reboot-to-bootloader command over serial
-6. Waits up to 30 seconds for the HID bootloader to appear (resets of 2 s
-   to 22 s were measured on hubs running 2.2.0)
+6. Waits up to 30 seconds for the HID bootloader to appear: under a second
+   on a port of the computer, much longer behind a USB hub (see
+   Requirements)
 7. Checks the chip again against the bootloader, flashes the firmware,
    verifies the application checksum (when the bootloader was built with
    that command) and exits the bootloader
