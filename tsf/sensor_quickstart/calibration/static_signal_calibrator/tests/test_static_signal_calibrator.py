@@ -330,6 +330,20 @@ def test_full_pad_session_on_the_simulator(tmp_path):
     close(free)
 
 
+def test_settle_buffer_holds_one_second_at_the_hardware_frame_rate(tmp_path):
+    # the hardware sends ~1800 frames/s, not 60: the settle check looks 1 s
+    # back, so the runner must keep the frames by time, not by count
+    runner = Runner(Clock(), None, None, FORCE, tmp_path)
+    rate, base = 2000.0, [1000.0] * 56
+    for i in range(int(3 * rate)):
+        runner._on_frame(i / rate, base)
+    now = (3 * rate - 1) / rate
+    t = [f[0] for f in runner.recent]
+    assert now - t[0] >= 1.0 and now - t[0] <= 1.6
+    c = [f[1] for f in runner.recent]
+    assert an.settled(t, c, base, list(range(56)), now)
+
+
 def test_slow_taxel_times_out_and_the_next_grip_is_left_out(tmp_path):
     # pad 0 taxel 5 fades with an 8 s time constant: never back within a 6 s time out
     runner = _run_session(tmp_path, "full", 1, scale=TIMING_SCALE, slow_taxel=(0, 5), wait_max_s=6.0)

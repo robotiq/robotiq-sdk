@@ -38,6 +38,7 @@ LIVE_DT = 0.04        # s between frames kept for the live plot
 SOCK_MOVE_GUESS = 45  # s per sock move until one has been timed
 NO_DATA_S = 1.0       # real s of TSF silence before a grip: pause (see _tsf_silent)
 CONTACT_TIMEOUT = 12  # s after the close command without gOBJ = 2
+RECENT_S = 1.5        # s of frames kept for the settle check, which looks 1 s back
 
 
 class Stop(Exception):
@@ -83,7 +84,9 @@ class Runner:
         self.activate_error = None          # last failed activation, kept until the next one
         self.stop_requested = False         # set by command("stop"), read inside a grip
         self._last_live = -1.0
-        self.recent = collections.deque(maxlen=120)   # last ~2 s of frames, for the settle check
+        # frames of the last RECENT_S, for the settle check: kept by time, not
+        # by count, since the hardware sends far more than 60 frames/s
+        self.recent = collections.deque()
         self._attach()
 
     # ------------------------------------------------------------ wiring --
@@ -97,6 +100,8 @@ class Runner:
         # frame is appended to tsf_t and tsf_c both, or to neither
         with self.lock:
             self.recent.append((t, values))
+            while self.recent[0][0] < t - RECENT_S:
+                self.recent.popleft()
             rec = self.current
             if rec is not None:
                 rec.tsf_t.append(t)
