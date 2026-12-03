@@ -164,9 +164,14 @@ def test_get_health_of_a_healthy_gripper(gripper):
     assert health.reachable
     assert health.active
     assert not health.needs_recover
+    assert not health.has_major_fault
     assert health.fault.gripper_fault() == rg.GripperFault.None_
     assert health.fault.controller_fault() == rg.ControllerFault.None_
     assert health.fault.raw() == 0
+
+
+def test_a_healthy_gripper_has_no_fault_to_describe(gripper):
+    assert rg.describe_faults(rg.get_health(gripper).fault) is None
 
 
 def test_get_health_of_an_inactive_gripper(idle_gripper):

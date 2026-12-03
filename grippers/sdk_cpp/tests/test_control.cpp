@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <string>
 #include <utility>
 
 #include <Robotiq/gripper.hpp>
@@ -52,6 +54,14 @@ constexpr double kSpeed = k2F85.minSpeed + kSpeedFraction * (k2F85.maxSpeed - k2
 const uint8_t kSpeedRegister = rounded(kSpeedFraction * kMaxRegister);
 const uint8_t kEffortRegister = rounded(kEffort * kMaxRegister);
 
+constexpr unsigned kControllerFaultShift = 4;
+
+constexpr FaultStatus faultStatusOf(GripperFault gripperFault, ControllerFault controllerFault = ControllerFault::None)
+{
+   return FaultStatus::fromRaw(static_cast<uint8_t>((static_cast<unsigned>(controllerFault) << kControllerFaultShift)
+                                                    | static_cast<unsigned>(gripperFault)));
+}
+
 constexpr uint8_t kObjectRegister = 100;
 constexpr double kObjectWidth =
    (k2F85.closedPosition - kObjectRegister) * (k2F85.maxOpening - k2F85.minOpening) / kRegisterSpan;
@@ -87,6 +97,17 @@ protected:
       ASSERT_TRUE(waitFor(
          gripper,
          [fault](const StampedExchange& exchange) { return exchange.status.faultStatus.gripperFault() == fault; },
+         kWait));
+   }
+
+   void pinFaults(FaultStatus faults)
+   {
+      GripperStatus pinned = gripper.getStatus();
+      pinned.faultStatus = faults;
+      fakeServer.model.pinStatus(pinned);
+      ASSERT_TRUE(waitFor(
+         gripper,
+         [faults](const StampedExchange& exchange) { return exchange.status.faultStatus == faults; },
          kWait));
    }
 
@@ -333,6 +354,7 @@ TEST_F(TestControl, get_health_of_an_activated_fault_free_gripper)
    EXPECT_TRUE(health.active);
    EXPECT_EQ(health.fault.gripperFault(), GripperFault::None);
    EXPECT_FALSE(health.needsRecover);
+   EXPECT_FALSE(health.hasMajorFault);
 }
 
 TEST_F(TestControl, get_health_asks_for_recovery_on_a_major_fault)
@@ -344,6 +366,7 @@ TEST_F(TestControl, get_health_asks_for_recovery_on_a_major_fault)
    EXPECT_TRUE(health.reachable);
    EXPECT_EQ(health.fault.gripperFault(), GripperFault::Overcurrent);
    EXPECT_TRUE(health.needsRecover);
+   EXPECT_TRUE(health.hasMajorFault);
 }
 
 TEST_F(TestControl, get_health_does_not_ask_for_recovery_after_a_communication_gap)
@@ -354,6 +377,28 @@ TEST_F(TestControl, get_health_does_not_ask_for_recovery_after_a_communication_g
 
    EXPECT_EQ(health.fault.gripperFault(), GripperFault::NoCommunication);
    EXPECT_FALSE(health.needsRecover);
+   EXPECT_FALSE(health.hasMajorFault);
+}
+
+TEST_F(TestControl, get_health_reports_a_major_controller_fault_that_needs_recover_does_not_cover)
+{
+   pinFaults(faultStatusOf(GripperFault::None, ControllerFault::EmergencyStop));
+
+   const Health health = getHealth(gripper);
+
+   EXPECT_EQ(health.fault.controllerFault(), ControllerFault::EmergencyStop);
+   EXPECT_FALSE(health.needsRecover);
+   EXPECT_TRUE(health.hasMajorFault);
+}
+
+TEST_F(TestControl, get_health_does_not_report_a_minor_controller_fault_as_major)
+{
+   pinFaults(faultStatusOf(GripperFault::None, ControllerFault::CommunicationNotReady));
+
+   const Health health = getHealth(gripper);
+
+   EXPECT_EQ(health.fault.controllerFault(), ControllerFault::CommunicationNotReady);
+   EXPECT_FALSE(health.hasMajorFault);
 }
 
 TEST_F(TestControl, get_health_is_not_active_while_the_activation_is_in_progress)
@@ -416,6 +461,51 @@ TEST_F(TestControl, recover_from_fault_clears_the_fault_get_health_reported)
    EXPECT_TRUE(health.active);
    EXPECT_EQ(health.fault.gripperFault(), GripperFault::None);
    EXPECT_FALSE(health.needsRecover);
+}
+
+TEST(TestControlFaultText, a_gripper_without_a_fault_has_nothing_to_report)
+{
+   EXPECT_EQ(describeFaults(faultStatusOf(GripperFault::None)), std::nullopt);
+}
+
+TEST(TestControlFaultText, a_communication_gap_is_not_reported_as_a_fault)
+{
+   EXPECT_EQ(describeFaults(faultStatusOf(GripperFault::NoCommunication)), std::nullopt);
+}
+
+TEST(TestControlFaultText, a_gripper_fault_is_named)
+{
+   EXPECT_EQ(describeFaults(faultStatusOf(GripperFault::ActionDelayed)), "gripper fault ActionDelayed (0x05)");
+}
+
+TEST(TestControlFaultText, a_controller_fault_is_named)
+{
+   EXPECT_EQ(describeFaults(faultStatusOf(GripperFault::None, ControllerFault::EmergencyStop)),
+             "controller fault EmergencyStop (0x0C)");
+}
+
+TEST(TestControlFaultText, both_faults_are_named_gripper_first)
+{
+   EXPECT_EQ(describeFaults(faultStatusOf(GripperFault::Overcurrent, ControllerFault::EmergencyStop)),
+             "gripper fault Overcurrent (0x0E); controller fault EmergencyStop (0x0C)");
+}
+
+TEST(TestControlFaultText, a_communication_gap_beside_a_controller_fault_leaves_only_the_controller_fault)
+{
+   EXPECT_EQ(describeFaults(faultStatusOf(GripperFault::NoCommunication, ControllerFault::EmergencyStop)),
+             "controller fault EmergencyStop (0x0C)");
+}
+
+TEST(TestControlFaultText, the_controllers_own_communication_fault_is_reported)
+{
+   EXPECT_EQ(describeFaults(faultStatusOf(GripperFault::None, ControllerFault::CommunicationNotReady)),
+             "controller fault CommunicationNotReady (0x09)");
+}
+
+TEST(TestControlFaultText, a_code_the_manual_leaves_undefined_is_reported_with_its_code)
+{
+   EXPECT_EQ(describeFaults(faultStatusOf(static_cast<GripperFault>(0x01), static_cast<ControllerFault>(0x03))),
+             "gripper fault Unrecognized (0x01); controller fault Unrecognized (0x03)");
 }
 
 TEST(TestControlNames, motion_outcome_names_are_usable_at_compile_time)

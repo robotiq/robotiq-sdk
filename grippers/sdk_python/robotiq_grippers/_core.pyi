@@ -306,6 +306,9 @@ class Health:
     @property
     def needs_recover(self) -> bool: ...
 
+    @property
+    def has_major_fault(self) -> bool: ...
+
 def move_to(gripper: Gripper, opening_metres: float, profile: DeviceProfile, *, speed: float, effort: float, timeout: datetime.timedelta = ...) -> MotionResult:
     """
     Move the fingers to an opening in metres and block until the motion ends.
@@ -344,7 +347,14 @@ def get_health(gripper: Gripper) -> Health:
     """
     Read the link, activation and fault state from the latest status. Non-blocking.
 
-    See Robotiq::detail::getHealth in the C++ SDK for when the fields are stale and what needs_recover covers.
+    See Robotiq::detail::getHealth in the C++ SDK for when the fields are stale and what needs_recover and has_major_fault cover: needs_recover reads the gripper's fault only, has_major_fault the controller's as well.
+
+    Provisional: this function will change when the SDK's public control API is defined.
+    """
+
+def describe_faults(fault: FaultStatus) -> str | None:
+    """
+    Name the faults of a FaultStatus for a message to a person, such as "gripper fault ActionDelayed (0x05); controller fault EmergencyStop (0x0C)", or None when there is no fault to report. A communication gap (GripperFault.NoCommunication) is not reported, since it clears on its own; a controller fault always is. The wording is for people: do not parse it.
 
     Provisional: this function will change when the SDK's public control API is defined.
     """

@@ -150,6 +150,7 @@ class RealHeaders(unittest.TestCase):
             "close",
             "getState",
             "getHealth",
+            "describeFaults",
         }
         self.assertLessEqual(canaries, found)
 

@@ -14,6 +14,7 @@
 
 #include <chrono>
 #include <optional>
+#include <string>
 
 #include <Robotiq/gripper/fault_status.hpp>
 #include <Robotiq/detail/motion_outcome.hpp>
@@ -103,6 +104,7 @@ struct Health
    bool active; //!< the activation is complete (ActivationState::Complete)
    FaultStatus fault; //!< the fault codes of the latest status
    bool needsRecover; //!< a major gripper fault is latched: only recoverFromFault() clears it
+   bool hasMajorFault; //!< a major gripper or controller fault is latched
 };
 
 //! \brief Read the link, activation and fault state from the latest status.
@@ -112,9 +114,27 @@ struct Health
 //!
 //! Only a fault of FaultSeverity::Major sets \ref Health::needsRecover. A
 //! minor one such as GripperFault::NoCommunication, which a gripper reports
-//! after a second without an exchange, clears on its own. Only the gripper
-//! fault is read: a controller fault does not set it, so also check
-//! severity() of FaultStatus::controllerFault().
+//! after a second without an exchange, clears on its own. It reads only the
+//! gripper's fault: a controller fault does not set it.
+//!
+//! \ref Health::hasMajorFault reads both faults, so a major controller fault
+//! such as ControllerFault::EmergencyStop sets it. The manual says such a
+//! fault needs a reset. Whether it clears on its own once its cause is gone,
+//! and whether recoverFromFault() is safe while the cause remains, is not
+//! settled here.
 [[nodiscard]] Health getHealth(const Gripper& gripper);
+
+//! \brief Name the faults of a FAULT STATUS byte, for a message to a person.
+//!
+//! \param fault The fault codes, from \ref Health::fault.
+//! \return The text, such as "gripper fault ActionDelayed (0x05); controller
+//!         fault EmergencyStop (0x0C)": the gripper's fault first, each named
+//!         as toString() names it, then its code (a code the manual leaves
+//!         undefined is named Unrecognized). Nothing when there is no fault to
+//!         report: none is set, or the only one is GripperFault::NoCommunication,
+//!         which a gripper reports after a second without an exchange and
+//!         which clears on its own. A controller fault is always reported.
+//!         The wording is for people: do not parse it.
+[[nodiscard]] std::optional<std::string> describeFaults(FaultStatus fault);
 
 } // namespace Robotiq::detail
