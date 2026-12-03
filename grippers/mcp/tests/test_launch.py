@@ -11,6 +11,9 @@ from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
 from fastmcp.exceptions import ToolError
 
+from robotiq_mcp.defaults import GRIPPER_NAME, SIMULATED_BACKEND
+
+STEPS = ("gripper_get_health", "gripper_get_state", "gripper_activate", "gripper_close", "gripper_recover")
 ENTRY_POINT = shutil.which("robotiq-mcp", path=str(Path(sys.executable).parent))
 
 
@@ -37,6 +40,30 @@ def test_the_installed_command_serves_the_tools_over_stdio():
 
     assert "gripper_move_to" in names and len(names) == 9
     assert (info.model, info.max_opening_mm, info.backend) == ("2f_85", 85.0, "sdk")
+
+
+def test_a_simulated_gripper_answers_through_the_installed_command_and_needs_no_port():
+    environment = {
+        "ROBOTIQ_GRIPPER_MODEL": "2f_85",
+        "ROBOTIQ_GRIPPER_SIMULATED": "1",
+        "ROBOTIQ_GRIPPER_PORT": "/dev/robotiq-does-not-exist",
+    }
+
+    async def interaction(client):
+        listing = (await client.call_tool("gripper_list_grippers", {})).structured_content["result"][0]
+        target = {"gripper_name": listing["gripper_name"]}
+        answers = {name: (await client.call_tool(name, target)).structured_content for name in STEPS}
+        return listing, answers
+
+    listing, answers = run_against_the_server(environment, interaction)
+
+    assert (listing["gripper_name"], listing["backend"]) == (f"{GRIPPER_NAME}_{SIMULATED_BACKEND}", SIMULATED_BACKEND)
+    assert all(answer["backend"] == SIMULATED_BACKEND for answer in answers.values())
+    assert answers["gripper_get_health"]["reachable"] is True
+    assert answers["gripper_get_state"]["opening_mm"] is None
+    assert answers["gripper_activate"]["outcome"] == "activated"
+    assert (answers["gripper_close"]["outcome"], answers["gripper_close"]["achieved_opening_mm"]) == ("reached", 0.0)
+    assert answers["gripper_recover"]["outcome"] == "refused"
 
 
 def test_a_missing_model_is_explained_by_the_tool_and_does_not_stop_the_server():

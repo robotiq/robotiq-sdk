@@ -9,15 +9,17 @@ from fastmcp.exceptions import ToolError
 
 from robotiq_mcp import connection
 from robotiq_mcp.connection import MODELS, TESTED_MODELS, UNTESTED_MODELS, configure, discover, open_gripper
-from robotiq_mcp.defaults import GRIPPER_NAME
+from robotiq_mcp.defaults import GRIPPER_NAME, REAL_BACKEND, SIMULATED_BACKEND
 from robotiq_mcp.discovery import discover_grippers
 from robotiq_mcp.errors import DiscoveryError
+from robotiq_mcp.service import GripperService
 
 FTDI = SimpleNamespace(device="/dev/ttyUSB0", vid=0x0403)
 OTHER_FTDI = SimpleNamespace(device="/dev/ttyUSB1", vid=0x0403)
 BLUETOOTH = SimpleNamespace(device="/dev/cu.Bluetooth", vid=None)
 ARDUINO = SimpleNamespace(device="/dev/ttyACM0", vid=0x2341)
 MODEL = {"ROBOTIQ_GRIPPER_MODEL": "2f_85"}
+SIMULATED = MODEL | {"ROBOTIQ_GRIPPER_SIMULATED": "1"}
 
 
 def ports(*found):
@@ -98,6 +100,100 @@ def test_discovery_looks_at_no_port_until_the_gripper_is_needed():
     backend.health()
 
     assert (searches, opens) == ([1], ["/dev/ttyUSB0"])
+
+
+def test_a_simulated_gripper_is_a_backend_of_its_own_that_looks_at_no_port():
+    searches, opens = [], []
+    backend = discover(SIMULATED, list_ports=lambda: searches.append(1) or [FTDI], open_port=opened(opens))
+
+    health = backend.health()
+
+    assert (backend.name, backend.model) == (SIMULATED_BACKEND, "2f_85")
+    assert health.reachable
+    assert (searches, opens) == ([], [])
+
+
+def test_a_simulated_gripper_ignores_a_port_named_in_the_environment():
+    opens = []
+    backend = discover(SIMULATED | {"ROBOTIQ_GRIPPER_PORT": "/dev/ttyUSB7"}, open_port=opened(opens))
+
+    backend.health()
+
+    assert opens == []
+
+
+def test_a_simulated_gripper_still_needs_the_model():
+    with pytest.raises(DiscoveryError, match="model is not set"):
+        discover({"ROBOTIQ_GRIPPER_SIMULATED": "1"})
+
+
+@pytest.mark.parametrize("value", ["", "0"])
+def test_a_simulation_that_is_off_leaves_the_real_gripper_in_use(value):
+    opens = []
+    backend = discover(MODEL | {"ROBOTIQ_GRIPPER_SIMULATED": value}, list_ports=ports(FTDI), open_port=opened(opens))
+
+    backend.health()
+
+    assert backend.name == REAL_BACKEND
+    assert opens == ["/dev/ttyUSB0"]
+
+
+@pytest.mark.parametrize("value", ["true", "True", "TRUE", "yes", "2", "simulated", " 1", "1 ", "01", " ", "1\n"])
+def test_any_other_value_is_refused_rather_than_guessed_at(value):
+    with pytest.raises(DiscoveryError) as error:
+        discover(MODEL | {"ROBOTIQ_GRIPPER_SIMULATED": value}, list_ports=ports(FTDI))
+
+    assert str(error.value) == connection.BAD_SIMULATED_VALUE.format(value=value)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["ROBOTIQ_GRIPPER_SIMULATE", "ROBOTIQ_GRIPPER_SIMULATION", "ROBOTIQ_GRIPPER_SIM", "robotiq_gripper_simulated"],
+)
+def test_a_mistyped_name_of_the_variable_is_refused_rather_than_read_as_a_real_gripper(name):
+    with pytest.raises(DiscoveryError) as error:
+        discover(MODEL | {name: "1"}, list_ports=ports(FTDI))
+
+    assert str(error.value) == connection.MISTYPED_SIMULATED_NAME.format(names=name)
+
+
+def test_the_backend_labels_are_the_documented_values():
+    assert (REAL_BACKEND, SIMULATED_BACKEND) == ("sdk", "simulated")
+
+
+@pytest.mark.parametrize(("model", "widest"), [("2f_85", 85.0), ("2f_140", 140.0)])
+def test_a_simulated_gripper_has_the_openings_of_the_configured_model(model, widest):
+    backend = discover({"ROBOTIQ_GRIPPER_MODEL": model, "ROBOTIQ_GRIPPER_SIMULATED": "1"})
+
+    backend.activate()
+    motion = backend.move_to(widest, 0.2, backend.speed_range_mm_s()[1], 10.0)
+
+    assert (backend.model, backend.opening_range_mm()) == (model, (0.0, widest))
+    assert (motion.outcome, motion.final_opening_mm) == ("reached", pytest.approx(widest, abs=0.5))
+
+
+def test_a_simulated_gripper_still_refuses_an_unknown_model():
+    with pytest.raises(DiscoveryError, match="Unknown gripper model 'nope'"):
+        discover({"ROBOTIQ_GRIPPER_MODEL": "nope", "ROBOTIQ_GRIPPER_SIMULATED": "1"})
+
+
+def test_a_missing_model_is_reported_before_a_bad_simulation_value():
+    with pytest.raises(DiscoveryError, match="model is not set"):
+        discover({"ROBOTIQ_GRIPPER_SIMULATED": "true"})
+
+
+def test_a_simulated_gripper_is_listed_under_a_name_that_a_real_server_does_not_know():
+    simulated_name = next(iter(discover_grippers(SIMULATED)))
+    real = GripperService(lambda: discover_grippers(MODEL))
+
+    assert simulated_name == f"{GRIPPER_NAME}_{SIMULATED_BACKEND}"
+    with pytest.raises(ToolError, match=f"Unknown gripper '{simulated_name}'. Available: {GRIPPER_NAME}$"):
+        real.require_known(simulated_name)
+
+
+def test_a_bad_simulation_value_is_refused_even_when_a_port_is_named():
+    with pytest.raises(DiscoveryError, match="neither 1 nor 0"):
+        discover(MODEL | {"ROBOTIQ_GRIPPER_SIMULATED": "on", "ROBOTIQ_GRIPPER_PORT": "COM7"}, list_ports=ports(FTDI))
 
 
 def test_a_port_named_in_the_environment_is_used_without_looking_for_one():
@@ -352,8 +448,29 @@ def test_configuring_sets_the_model_and_the_port_in_the_environment():
     result = configure(environment, "2f_140", "/dev/ttyUSB1", list_ports=ports(FTDI, OTHER_FTDI))
 
     assert environment == {"ROBOTIQ_GRIPPER_MODEL": "2f_140", "ROBOTIQ_GRIPPER_PORT": "/dev/ttyUSB1"}
-    assert (result.model, result.port) == ("2f_140", "/dev/ttyUSB1")
+    assert (result.model, result.port, result.backend) == ("2f_140", "/dev/ttyUSB1", REAL_BACKEND)
     assert result.detail
+
+
+def test_configuring_a_simulated_gripper_takes_the_model_alone():
+    environment = dict(SIMULATED)
+
+    result = configure(environment, "2f_140", None, list_ports=ports())
+
+    assert (result.model, result.port, result.backend) == ("2f_140", None, SIMULATED_BACKEND)
+    assert connection.SIMULATED_NEEDS_NO_PORT in result.detail
+    assert discover(environment).opening_range_mm() == (0.0, 140.0)
+
+
+def test_a_port_given_for_a_simulated_gripper_is_not_checked_stored_or_reported_back():
+    environment = SIMULATED | {"ROBOTIQ_GRIPPER_PORT": "/dev/ttyUSB7"}
+
+    result = configure(environment, "2f_85", "/dev/ttyUSB0", list_ports=ports())
+
+    assert (result.port, result.backend) == (None, SIMULATED_BACKEND)
+    assert environment["ROBOTIQ_GRIPPER_PORT"] == "/dev/ttyUSB7"
+    assert connection.SIMULATED_NEEDS_NO_PORT in result.detail
+    assert "replaced" not in result.detail
 
 
 def test_configuring_without_a_port_leaves_the_port_as_it_is():

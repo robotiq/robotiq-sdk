@@ -16,8 +16,11 @@ class GripperInfo(BaseModel):
 
 class GripperConfiguration(BaseModel):
     model: str
-    port: str | None = Field(description="The serial port to use; null when the port is detected automatically")
+    port: str | None = Field(
+        description="The serial port to use; null when the port is detected automatically or the gripper is simulated"
+    )
     detail: str
+    backend: str
 
 
 class GripperState(BaseModel):

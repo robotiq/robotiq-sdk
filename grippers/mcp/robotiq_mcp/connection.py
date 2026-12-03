@@ -8,12 +8,15 @@ import robotiq_grippers as sdk
 from serial.tools.list_ports import comports
 from serial.tools.list_ports_common import ListPortInfo
 
+from robotiq_mcp.defaults import REAL_BACKEND, SIMULATED_BACKEND
 from robotiq_mcp.errors import DiscoveryError
 from robotiq_mcp.models import GripperConfiguration
 from robotiq_mcp.sdk_backend import SdkBackend
 
 MODEL_VARIABLE = "ROBOTIQ_GRIPPER_MODEL"
 PORT_VARIABLE = "ROBOTIQ_GRIPPER_PORT"
+SIMULATED_VARIABLE = "ROBOTIQ_GRIPPER_SIMULATED"
+SIMULATED_PREFIX = "ROBOTIQ_GRIPPER_SIM"
 TESTED_MODELS = ("2f_85", "2f_140")
 MODELS = tuple(sdk.profile_names())
 UNTESTED_MODELS = tuple(name for name in MODELS if name not in TESTED_MODELS)
@@ -33,6 +36,14 @@ UNKNOWN_MODEL = (
     f"Unknown gripper model '{{model}}'. Ask the user which Robotiq gripper model they have, then call "
     f"gripper_configure with one of: {', '.join(MODELS)}. Whoever runs the server can instead set "
     f"{MODEL_VARIABLE} to one of them. {APPLIES_AFTER_RECONNECT}"
+)
+BAD_SIMULATED_VALUE = (
+    f"{SIMULATED_VARIABLE} is {{value!r}}, which is neither 1 nor 0. Tell the user to set it to 1 for a simulated "
+    f"gripper that moves nothing, or to remove it to use a real gripper. {APPLIES_AFTER_RECONNECT}"
+)
+MISTYPED_SIMULATED_NAME = (
+    f"{{names}} looks like a mistyped {SIMULATED_VARIABLE}, so it is not known whether the gripper is simulated. Tell "
+    f"the user to correct the name, or to remove it to use a real gripper. {APPLIES_AFTER_RECONNECT}"
 )
 NO_PORT = (
     f"No Robotiq gripper port was found: no FTDI USB serial port (vendor 0x0403) is connected. Plug in the "
@@ -62,6 +73,7 @@ UNKNOWN_PORT = (
     "Ask the user which one is the gripper's, or to plug in the gripper's USB cable first."
 )
 CONFIGURED = "Nothing was sent to the gripper. The values apply to the next tool call that needs it."
+SIMULATED_NEEDS_NO_PORT = "The gripper is simulated and uses no port, so no port was checked or stored."
 EXCEPTION_PREFIX = re.compile(r"\b(?:Driver|SerialIO)Exception: ")
 OPEN_FAILED = "Could not open {port}: {message}"
 NO_ANSWER = (
@@ -79,20 +91,28 @@ def configure(
 ) -> GripperConfiguration:
     if sdk.profile_named(model) is None:
         raise DiscoveryError(UNKNOWN_CONFIGURED_MODEL.format(model=model, names=", ".join(MODELS)))
-    if port:
+    simulated = simulation_requested(environment)
+    named_port = None if simulated else port
+    if named_port:
         usb_ports = [found.device for found in (list_ports or comports)() if found.vid is not None]
-        if not is_serial_port(port, usb_ports):
-            raise DiscoveryError(UNKNOWN_PORT.format(port=port, ports=", ".join(usb_ports) or "none"))
+        if not is_serial_port(named_port, usb_ports):
+            raise DiscoveryError(UNKNOWN_PORT.format(port=named_port, ports=", ".join(usb_ports) or "none"))
     replaced = []
     if environment.get(MODEL_VARIABLE) not in (None, "", model):
         replaced.append(f"the model {environment[MODEL_VARIABLE]}")
-    if port is not None and environment.get(PORT_VARIABLE) not in (None, "", port):
+    if named_port is not None and environment.get(PORT_VARIABLE) not in (None, "", named_port):
         replaced.append(f"the port {environment[PORT_VARIABLE]}")
     environment[MODEL_VARIABLE] = model
-    if port is not None:
-        environment[PORT_VARIABLE] = port
+    if named_port is not None:
+        environment[PORT_VARIABLE] = named_port
     detail = CONFIGURED + (f" It replaced {' and '.join(replaced)}." if replaced else "")
-    return GripperConfiguration(model=model, port=environment.get(PORT_VARIABLE) or None, detail=detail)
+    if simulated:
+        return GripperConfiguration(
+            model=model, port=None, detail=f"{detail} {SIMULATED_NEEDS_NO_PORT}", backend=SIMULATED_BACKEND
+        )
+    return GripperConfiguration(
+        model=model, port=environment.get(PORT_VARIABLE) or None, detail=detail, backend=REAL_BACKEND
+    )
 
 
 def is_serial_port(port: str, listed: Sequence[str]) -> bool:
@@ -102,6 +122,18 @@ def is_serial_port(port: str, listed: Sequence[str]) -> bool:
         return stat.S_ISCHR(os.stat(port).st_mode)
     except OSError:
         return False
+
+
+def simulation_requested(environment: Mapping[str, str]) -> bool:
+    misspelt = sorted(
+        name for name in environment if name.upper().startswith(SIMULATED_PREFIX) and name != SIMULATED_VARIABLE
+    )
+    if misspelt:
+        raise DiscoveryError(MISTYPED_SIMULATED_NAME.format(names=", ".join(misspelt)))
+    value = environment.get(SIMULATED_VARIABLE, "")
+    if value not in ("", "0", "1"):
+        raise DiscoveryError(BAD_SIMULATED_VALUE.format(value=value))
+    return value == "1"
 
 
 def discover(
@@ -116,6 +148,8 @@ def discover(
     profile = sdk.profile_named(model)
     if profile is None:
         raise DiscoveryError(UNKNOWN_MODEL.format(model=model))
+    if simulation_requested(environment):
+        return SdkBackend(model, profile, sdk.make_fake_gripper, name=SIMULATED_BACKEND)
     open_it = open_port or open_gripper
     find_ports = list_ports or comports
     snapshot = dict(environment)

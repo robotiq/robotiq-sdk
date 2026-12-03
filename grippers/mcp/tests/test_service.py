@@ -9,7 +9,7 @@ from fastmcp.exceptions import ToolError
 
 from robotiq_mcp import discovery
 from robotiq_mcp.backend import BackendHealth, BackendMotion, BackendState
-from robotiq_mcp.defaults import GRIPPER_NAME
+from robotiq_mcp.defaults import GRIPPER_NAME, REAL_BACKEND, SIMULATED_BACKEND
 from robotiq_mcp.errors import ConfigurationError, DiscoveryError, UnknownGripperError
 from robotiq_mcp.models import GripperConfiguration
 from robotiq_mcp.sdk_backend import SdkBackend
@@ -116,9 +116,21 @@ def test_the_first_calls_arriving_together_search_for_the_backends_once(lock_wat
 
 
 def test_a_second_discoverer_gets_a_numbered_name(monkeypatch):
-    monkeypatch.setattr(discovery, "DISCOVERERS", [lambda environment: "first", lambda environment: "second"])
+    first, second = MockGripperBackend(), MockGripperBackend()
+    monkeypatch.setattr(discovery, "DISCOVERERS", [lambda environment: first, lambda environment: second])
 
-    assert discovery.discover_grippers({}) == {GRIPPER_NAME: "first", f"{GRIPPER_NAME}_2": "second"}
+    assert discovery.discover_grippers({}) == {GRIPPER_NAME: first, f"{GRIPPER_NAME}_2": second}
+
+
+def test_a_simulated_backend_keeps_its_label_in_its_name_whatever_its_number(monkeypatch):
+    first, second = MockGripperBackend(), MockGripperBackend()
+    first.name = second.name = SIMULATED_BACKEND
+    monkeypatch.setattr(discovery, "DISCOVERERS", [lambda environment: first, lambda environment: second])
+
+    assert list(discovery.discover_grippers({})) == [
+        f"{GRIPPER_NAME}_{SIMULATED_BACKEND}",
+        f"{GRIPPER_NAME}_2_{SIMULATED_BACKEND}",
+    ]
 
 
 @pytest.mark.parametrize("value", [38.7000001, 38.7000009])
@@ -168,7 +180,7 @@ def configured_service(gripper=None, fail_with=None):
         if fail_with:
             raise fail_with
         configured.append((model, port))
-        return GripperConfiguration(model=model, port=port, detail="")
+        return GripperConfiguration(model=model, port=port, detail="", backend=REAL_BACKEND)
 
     return GripperService(provider, configurator), searches, configured
 
@@ -251,7 +263,7 @@ def test_a_configuration_is_accepted_after_a_connection_attempt_that_failed():
 
     def configurator(model, port):
         configured.append((model, port))
-        return GripperConfiguration(model=model, port=port, detail="")
+        return GripperConfiguration(model=model, port=port, detail="", backend=REAL_BACKEND)
 
     service = GripperService(provider, configurator)
     with pytest.raises(DiscoveryError):
@@ -269,7 +281,9 @@ def test_a_call_that_was_handed_the_old_gripper_cannot_connect_it_after_a_config
         backends.append(SdkBackend("2f_85", sdk.profile_named("2f_85"), lambda: attempts.append(1)))
         return {GRIPPER_NAME: backends[-1]}
 
-    service = GripperService(provider, lambda model, port: GripperConfiguration(model=model, port=port, detail=""))
+    service = GripperService(
+        provider, lambda model, port: GripperConfiguration(model=model, port=port, detail="", backend=REAL_BACKEND)
+    )
     service.list_grippers()
 
     service.configure("2f_140", "/dev/ttyUSB1")
