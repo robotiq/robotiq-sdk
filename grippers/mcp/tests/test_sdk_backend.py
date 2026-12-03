@@ -591,6 +591,53 @@ def test_the_refusal_for_a_latched_fault_names_the_fault(backend, monkeypatch):
     assert "InternalFault" in backend.move_to(40.0, 0.2, 150.0, 10.0).detail
 
 
+def fault_detail_seen(surface, backend, calls, monkeypatch, health):
+    if surface == "fault_after_a_motion":
+        monkeypatch.setattr(sdk, "get_health", lambda gripper: health if calls.moves else health_of())
+    else:
+        monkeypatch.setattr(sdk, "get_health", lambda gripper: health)
+    if surface == "health":
+        return backend.health().detail
+    return backend.move_to(0.0, 0.2, 150.0, 10.0).detail
+
+
+SURFACES = ["refused_motion", "health", "fault_after_a_motion"]
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_controller_fault_says_to_remove_the_cause_and_read_the_health_again_before_any_recovery(
+    backend, calls, monkeypatch, surface
+):
+    health = health_of(has_major_fault=True, controller_fault=sdk.ControllerFault.EmergencyStop)
+
+    detail = fault_detail_seen(surface, backend, calls, monkeypatch, health)
+
+    assert "may clear by itself" in detail
+    assert "gripper_get_health again" in detail
+    assert "gripper_recover" in detail
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_controller_fault_beside_a_gripper_fault_says_it_too(backend, calls, monkeypatch, surface):
+    health = health_of(
+        needs_recover=True,
+        gripper_fault=sdk.GripperFault.InternalFault,
+        controller_fault=sdk.ControllerFault.EmergencyStop,
+    )
+
+    assert "may clear by itself" in fault_detail_seen(surface, backend, calls, monkeypatch, health)
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_gripper_fault_does_not_say_that_it_may_clear_by_itself(backend, calls, monkeypatch, surface):
+    health = health_of(needs_recover=True, gripper_fault=sdk.GripperFault.InternalFault)
+
+    detail = fault_detail_seen(surface, backend, calls, monkeypatch, health)
+
+    assert "may clear by itself" not in detail
+    assert "gripper_recover" in detail
+
+
 def test_the_real_recovery_of_the_sdk_completes_on_the_simulated_gripper():
     backend = SdkBackend("2f_85", PROFILE, sdk.make_fake_gripper)
 

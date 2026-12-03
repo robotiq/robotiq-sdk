@@ -66,7 +66,13 @@ CHECK_THE_CAUSE = (
     "With the user's agreement, gripper_recover can try to reset it; if the fault stays, ask the user to "
     "check its cause (emergency stop, 24 V supply, overcurrent)."
 )
-FAULT_LATCHED_MOTION = "Nothing was sent: a major fault is latched ({fault}). " + CHECK_THE_CAUSE
+CHECK_THE_CONTROLLER_CAUSE = (
+    "A controller fault such as an emergency stop may clear by itself once its cause is gone: ask the user to "
+    "remove the cause (release the emergency stop, check the 24 V supply), then read gripper_get_health again. "
+    "Only if the fault is still reported, and with the user's agreement, call gripper_recover: it releases "
+    "anything the gripper holds and sweeps the fingers, so never while the cause remains."
+)
+FAULT_LATCHED_MOTION = "Nothing was sent: a major fault is latched ({fault}). {advice}"
 NOT_ACTIVE_MOTION = (
     "Nothing was sent: the gripper is not activated, or its calibration is still running. Activating it moves "
     "the fingers through their full range: read gripper_get_health, and when the calibration is not running, "
@@ -94,7 +100,7 @@ NOT_ACTIVE = (
     "refused until it is active: when the calibration is not running, ask the user to clear the jaws, then "
     "call gripper_activate."
 )
-FAULT_LATCHED_HEALTH = "A major fault is latched ({fault}). " + CHECK_THE_CAUSE
+FAULT_LATCHED_HEALTH = "A major fault is latched ({fault}). {advice}"
 AFTER_POWER_CYCLE = (
     "A gripper that is not activated and reports ActionDelayed has usually been powered off and on again: "
     "it lost its calibration and does nothing by itself."
@@ -107,8 +113,7 @@ STATE_NOT_ACTIVE = (
     "The gripper is not activated, or its calibration is still running: its opening is not known until it is activated."
 )
 FAULT_DURING_MOTION = (
-    "A major fault ({fault}) is latched after this motion, so the fingers may not have moved as commanded. "
-    + CHECK_THE_CAUSE
+    "A major fault ({fault}) is latched after this motion, so the fingers may not have moved as commanded. {advice}"
 )
 FAULT_REPORTED = "The gripper reports {fault}."
 ALL_WELL = "The gripper is reachable, active and reports no fault."
@@ -178,7 +183,9 @@ class SdkBackend:
         final_opening_mm = self._state_of(gripper, health).opening_mm
         detail = DETAILS[result.outcome].format(timeout=timeout_s)
         if health.reachable and health.has_major_fault:
-            fault_detail = FAULT_DURING_MOTION.format(fault=sdk.describe_faults(health.fault))
+            fault_detail = FAULT_DURING_MOTION.format(
+                fault=sdk.describe_faults(health.fault), advice=recovery_advice(health)
+            )
             kept = f" {detail}" if result.outcome == MotionOutcome.TimedOut else ""
             return BackendMotion("incomplete", final_opening_mm, fault_detail + kept)
         return BackendMotion(OUTCOMES[result.outcome], final_opening_mm, detail)
@@ -237,7 +244,10 @@ class SdkBackend:
         if not health.reachable:
             return BackendMotion("refused", None, NOT_REACHABLE_MOTION)
         if health.has_major_fault:
-            return BackendMotion("refused", None, FAULT_LATCHED_MOTION.format(fault=sdk.describe_faults(health.fault)))
+            fault = sdk.describe_faults(health.fault)
+            return BackendMotion(
+                "refused", None, FAULT_LATCHED_MOTION.format(fault=fault, advice=recovery_advice(health))
+            )
         if not health.active:
             return BackendMotion("refused", None, NOT_ACTIVE_MOTION)
         return None
@@ -245,6 +255,12 @@ class SdkBackend:
 
 def to_mm(metres: float | None) -> float | None:
     return None if metres is None else metres * MM_PER_M
+
+
+def recovery_advice(health: sdk.Health) -> str:
+    if health.fault.controller_fault() == sdk.ControllerFault.None_:
+        return CHECK_THE_CAUSE
+    return CHECK_THE_CONTROLLER_CAUSE
 
 
 def describe_health(health: sdk.Health, fault: str | None, latched: bool) -> str:
@@ -256,7 +272,7 @@ def describe_health(health: sdk.Health, fault: str | None, latched: bool) -> str
     if latched and not health.reachable:
         notes.append(STALE_FAULT.format(fault=fault))
     elif latched:
-        notes.append(FAULT_LATCHED_HEALTH.format(fault=fault))
+        notes.append(FAULT_LATCHED_HEALTH.format(fault=fault, advice=recovery_advice(health)))
     elif fault is not None:
         notes.append(FAULT_REPORTED.format(fault=fault))
     if health.reachable and not health.active and health.fault.gripper_fault() == GripperFault.ActionDelayed:
