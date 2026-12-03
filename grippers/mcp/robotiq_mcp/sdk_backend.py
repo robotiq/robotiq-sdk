@@ -43,7 +43,12 @@ NOT_A_FAULT = {GripperFault.None_, GripperFault.NoCommunication}
 
 RETIRED = "The gripper's model or port was changed while this call was starting, so nothing was sent. Repeat the call."
 REACHED = "The fingers reached the commanded opening."
-STOPPED = "The fingers stopped before the commanded opening: the gripper detected something in their way."
+STOPPED = (
+    "The fingers stopped before the commanded opening: the gripper detected something in their way. Asking "
+    "again for the opening you last requested changes nothing, whatever the effort: to raise the grip, request "
+    "an opening more than 1 mm narrower than achieved_opening_mm; to lower it, open fully with a high effort, "
+    "then close again with the lower effort."
+)
 TIMED_OUT = (
     "The call stopped waiting after {timeout:g} s but the motion was not cancelled: the request stays in "
     "force and the fingers may still move later, for example when a lost link comes back. There is no "

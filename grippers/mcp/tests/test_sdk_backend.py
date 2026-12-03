@@ -734,3 +734,22 @@ def test_a_motion_that_ends_in_a_fault_still_reports_where_the_fingers_are(backe
     )
 
     assert backend.move_to(0.0, 0.2, 150.0, 10.0).final_opening_mm == pytest.approx(40.0)
+
+
+def test_a_motion_that_stopped_on_an_object_says_how_to_raise_and_how_to_lower_the_grip(backend, calls):
+    calls.outcome = sdk.MotionOutcome.StoppedOnObject
+
+    detail = backend.move_to(40.0, 0.2, 150.0, 10.0).detail
+
+    assert "opening you last requested changes nothing" in detail
+    assert "To raise the grip" not in detail and "to raise the grip" in detail
+    assert "to lower it, open fully with a high effort" in detail
+
+
+def test_a_motion_that_timed_out_says_it_stays_in_force_and_there_is_no_stop_command(backend, calls):
+    calls.outcome = sdk.MotionOutcome.TimedOut
+
+    detail = backend.move_to(40.0, 0.2, 150.0, 10.0).detail
+
+    assert "stays in force" in detail
+    assert "no stop command" in detail

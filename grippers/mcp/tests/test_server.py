@@ -25,7 +25,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from robotiq_mcp import __version__, server
 from robotiq_mcp.backend import BackendState
-from robotiq_mcp.config import DEFAULT_EFFORT, GRIPPER_NAME, MOTION_TIMEOUT_S
+from robotiq_mcp.config import DEFAULT_EFFORT, GRIPPER_NAME
 from robotiq_mcp.discovery import discover_grippers
 from robotiq_mcp.errors import DiscoveryError
 from robotiq_mcp.models import GripperConfiguration, GripperMotionResult
@@ -135,17 +135,9 @@ def test_the_open_description_does_not_promise_that_a_grip_is_released(tools):
     assert "pass a high effort" in description
 
 
-def test_every_motion_says_that_a_timeout_leaves_the_request_in_force(tools):
-    for name in MOTIONS:
-        description = tools[name].description
-        assert "incomplete" in description, name
-        assert "stays in force" in description, name
-        assert "no stop command" in description, name
-
-
-def test_every_motion_says_that_a_gripper_that_is_not_active_refuses_it(tools):
-    for name in MOTIONS:
-        assert "gripper_activate" in tools[name].description, name
+def test_the_instructions_say_that_an_incomplete_motion_is_not_cancelled():
+    assert "incomplete" in INSTRUCTIONS
+    assert "nothing was cancelled" in INSTRUCTIONS
 
 
 def test_the_recovery_says_it_releases_what_the_gripper_holds_and_when_it_applies(tools):
@@ -319,32 +311,19 @@ def test_a_motion_cancelled_while_it_waits_never_reaches_the_gripper(queue):
     assert [call.opening_mm for call in gripper.calls] == [0.0, 30.0]
 
 
-def test_the_motion_descriptions_say_which_opening_a_repeated_request_means(tools):
+def test_the_effort_argument_derives_its_default_from_the_configuration(tools):
     for name in MOTIONS:
-        assert "opening you last requested" in tools[name].description, name
+        assert f"default {DEFAULT_EFFORT:g}" in tools[name].parameters["properties"]["effort"]["description"], name
 
 
-def test_the_motion_descriptions_derive_the_defaults_from_the_configuration(tools):
-    for name in MOTIONS:
-        description = tools[name].description
-        assert f"default of {DEFAULT_EFFORT:g}" in description, name
-        assert f"after {MOTION_TIMEOUT_S:g} s" in description, name
-
-
-def test_the_motion_descriptions_say_what_a_stop_means_and_that_a_thin_part_goes_unseen(tools):
-    for name in MOTIONS:
-        description = tools[name].description
-        assert "stopped_on_object" in description, name
-        assert "thin or flat part" in description, name
-
-
-def test_the_state_description_says_a_thin_part_goes_unseen(tools):
-    assert "thin or flat part" in tools["gripper_get_state"].description
+def test_the_instructions_say_what_a_stop_means_and_that_a_thin_part_goes_unseen():
+    assert "stopped_on_object" in INSTRUCTIONS
+    assert "thin or flat part" in INSTRUCTIONS
 
 
 def test_the_reads_say_they_move_nothing(tools):
     for name in ("gripper_get_state", "gripper_get_health"):
-        assert "moves nothing" in tools[name].description, name
+        assert "moves nothing" in " ".join(tools[name].description.split()), name
 
 
 def test_the_instructions_tell_the_caller_to_keep_hands_clear():
@@ -360,10 +339,8 @@ def test_the_server_runs_over_stdio_without_the_banner_that_looks_for_updates(mo
     assert runs == [{"transport": "stdio", "show_banner": False}]
 
 
-def test_the_values_are_called_nominal_to_a_millimetre_or_two_where_the_model_reads_them(tools):
+def test_the_values_are_called_nominal_to_a_millimetre_or_two():
     assert "millimetre or two" in INSTRUCTIONS
-    assert "millimetre or two" in tools["gripper_get_state"].description
-    assert "millimetre or two" in tools["gripper_move_to"].description
 
 
 def test_the_recovery_and_the_listing_state_their_conditions(tools):
@@ -545,8 +522,8 @@ def test_the_server_sends_its_instructions_to_the_client():
 
 def test_every_argument_of_every_tool_is_described(tools):
     for name, tool in tools.items():
-        for argument in tool.parameters.get("properties", {}):
-            assert f"{argument}:" in tool.description, (name, argument)
+        for argument, schema in tool.parameters.get("properties", {}).items():
+            assert schema.get("description"), (name, argument)
 
 
 @pytest.mark.parametrize("read", ["gripper_get_state", "gripper_get_health"])
@@ -635,15 +612,8 @@ def test_every_tool_name_the_texts_mention_is_a_tool_of_the_server(tools):
     assert mentioned - {"gripper_name", "gripper_fault", "gripper_mcp"} <= set(tools)
 
 
-def test_the_motion_descriptions_say_how_to_raise_and_how_to_lower_the_grip(tools):
-    for name in MOTIONS:
-        description = tools[name].description
-        assert "To raise the grip" in description, name
-        assert "To lower it, open" in description, name
-
-
 def test_the_state_description_says_the_opening_is_null_until_the_gripper_is_activated(tools):
-    assert "not activated" in tools["gripper_get_state"].description
+    assert "not activated" in " ".join(tools["gripper_get_state"].description.split())
 
 
 def test_the_recovery_description_names_the_three_ways_it_ends_incomplete(tools):

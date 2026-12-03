@@ -31,9 +31,7 @@ class GripperState(BaseModel):
     object_detected: bool | None = Field(
         description=(
             "The gripper's own object detection: true when the fingers stopped on something; null while "
-            "the fingers move, before any motion has been requested since activation, or when it cannot be "
-            "read. False does not prove that nothing is held: a thin or flat part near the closed end may "
-            "not be detected, and the opening cannot reveal it either"
+            "the fingers move, before any motion has been requested since activation, or when it cannot be read"
         )
     )
     detail: str
@@ -54,8 +52,7 @@ class GripperMotionResult(BaseModel):
     object_detected: bool | None = Field(
         description=(
             "The fingers stopped on something before the commanded position; null when the motion did not "
-            "finish or was refused. False does not prove that nothing is held: a thin or flat part near the "
-            "closed end may not be detected, and the opening cannot reveal it either"
+            "finish or was refused"
         )
     )
     outcome: Outcome
