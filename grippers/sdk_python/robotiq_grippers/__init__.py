@@ -39,6 +39,7 @@ from ._core import (
     move_to,
     open as open,
     profile_named,
+    profile_names,
     recover_from_fault,
     severity,
 )
@@ -73,6 +74,7 @@ __all__ = [
     "make_fake_gripper",
     "move_to",
     "profile_named",
+    "profile_names",
     "recover_from_fault",
     "severity",
 ]

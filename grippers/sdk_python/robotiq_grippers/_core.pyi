@@ -110,6 +110,11 @@ class DeviceProfile:
 
 def profile_named(name: str) -> DeviceProfile | None: ...
 
+def profile_names() -> list[str]:
+    """
+    The stable names of the shipped profiles, in the order of data/device_profiles.json: the names that profile_named takes.
+    """
+
 class MotionOutcome(enum.Enum):
     Reached = 0
 

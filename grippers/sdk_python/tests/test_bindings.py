@@ -1,11 +1,15 @@
 import datetime
+import json
 import os
+import pathlib
 import sys
 
 import pytest
 
 import robotiq_grippers as rg
 from robotiq_grippers import _core
+
+DEVICE_PROFILES = pathlib.Path(__file__).parents[2] / "sdk_cpp" / "data" / "device_profiles.json"
 
 
 def test_a_fake_gripper_needs_no_argument_and_comes_up_operational():
@@ -45,6 +49,16 @@ def test_profile_named_returns_a_shipped_profile(profile):
 
 def test_profile_named_returns_none_for_an_unknown_name():
     assert rg.profile_named("no_such_gripper") is None
+
+
+def test_profile_names_lists_the_shipped_profiles_in_the_order_of_the_data_file():
+    shipped = [entry["name"] for entry in json.loads(DEVICE_PROFILES.read_text())["profiles"]]
+
+    assert rg.profile_names() == shipped
+
+
+def test_every_profile_name_finds_its_profile():
+    assert all(rg.profile_named(name) is not None for name in rg.profile_names())
 
 
 def test_device_profile_methods_and_read_only_fields(profile):

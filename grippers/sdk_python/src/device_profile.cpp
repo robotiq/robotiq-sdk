@@ -5,7 +5,12 @@
 #include "module.hpp"
 
 #include <nanobind/stl/optional.h>
+#include <nanobind/stl/string.h>
 #include <nanobind/stl/string_view.h>
+#include <nanobind/stl/vector.h>
+
+#include <string>
+#include <vector>
 
 #include <Robotiq/gripper/device_profile.hpp>
 #include <Robotiq/gripper/device_profile_names.hpp>
@@ -27,4 +32,17 @@ void bindDeviceProfile(nb::module_& m)
       .def("knuckle_angle_range", &DeviceProfile::knuckleAngleRange);
 
    m.def("profile_named", &Robotiq::profiles::profileNamed, nb::arg("name"));
+
+   m.def(
+      "profile_names",
+      [] {
+         std::vector<std::string> names;
+         for(const Robotiq::profiles::NamedProfile& entry : Robotiq::profiles::kNamed)
+         {
+            names.emplace_back(entry.name);
+         }
+         return names;
+      },
+      "The stable names of the shipped profiles, in the order of data/device_profiles.json: the names that "
+      "profile_named takes.");
 }
