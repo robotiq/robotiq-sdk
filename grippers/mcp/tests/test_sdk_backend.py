@@ -202,18 +202,21 @@ def test_the_final_opening_is_unknown_when_the_link_dropped_during_the_motion(ba
     assert backend.move_to(40.0, 0.2, 150.0, 10.0).final_opening_mm is None
 
 
-def test_a_gripper_that_is_not_active_is_activated_before_the_motion(backend, calls, monkeypatch):
+def test_a_motion_never_activates_the_gripper_and_is_refused_when_it_is_not_active(backend, calls, monkeypatch):
     monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of(active=False))
 
+    motion = backend.move_to(40.0, 0.2, 150.0, 10.0)
+
+    assert (motion.outcome, motion.final_opening_mm) == ("refused", None)
+    assert (calls.activations, calls.moves) == (0, [])
+    assert "gripper_activate" in motion.detail
+    assert "jaws are empty and clear" in motion.detail
+
+
+def test_a_gripper_that_is_active_gets_its_motion_without_an_activation(backend, calls):
     backend.move_to(40.0, 0.2, 150.0, 10.0)
 
-    assert (calls.activations, len(calls.moves)) == (1, 1)
-
-
-def test_a_gripper_that_is_active_is_not_activated_again(backend, calls):
-    backend.move_to(40.0, 0.2, 150.0, 10.0)
-
-    assert calls.activations == 0
+    assert (calls.activations, len(calls.moves)) == (0, 1)
 
 
 @pytest.mark.parametrize(
@@ -222,9 +225,9 @@ def test_a_gripper_that_is_active_is_not_activated_again(backend, calls):
         (health_of(reachable=False), None, "not reachable"),
         (health_of(needs_recover=True), None, "gripper_recover"),
         (health_of(controller_fault=sdk.ControllerFault.EmergencyStop), None, "gripper_recover"),
-        (health_of(active=False), sdk.ActivationResult.FaultLatched, "gripper_recover"),
+        (health_of(active=False), None, "gripper_activate"),
     ],
-    ids=["unreachable", "fault-latched", "controller-fault", "activation-refused"],
+    ids=["unreachable", "fault-latched", "controller-fault", "not-active"],
 )
 def test_a_motion_is_refused_when_the_gripper_cannot_take_it(backend, calls, monkeypatch, health, activation, reason):
     monkeypatch.setattr(sdk, "get_health", lambda gripper: health)
@@ -337,14 +340,14 @@ def test_both_faults_are_reported_together(backend, monkeypatch):
     assert backend.health().fault == "gripper fault OverTemperature; controller fault NoDeviceDetected"
 
 
-def test_a_gripper_that_is_not_active_says_the_next_motion_calibrates_it(backend, monkeypatch):
+def test_a_gripper_that_is_not_active_says_motions_are_refused_until_it_is_activated(backend, monkeypatch):
     monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of(active=False))
 
     health = backend.health()
 
     assert health.active is False
-    assert "calibration" in health.detail
-    assert "full range" in health.detail
+    assert "refused until it is active" in health.detail
+    assert "gripper_activate" in health.detail
 
 
 def test_a_link_that_is_down_says_to_reconnect_the_server_after_a_replug(backend, monkeypatch):
@@ -428,9 +431,15 @@ def test_end_to_end_on_the_simulated_gripper():
     assert backend.read_state().opening_mm is None
     assert backend.health().active is False
 
+    refused = service.move_to_opening(GRIPPER_NAME, 40.0)
+    assert (refused.outcome, backend.health().active) == ("refused", False)
+
+    activation = service.activate(GRIPPER_NAME)
+    assert (activation.outcome, backend.health().active) == ("activated", True)
+    assert service.activate(GRIPPER_NAME).detail == sdk_backend.ALREADY_ACTIVE
+
     middle = service.move_to_opening(GRIPPER_NAME, 40.0)
     assert (middle.outcome, middle.achieved_opening_mm) == ("reached", pytest.approx(40.0, abs=1.0))
-    assert backend.health().active is True
 
     closed = service.close_fully(GRIPPER_NAME)
     assert (closed.outcome, closed.achieved_opening_mm) == ("reached", pytest.approx(0.0, abs=1.0))
@@ -441,15 +450,12 @@ def test_end_to_end_on_the_simulated_gripper():
     assert service.open_fully(GRIPPER_NAME, effort=5.0, speed_mm_s=1.0).outcome == "reached"
 
 
-def test_an_activation_that_timed_out_says_a_calibration_may_still_run_and_no_motion_was_sent(
-    backend, calls, monkeypatch
-):
-    monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of(active=False))
+def test_an_activation_that_timed_out_says_a_calibration_may_still_run(backend, calls):
     calls.activation = sdk.ActivationResult.Timeout
 
-    detail = backend.move_to(40.0, 0.2, 150.0, 10.0).detail
+    detail = backend.activate().detail
 
-    assert "The motion was not sent" in detail
+    assert "did not finish activating" in detail
     assert "may still run" in detail
     assert "earlier request" in detail
 
@@ -460,21 +466,22 @@ def test_a_recovery_that_timed_out_says_the_fingers_may_still_sweep(backend, cal
     assert "may still sweep" in backend.recover().detail
 
 
-def test_an_activation_that_timed_out_is_incomplete_not_refused(backend, calls, monkeypatch):
-    monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of(active=False))
-    calls.activation = sdk.ActivationResult.Timeout
+@pytest.mark.parametrize(
+    ("result", "outcome", "words"),
+    [
+        (sdk.ActivationResult.Activated, "activated", "full range"),
+        (sdk.ActivationResult.AlreadyActive, "activated", "already active"),
+        (sdk.ActivationResult.FaultLatched, "refused", "gripper_recover"),
+        (sdk.ActivationResult.Timeout, "incomplete", "did not finish activating"),
+    ],
+)
+def test_an_activation_reports_how_the_sdk_ended_it(backend, calls, result, outcome, words):
+    calls.activation = result
 
-    motion = backend.move_to(40.0, 0.2, 150.0, 10.0)
+    activation = backend.activate()
 
-    assert (motion.outcome, motion.final_opening_mm, calls.moves) == ("incomplete", None, [])
-    assert "did not finish activating" in motion.detail
-
-
-def test_a_gripper_that_reports_already_active_gets_its_motion(backend, calls, monkeypatch):
-    monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of(active=False))
-    calls.activation = sdk.ActivationResult.AlreadyActive
-
-    assert backend.move_to(40.0, 0.2, 150.0, 10.0).outcome == "reached"
+    assert (activation.outcome, calls.activations, calls.moves) == (outcome, 1, [])
+    assert words in activation.detail
 
 
 def test_a_gripper_that_is_not_active_and_has_a_latched_fault_does_not_promise_a_calibration(backend, monkeypatch):
@@ -611,7 +618,7 @@ def test_a_gripper_that_is_not_active_says_its_calibration_may_be_running(backen
     detail = backend.health().detail
 
     assert "still running" in detail
-    assert "starts or waits for the calibration" in detail
+    assert "gripper_activate" in detail
 
 
 def test_a_stale_latched_fault_on_a_link_that_is_down_does_not_invite_a_recovery(backend, monkeypatch):

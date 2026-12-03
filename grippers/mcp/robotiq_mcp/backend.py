@@ -7,6 +7,7 @@ REQUEST_STAYS = (
 )
 Outcome = Literal["reached", "stopped_on_object", "incomplete", "refused"]
 RecoveryOutcome = Literal["recovered", "incomplete", "refused"]
+ActivationOutcome = Literal["activated", "incomplete", "refused"]
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,12 @@ class BackendRecovery:
     detail: str = ""
 
 
+@dataclass(frozen=True)
+class BackendActivation:
+    outcome: ActivationOutcome
+    detail: str = ""
+
+
 @runtime_checkable
 class GripperBackend(Protocol):
     name: str
@@ -54,5 +61,7 @@ class GripperBackend(Protocol):
     def move_to(self, opening_mm: float, effort: float, speed_mm_s: float, timeout_s: float) -> BackendMotion: ...
 
     def health(self) -> BackendHealth: ...
+
+    def activate(self) -> BackendActivation: ...
 
     def recover(self) -> BackendRecovery: ...

@@ -9,7 +9,15 @@ from types import SimpleNamespace
 import fastmcp
 import pytest
 import robotiq_grippers as sdk
-from fakes.gripper import HEALTHY, LATCHED, MockGripperBackend, instant, service_of
+from fakes.gripper import (
+    HEALTHY,
+    INACTIVE,
+    LATCHED,
+    LATCHED_BUT_UNREACHABLE,
+    MockGripperBackend,
+    instant,
+    service_of,
+)
 from fakes.locks import HANG_CAP_S
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
@@ -34,6 +42,7 @@ EXPECTED_TOOLS = {
     "gripper_get_health",
     "gripper_recover",
     "gripper_configure",
+    "gripper_activate",
 }
 MOTIONS = {"gripper_open", "gripper_close", "gripper_move_to"}
 
@@ -83,7 +92,7 @@ def call(mcp, tool, **arguments):
     return asyncio.run(run())
 
 
-def test_the_server_offers_the_eight_tools_and_nothing_else(tools):
+def test_the_server_offers_the_nine_tools_and_nothing_else(tools):
     assert set(tools) == EXPECTED_TOOLS
 
 
@@ -134,9 +143,9 @@ def test_every_motion_says_that_a_timeout_leaves_the_request_in_force(tools):
         assert "no stop command" in description, name
 
 
-def test_every_motion_says_the_first_one_may_calibrate_the_gripper(tools):
+def test_every_motion_says_that_a_gripper_that_is_not_active_refuses_it(tools):
     for name in MOTIONS:
-        assert "calibrat" in tools[name].description, name
+        assert "gripper_activate" in tools[name].description, name
 
 
 def test_the_recovery_says_it_releases_what_the_gripper_holds_and_when_it_applies(tools):
@@ -369,10 +378,11 @@ def test_the_instructions_tell_the_caller_to_ask_when_a_named_gripper_is_not_lis
     assert "ask which one they mean" in INSTRUCTIONS
 
 
-def test_the_instructions_tell_the_caller_to_ask_before_the_first_sweep_of_an_inactive_gripper():
+def test_the_instructions_tell_the_caller_to_ask_before_activating_a_gripper():
     assert "active=false in gripper_get_health" in INSTRUCTIONS
-    assert "sweeping the fingers through their full range" in INSTRUCTIONS
-    assert "ask before sending it" in INSTRUCTIONS
+    assert "gripper_activate" in INSTRUCTIONS
+    assert "sweeps the fingers through their full range" in INSTRUCTIONS
+    assert "ask before calling it" in INSTRUCTIONS
 
 
 def test_the_instructions_say_openings_assume_the_parallel_finger_mode():
@@ -389,6 +399,7 @@ def test_the_instructions_say_openings_assume_the_parallel_finger_mode():
         ("gripper_close", (False, True, True, True)),
         ("gripper_move_to", (False, True, True, True)),
         ("gripper_recover", (False, True, False, True)),
+        ("gripper_activate", (False, True, False, True)),
     ],
 )
 def test_the_four_annotation_hints_of_every_tool(tools, name, hints):
@@ -409,13 +420,14 @@ def test_a_recovery_cancelled_while_it_waits_never_runs(queue):
         started.set()
         release.wait(HANG_CAP_S)
 
-    gripper = MockGripperBackend(sleep_fn=block, health=LATCHED)
+    gripper = MockGripperBackend(sleep_fn=block)
     mcp = mcp_of(gripper)
 
     async def run():
         async with Client(mcp) as client:
             first = asyncio.create_task(client.call_tool("gripper_close", {"gripper_name": GRIPPER_NAME}))
             await asyncio.to_thread(started.wait, HANG_CAP_S)
+            gripper.current_health = LATCHED
             second = asyncio.create_task(client.call_tool("gripper_recover", {"gripper_name": GRIPPER_NAME}))
             await asyncio.wait_for(queue.waiting.wait(), HANG_CAP_S)
             second.cancel()
@@ -487,10 +499,14 @@ def test_the_tools_over_the_sdk_backend_on_the_simulated_gripper():
     backend = SdkBackend("2f_85", sdk.profile_named("2f_85"), sdk.make_fake_gripper)
     mcp = build_mcp(service_of(backend))
 
+    refused_move = call(mcp, "gripper_move_to", gripper_name=GRIPPER_NAME, position_mm=40.0)
+    activated = call(mcp, "gripper_activate", gripper_name=GRIPPER_NAME)
     moved = call(mcp, "gripper_move_to", gripper_name=GRIPPER_NAME, position_mm=40.0)
     closed = call(mcp, "gripper_close", gripper_name=GRIPPER_NAME)
     refusal = call(mcp, "gripper_recover", gripper_name=GRIPPER_NAME)
 
+    assert refused_move.outcome == "refused" and "gripper_activate" in refused_move.detail
+    assert activated.outcome == "activated"
     assert (moved.outcome, moved.achieved_opening_mm) == ("reached", pytest.approx(40.0, abs=1.0))
     assert (closed.outcome, closed.object_detected) == ("reached", False)
     assert refusal.outcome == "refused"
@@ -685,3 +701,43 @@ def test_the_configure_tool_is_refused_in_words_once_the_gripper_was_used(grippe
 
     with pytest.raises(ToolError, match="restart"):
         call(mcp, "gripper_configure", model="2f_85")
+
+
+@pytest.mark.parametrize("tool", sorted(MOTIONS))
+def test_a_motion_on_a_gripper_that_is_not_active_is_refused_and_nothing_moves(tool):
+    gripper = MockGripperBackend(sleep_fn=instant, health=INACTIVE)
+    arguments = {"position_mm": 40.0} if tool == "gripper_move_to" else {}
+
+    result = call(mcp_of(gripper), tool, gripper_name=GRIPPER_NAME, **arguments)
+
+    assert result.outcome == "refused"
+    assert gripper.calls == [] and gripper.activations == 0
+
+
+def test_a_motion_is_refused_on_a_latched_or_unreachable_gripper_and_nothing_moves():
+    for health in (LATCHED, LATCHED_BUT_UNREACHABLE):
+        gripper = MockGripperBackend(sleep_fn=instant, health=health)
+
+        result = call(mcp_of(gripper), "gripper_close", gripper_name=GRIPPER_NAME)
+
+        assert result.outcome == "refused" and gripper.calls == []
+
+
+def test_activating_a_gripper_is_what_lets_the_next_motion_through():
+    gripper = MockGripperBackend(sleep_fn=instant, health=INACTIVE)
+    mcp = mcp_of(gripper)
+
+    activation = call(mcp, "gripper_activate", gripper_name=GRIPPER_NAME)
+    motion = call(mcp, "gripper_close", gripper_name=GRIPPER_NAME)
+
+    assert (activation.outcome, gripper.activations) == ("activated", 1)
+    assert motion.outcome in ("reached", "stopped_on_object")
+    assert call(mcp, "gripper_get_health", gripper_name=GRIPPER_NAME).active is True
+
+
+def test_the_activation_description_says_what_the_sweep_does_and_when_it_is_refused(tools):
+    description = " ".join(tools["gripper_activate"].description.split())
+    assert "full range" in description
+    assert "empty and clear" in description
+    assert "gripper_recover" in description
+    assert "do not call it again" in description

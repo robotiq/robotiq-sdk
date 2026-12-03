@@ -12,6 +12,7 @@ from robotiq_mcp import __version__
 from robotiq_mcp.config import DEFAULT_EFFORT, MOTION_TIMEOUT_S
 from robotiq_mcp.discovery import discover_grippers
 from robotiq_mcp.models import (
+    GripperActivationResult,
     GripperConfiguration,
     GripperHealth,
     GripperInfo,
@@ -37,9 +38,9 @@ INSTRUCTIONS = (
     "before acting. The fingers can pinch: keep hands clear of them while the server is connected, because "
     "after incomplete they can still move. If the user names a gripper that gripper_list_grippers does not "
     "list, do not use another one in its place: say which grippers there are and ask which one they mean. "
-    "The first motion on a gripper that is not active (active=false in gripper_get_health) calibrates it by "
-    "sweeping the fingers through their full range: unless the user has already said that the fingers and "
-    "what is near them are clear, tell them and ask before sending it."
+    "A gripper that is not active (active=false in gripper_get_health) refuses every motion until "
+    "gripper_activate has activated it. That sweeps the fingers through their full range: unless the user has "
+    "already said that the fingers and what is near them are clear, tell them and ask before calling it."
 )
 
 READ_ONLY = {
@@ -63,14 +64,12 @@ STOP_NOTE = (
     "prove that nothing is held, and the opening cannot reveal it either."
 )
 INCOMPLETE_NOTE = (
-    f'outcome="incomplete" means the call stopped waiting (after {MOTION_TIMEOUT_S:g} s, or when the '
-    "activation of an inactive gripper timed out) or that a major fault latched during the motion. Nothing "
-    "is cancelled: a timed-out motion stays in force and the fingers may still move afterwards, for example "
-    "when a lost link comes back; after an activation timeout no motion was sent, and a calibration sweep "
-    "or an earlier request may still move them. There is no stop command; another motion replaces it. Read "
-    "gripper_get_health, then gripper_get_state, before acting."
+    f'outcome="incomplete" means the call stopped waiting (after {MOTION_TIMEOUT_S:g} s) or that a major fault '
+    "latched during the motion. Nothing is cancelled: a timed-out motion stays in force and the fingers may "
+    "still move afterwards, for example when a lost link comes back. There is no stop command; another motion "
+    "replaces it. Read gripper_get_health, then gripper_get_state, before acting."
 )
-CALIBRATION_NOTE = "A gripper that is not active is calibrated first, which moves the fingers through their full range."
+ACTIVATION_NOTE = "A gripper that is not active refuses the motion: see gripper_activate."
 GRIPPER_ARG = "gripper_name: Name of the gripper (see gripper_list_grippers)."
 POSITION_ARG = (
     "position_mm: Target opening in millimetres, 0.0 (closed) up to the model's max opening. "
@@ -97,7 +96,7 @@ def describe(text: str) -> str:
 
 def motion_description(summary: str, *args: str) -> str:
     listed = "\n".join(f"    {arg}" for arg in (GRIPPER_ARG, *args, EFFORT_ARG, SPEED_ARG))
-    return f"{summary}\n\n{STOP_NOTE}\n\n{INCOMPLETE_NOTE}\n\n{CALIBRATION_NOTE}\n\nArgs:\n{listed}"
+    return f"{summary}\n\n{STOP_NOTE}\n\n{INCOMPLETE_NOTE}\n\n{ACTIVATION_NOTE}\n\nArgs:\n{listed}"
 
 
 def build_mcp(service: GripperService) -> FastMCP:
@@ -173,8 +172,8 @@ def build_mcp(service: GripperService) -> FastMCP:
             whether the gripper's own object detection reports that the fingers stopped on something
             (null while they move, or before any motion has been requested since activation). The
             opening is nominal: trust it to a millimetre or two. It is null when the gripper is not
-            reachable and when it is not activated (a gripper that was just powered is calibrated by the
-            first motion, not by this call). A thin or flat part near the closed end may not be detected:
+            reachable and when it is not activated (a gripper that was just powered needs
+            gripper_activate). A thin or flat part near the closed end may not be detected:
             object_detected=false does not prove that nothing is held, and the opening cannot reveal it
             either. Reads the latest status and moves nothing.
 
@@ -243,8 +242,7 @@ def build_mcp(service: GripperService) -> FastMCP:
 
             Returns reachable, active, the fault the gripper reports and fault_needs_recover. Call this
             before concluding that a refused or incomplete motion means broken hardware. Reads the
-            latest status and moves nothing: a gripper that is not active is calibrated by the next
-            motion, not by this call.
+            latest status and moves nothing: a gripper that is not active needs gripper_activate.
 
             Args:
                 gripper_name: Name of the gripper (see gripper_list_grippers).
@@ -253,6 +251,31 @@ def build_mcp(service: GripperService) -> FastMCP:
     )
     def gripper_get_health(gripper_name: str) -> GripperHealth:
         return service.get_health(gripper_name)
+
+    @mcp.tool(
+        name="gripper_activate",
+        annotations={**RECOVERS, "title": "Activate gripper"},
+        description=describe(
+            """
+            Activate one gripper that is not active (active=false in gripper_get_health), for example one
+            that was just powered or whose 24 V was cut. The motion tools refuse until it is active.
+
+            Activation calibrates the gripper by moving the fingers through their full range, which can
+            crush or drop anything between them, and a calibration done on an object is wrong: call it only
+            when the jaws are empty and clear, and unless the user has already said so, tell them and ask first.
+            A gripper that is already active is left alone. Refused when a major fault is latched (use
+            gripper_recover) and when the gripper is not reachable.
+            outcome="incomplete" means the call stopped waiting while the calibration may still be
+            running: do not call it again, and read gripper_get_health, then gripper_get_state, before
+            acting.
+
+            Args:
+                gripper_name: Name of the gripper (see gripper_list_grippers).
+            """
+        ),
+    )
+    async def gripper_activate(gripper_name: str) -> GripperActivationResult:
+        return await run_command(service.activate, gripper_name)
 
     @mcp.tool(
         name="gripper_recover",

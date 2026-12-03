@@ -54,6 +54,7 @@ Claude asks again unless the variables are set.
 | `gripper_get_state` | Opening in millimetres and the gripper's own object detection. |
 | `gripper_get_health` | Reachable, active, fault, and whether a recovery is needed. |
 | `gripper_open`, `gripper_close`, `gripper_move_to` | Move the fingers. Return an `outcome`: `reached`, `stopped_on_object`, `incomplete` or `refused`. |
+| `gripper_activate` | Activate a gripper that is not active: it calibrates by moving the fingers through their full range, so the jaws must be empty and clear. Refused while a major fault is latched. A gripper that is already active is left alone. |
 | `gripper_recover` | Reset a gripper that reports a latched major fault. Refused when no fault is latched. |
 
 ## Example prompts
@@ -64,22 +65,20 @@ Claude asks again unless the variables are set.
 
 ## Behaviour to know
 
-- The connection opens at the first tool that needs it. Reads never activate the
-  gripper: the first motion on a gripper that is not active runs its calibration,
-  which moves the fingers through their full range; until then `gripper_get_state`
-  reports no opening. The server's instructions tell Claude to say so and ask before
-  that first motion, unless the user has already said the fingers and what is near
-  them are clear.
+- The connection opens at the first tool that needs it. Neither reads nor motions
+  activate the gripper: a motion on a gripper that is not active (after power-up, or
+  after a 24 V cut) is refused, and `gripper_get_state` reports no opening, until
+  `gripper_activate` has run its calibration, which moves the fingers through their
+  full range. The server's instructions tell Claude to say so and ask before calling
+  it, unless the user has already said the fingers and what is near them are clear.
 - Opening, speed and effort are limited by the server whatever the model asks for:
   the opening to the model's range, the speed to the model's speed range (full
   speed when omitted), the effort to 0.0 to 1.0 (0.2 when omitted). Every clamp is
   said in the result's `detail`.
-- `incomplete` means the call stopped waiting (after 10 s, or when the activation of
-  an inactive gripper timed out) or that a major fault latched during the motion.
-  Nothing is cancelled: a timed-out motion stays in force and the fingers may still
-  move later; after an activation timeout no motion was sent, and a calibration sweep
-  or an earlier request may still move them. There is no stop command; another motion
-  replaces it.
+- `incomplete` means the call stopped waiting (after 10 s) or that a major fault
+  latched during the motion. Nothing is cancelled: a timed-out motion stays in force
+  and the fingers may still move later. An activation that timed out may still be
+  calibrating. There is no stop command; another motion replaces a motion.
 - `reached` with `object_detected: false` does not prove that nothing is held: a thin
   or flat part near the closed end may not be detected, and the opening cannot reveal
   it either. `object_detected` is null when the motion did not finish or was refused.
@@ -89,7 +88,7 @@ Claude asks again unless the variables are set.
   that the client cancels while it waits never starts; a call already running is not
   stopped.
 - Closing the client during a call does not stop the fingers. The server exits once the
-  call returns, which can take up to about 25 s (a 15 s activation and a 10 s motion).
+  call returns, which can take up to about 15 s (an activation) or 10 s (a motion).
 - Logs go to stderr.
 
 ## Troubleshooting
@@ -123,9 +122,9 @@ not a safety-rated function: the user stays present and able to cut the power. T
 limits the server applies are the gripper's own range, not a safe bound for a given
 part. Keep the motion tools on ask-each-time in the client and do not allow-list them.
 After a 24 V cut the gripper comes back not activated and does nothing by itself (seen on
-a 2F-85 after a short cut, with the server left running and no reconnect needed): the next
-motion activates it again, which sweeps the fingers through their full range, so clear the
-jaws first. A request already sent when the link is lost some other way may still be carried
+a 2F-85 after a short cut, with the server left running and no reconnect needed): motions
+are refused until `gripper_activate` runs, which sweeps the fingers through their full
+range, so clear the jaws first. A request already sent when the link is lost some other way may still be carried
 out when the link comes back.
 
 ## Privacy Policy

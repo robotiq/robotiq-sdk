@@ -35,7 +35,7 @@ def test_the_installed_command_serves_the_tools_over_stdio():
 
     names, (info,) = run_against_the_server({"ROBOTIQ_GRIPPER_MODEL": "2f_85"}, interaction)
 
-    assert "gripper_move_to" in names and len(names) == 8
+    assert "gripper_move_to" in names and len(names) == 9
     assert (info.model, info.max_opening_mm, info.backend) == ("2f_85", 85.0, "sdk")
 
 
@@ -48,7 +48,7 @@ def test_a_missing_model_is_explained_by_the_tool_and_does_not_stop_the_server()
     message, tool_count = run_against_the_server({}, interaction)
 
     assert "Ask the user which Robotiq gripper model they have" in message
-    assert tool_count == 8
+    assert tool_count == 9
 
 
 def test_a_port_that_does_not_exist_is_explained_at_the_first_tool_that_needs_the_gripper():

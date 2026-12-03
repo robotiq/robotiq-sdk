@@ -16,6 +16,7 @@ from robotiq_grippers import (
 
 from robotiq_mcp.backend import (
     REQUEST_STAYS,
+    BackendActivation,
     BackendHealth,
     BackendMotion,
     BackendRecovery,
@@ -64,14 +65,21 @@ CHECK_THE_CAUSE = (
     "check its cause (emergency stop, 24 V supply, overcurrent)."
 )
 FAULT_LATCHED_MOTION = "Nothing was sent: a major fault is latched ({fault}). " + CHECK_THE_CAUSE
+NOT_ACTIVE_MOTION = (
+    "Nothing was sent: the gripper is not activated, or its calibration is still running. Activating it moves "
+    "the fingers through their full range: read gripper_get_health, and when the calibration is not running, "
+    "make sure the jaws are empty and clear, get the user's agreement and call gripper_activate."
+)
+ACTIVATED = "The gripper is activated: it calibrated itself by moving the fingers through their full range."
+ALREADY_ACTIVE = "The gripper was already active: nothing was done and the fingers did not move."
 ACTIVATION_FAULT = (
-    "Nothing was sent: the gripper refused to activate because a major fault is latched. With the user's "
+    "Nothing was done: the gripper refused to activate because a major fault is latched. With the user's "
     "agreement, gripper_recover can try to reset it."
 )
 ACTIVATION_TIMEOUT = (
-    "The motion was not sent: the gripper did not finish activating in time. Its calibration sweep through "
-    "the full range may have run and may still run, and an earlier request may still be in force, for "
-    "example when a lost link comes back. Read gripper_get_health, then gripper_get_state, before acting."
+    "The gripper did not finish activating in time. Its calibration sweep through the full range may have run "
+    "and may still run, and an earlier request may still be in force, for example when a lost link comes back. "
+    "Read gripper_get_health, then gripper_get_state, before acting."
 )
 LINK_DOWN = (
     "The gripper is not reachable: its link is down, so the other fields are the last status received "
@@ -80,8 +88,9 @@ LINK_DOWN = (
     "(in Claude Code, run /mcp) or restart the client."
 )
 NOT_ACTIVE = (
-    "The gripper is not activated, or its calibration is still running (the fingers may be moving): the "
-    "next motion starts or waits for the calibration, which moves the fingers through their full range."
+    "The gripper is not activated, or its calibration is still running (the fingers may be moving). Motions are "
+    "refused until it is active: when the calibration is not running, ask the user to clear the jaws, then "
+    "call gripper_activate."
 )
 FAULT_LATCHED_HEALTH = "A major fault is latched ({fault}). " + CHECK_THE_CAUSE
 AFTER_POWER_CYCLE = (
@@ -93,8 +102,7 @@ STALE_FAULT = (
     "are refused until the link is back."
 )
 STATE_NOT_ACTIVE = (
-    "The gripper is not activated, or its calibration is still running: its opening is not known until a "
-    "motion has calibrated it."
+    "The gripper is not activated, or its calibration is still running: its opening is not known until it is activated."
 )
 FAULT_DURING_MOTION = (
     "A major fault ({fault}) is latched after this motion, so the fingers may not have moved as commanded. "
@@ -185,6 +193,16 @@ class SdkBackend:
             detail=describe_health(health, fault, latched),
         )
 
+    def activate(self) -> BackendActivation:
+        result = sdk.activate(self._connected())
+        if result == ActivationResult.Activated:
+            return BackendActivation("activated", ACTIVATED)
+        if result == ActivationResult.AlreadyActive:
+            return BackendActivation("activated", ALREADY_ACTIVE)
+        if result == ActivationResult.FaultLatched:
+            return BackendActivation("refused", ACTIVATION_FAULT)
+        return BackendActivation("incomplete", ACTIVATION_TIMEOUT)
+
     def recover(self) -> BackendRecovery:
         gripper = self._connected()
         if sdk.recover_from_fault(gripper) != ActivationResult.Activated:
@@ -218,13 +236,8 @@ class SdkBackend:
             return BackendMotion("refused", None, NOT_REACHABLE_MOTION)
         if has_latched_major_fault(health):
             return BackendMotion("refused", None, FAULT_LATCHED_MOTION.format(fault=describe_fault(health.fault)))
-        if health.active:
-            return None
-        activation = sdk.activate(gripper)
-        if activation == ActivationResult.FaultLatched:
-            return BackendMotion("refused", None, ACTIVATION_FAULT)
-        if activation == ActivationResult.Timeout:
-            return BackendMotion("incomplete", None, ACTIVATION_TIMEOUT)
+        if not health.active:
+            return BackendMotion("refused", None, NOT_ACTIVE_MOTION)
         return None
 
 

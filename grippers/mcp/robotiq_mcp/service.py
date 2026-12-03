@@ -3,7 +3,7 @@ import threading
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 
-from robotiq_mcp.backend import REQUEST_STAYS, BackendRecovery, GripperBackend
+from robotiq_mcp.backend import REQUEST_STAYS, BackendActivation, BackendRecovery, GripperBackend
 from robotiq_mcp.config import (
     DEFAULT_EFFORT,
     MAX_EFFORT,
@@ -12,6 +12,7 @@ from robotiq_mcp.config import (
 )
 from robotiq_mcp.errors import ConfigurationError, UnknownGripperError
 from robotiq_mcp.models import (
+    GripperActivationResult,
     GripperConfiguration,
     GripperHealth,
     GripperInfo,
@@ -26,6 +27,14 @@ OBJECT_FLAGS = {"stopped_on_object": True, "reached": False}
 NOT_REACHABLE = (
     "The gripper is not reachable, so it cannot be recovered. "
     f"{REQUEST_STAYS} Check the cable and the power, then read gripper_get_health."
+)
+ACTIVATION_NOT_REACHABLE = (
+    "The gripper is not reachable, so it cannot be activated. "
+    f"{REQUEST_STAYS} Check the cable and the power, then read gripper_get_health."
+)
+ACTIVATION_FAULT_LATCHED = (
+    "A major fault is latched and activating does not clear it, so nothing was done. With the user's "
+    "agreement, gripper_recover can try to reset it."
 )
 NO_FAULT = (
     "No major fault is latched, so nothing was done: a recovery would release anything the gripper holds "
@@ -149,6 +158,23 @@ class GripperService:
             fault=health.fault,
             fault_needs_recover=health.fault_needs_recover,
             detail=health.detail,
+            backend=backend.name,
+        )
+
+    def activate(self, gripper_name: str) -> GripperActivationResult:
+        backend = self._backend(gripper_name)
+        with self._command_locks[gripper_name]:
+            health = backend.health()
+            if not health.reachable:
+                activation = BackendActivation("refused", ACTIVATION_NOT_REACHABLE)
+            elif health.fault_needs_recover:
+                activation = BackendActivation("refused", ACTIVATION_FAULT_LATCHED)
+            else:
+                activation = backend.activate()
+        return GripperActivationResult(
+            gripper_name=gripper_name,
+            outcome=activation.outcome,
+            detail=activation.detail,
             backend=backend.name,
         )
 

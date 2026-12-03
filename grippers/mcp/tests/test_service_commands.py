@@ -1,7 +1,7 @@
 import threading
 
 import pytest
-from fakes.gripper import LATCHED, LATCHED_BUT_UNREACHABLE, MockGripperBackend, instant, service_of
+from fakes.gripper import INACTIVE, LATCHED, LATCHED_BUT_UNREACHABLE, MockGripperBackend, instant, service_of
 from fakes.locks import HANG_CAP_S
 
 from robotiq_mcp.backend import BackendHealth
@@ -172,3 +172,44 @@ def test_a_recovery_that_raises_does_not_leave_the_gripper_locked():
     threading.Thread(target=lambda: (service.recover(GRIPPER_NAME), done.set()), daemon=True).start()
 
     assert done.wait(HANG_CAP_S)
+
+
+def test_an_activation_runs_for_a_gripper_that_is_not_active():
+    gripper = MockGripperBackend(health=INACTIVE)
+
+    result = service_of(gripper).activate(GRIPPER_NAME)
+
+    assert (result.outcome, gripper.activations, result.backend) == ("activated", 1, "mock")
+
+
+def test_an_activation_is_refused_when_the_gripper_cannot_be_reached():
+    gripper = MockGripperBackend(health=LATCHED_BUT_UNREACHABLE)
+
+    result = service_of(gripper).activate(GRIPPER_NAME)
+
+    assert (result.outcome, gripper.activations) == ("refused", 0)
+    assert "not reachable" in result.detail
+    assert "still in force" in result.detail
+
+
+def test_an_activation_is_refused_while_a_major_fault_is_latched_and_points_to_the_recovery():
+    gripper = MockGripperBackend(health=LATCHED)
+
+    result = service_of(gripper).activate(GRIPPER_NAME)
+
+    assert (result.outcome, gripper.activations) == ("refused", 0)
+    assert "gripper_recover" in result.detail
+
+
+def test_an_activation_waits_for_a_motion_under_way(blocked_motion, lock_watch):
+    gripper, service, mover, release = blocked_motion
+    activator = threading.Thread(target=service.activate, args=(GRIPPER_NAME,))
+    activator.start()
+    assert lock_watch.wait_until_blocked(1)
+
+    assert gripper.activations == 0
+    release.set()
+    activator.join(HANG_CAP_S)
+    mover.join(HANG_CAP_S)
+
+    assert gripper.activations == 1

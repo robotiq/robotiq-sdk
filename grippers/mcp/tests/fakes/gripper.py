@@ -1,8 +1,9 @@
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from robotiq_mcp.backend import (
+    BackendActivation,
     BackendHealth,
     BackendMotion,
     BackendRecovery,
@@ -14,6 +15,7 @@ from robotiq_mcp.service import GripperService
 
 FINGERS = 2
 HEALTHY = BackendHealth(reachable=True, active=True, fault=None, fault_needs_recover=False)
+INACTIVE = BackendHealth(reachable=True, active=False, fault=None, fault_needs_recover=False)
 LATCHED = BackendHealth(reachable=True, active=True, fault="gripper fault InternalFault", fault_needs_recover=True)
 LATCHED_BUT_UNREACHABLE = BackendHealth(
     reachable=False, active=True, fault="gripper fault InternalFault", fault_needs_recover=True
@@ -56,6 +58,7 @@ class MockGripperBackend:
         self.opening_mm = opening_range_mm[1]
         self.calls: list[MoveCall] = []
         self.recoveries = 0
+        self.activations = 0
         self.next_motion: BackendMotion | None = None
         self.max_concurrent_moves = 0
         self.used = False
@@ -81,6 +84,9 @@ class MockGripperBackend:
 
     def move_to(self, opening_mm: float, effort: float, speed_mm_s: float, timeout_s: float) -> BackendMotion:
         self.used = True
+        refusal = self._refusal()
+        if refusal is not None:
+            return refusal
         self.calls.append(MoveCall(opening_mm, effort, speed_mm_s, timeout_s))
         with self._guard:
             self._running += 1
@@ -95,11 +101,27 @@ class MockGripperBackend:
         self.used = True
         return self.current_health
 
+    def activate(self) -> BackendActivation:
+        self.used = True
+        self.activations += 1
+        self.current_health = replace(self.current_health, active=True)
+        return BackendActivation("activated")
+
     def recover(self) -> BackendRecovery:
         self.used = True
         self.recoveries += 1
         self.current_health = HEALTHY
         return BackendRecovery("recovered")
+
+    def _refusal(self) -> BackendMotion | None:
+        health = self.current_health
+        if not health.reachable:
+            return BackendMotion("refused", None, "The gripper is not reachable.")
+        if health.fault_needs_recover:
+            return BackendMotion("refused", None, "A major fault is latched.")
+        if not health.active:
+            return BackendMotion("refused", None, "The gripper is not activated.")
+        return None
 
     def _travel(self, opening_mm: float, speed_mm_s: float, timeout_s: float) -> BackendMotion:
         stop_at, stalled = self._resolve_stop(opening_mm)
