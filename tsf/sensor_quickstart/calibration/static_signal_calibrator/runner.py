@@ -80,6 +80,8 @@ class Runner:
         self.files = {}
         self.fits = None
         self.error = None
+        self.activate_error = None          # last failed activation, kept until the next one
+        self.stop_requested = False         # set by command("stop"), read inside a grip
         self._last_live = -1.0
         self.recent = collections.deque(maxlen=120)   # last ~2 s of frames, for the settle check
         self._attach()
@@ -104,6 +106,8 @@ class Runner:
                     self.live.append((t, values))
 
     def command(self, name, **args):
+        if name == "stop":
+            self.stop_requested = True      # _wait_until ends the grip on it
         self.cmds.put((name, args))
 
     def _event(self, kind, **data):
@@ -161,7 +165,8 @@ class Runner:
                         "error": self.conn_errors.get("tsf") or getattr(tsf, "error", None)},
                 "gripper": {"ok": g is not None, "port": getattr(g, "port", None),
                             "activated": bool(g and g.activated), "activating": self.activating,
-                            "status": st, "error": self.conn_errors.get("gripper") or getattr(g, "error", None)},
+                            "status": st, "error": self.conn_errors.get("gripper") or getattr(g, "error", None)
+                            or self.activate_error},
             },
             "cfg": self.cfg, "out_dir": str(self.out_dir) if self.out_dir else None,
             "positions": [an.position_name(p) for p in self.positions],
@@ -194,7 +199,7 @@ class Runner:
                 traceback.print_exc()
                 self.error = f"{type(exc).__name__}: {exc}"
                 self.phase = "error"
-                self.prompt = {"kind": "error", "text": f"Unexpected error: {exc}. The data recorded so far is saved."}
+                self.prompt = {"kind": "error", "text": f"Unexpected error: {self.error}."}
                 self._safe_finish()
 
     def _poll(self):
@@ -252,9 +257,10 @@ class Runner:
         timing["wait_max_s"] = max(timing["wait_min_s"], min(60.0, timing["wait_max_s"]))
         self.cfg = {"socks": "full" if cfg.get("socks") == "full" else "line",
                     "repeats": max(1, min(50, int(cfg.get("repeats", 10)))),
-                    "sensor": (cfg.get("sensor") or getattr(self.tsf, "sensor", "") or "TSF").strip(),
-                    "fingers": cfg.get("fingers") or list(getattr(self.tsf, "fingers", ["", ""])),
-                    "gripper_serial": (cfg.get("gripper_serial") or "").strip(),
+                    "sensor": an.clean_name(cfg.get("sensor") or getattr(self.tsf, "sensor", "")) or "TSF",
+                    "fingers": [an.clean_name(f) for f in
+                                (cfg.get("fingers") or list(getattr(self.tsf, "fingers", ["", ""])))[:2]],
+                    "gripper_serial": an.clean_name(cfg.get("gripper_serial")),
                     "force_profile": getattr(self.force_table, "name", None),
                     **timing}
         self.positions = an.positions_for(self.cfg["socks"])
@@ -267,6 +273,7 @@ class Runner:
         (self.out_dir / "raw").mkdir(parents=True)
         self.records, self.results, self.files, self.fits = [], {}, {}, None
         self.sock_times, self.pos_index, self.error = [], 0, None
+        self.stop_requested = False
         self.t_run_start = self.clock.now()
         self.started_at = datetime.now()
         self._write_session()
@@ -294,7 +301,7 @@ class Runner:
         info["grips_done"] = sum(1 for r in self.records if not r.discarded)
         if extra:
             info.update(extra)
-        (self.out_dir / "session.json").write_text(json.dumps(info, indent=2))
+        (self.out_dir / "session.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
 
     def _run_plan(self, cfg):
         self._start_session(cfg)
@@ -308,6 +315,7 @@ class Runner:
                 self.pos_index += 1
             self._finish("done")
         except Stop:
+            self.stop_requested = False
             self._finish("stopped")
 
     def _wait_operator(self, pos):
@@ -355,11 +363,13 @@ class Runner:
         if not self.gripper:
             return
         self.activating = True
+        self.activate_error = None
         try:
             self.gripper.error = None
             self.gripper.activate()
         except Exception as exc:
-            self.gripper.error = f"activation failed: {exc}"
+            # kept apart from gripper.error, which the next good poll clears
+            self.activate_error = f"activation failed: {exc}"
         finally:
             self.activating = False
 
@@ -403,12 +413,20 @@ class Runner:
                     if last:
                         self._discard(lambda r, idx=last[-1].index: r.index == idx)
                         i = max(0, i - 1)
+                elif name == "redo_line" and paused:
+                    # after a re-activation the socks were taken off: the line starts again
+                    self._discard(lambda r: r.position == pos)
+                    i = 0
+                    self.prompt = {"kind": "paused", "text": f"{an.position_name(pos)} starts again from its "
+                                   f"first grip. Press Resume when the socks are back in place."}
                 self._poll()
-            problem = self._device_problem()
+            problem = self._device_problem(pos)
             if problem:
                 paused = True
                 self.phase = "paused"
                 self.prompt = {"kind": "fault", "text": problem}
+                if not self.gripper.activated and i > 0:
+                    self.prompt["redo"] = an.position_name(pos)
                 continue
             rep, speed = grips[i]
             self._grip(pos, rep, speed)
@@ -420,7 +438,7 @@ class Runner:
         # and a short stall of its stream thread must not look like a cut cable
         return tsf.last_frame is None or now - tsf.last_frame > NO_DATA_S * self.clock.scale
 
-    def _device_problem(self):
+    def _device_problem(self, pos=None):
         now = self.clock.now()
         t = self.tsf
         if t.error:
@@ -433,13 +451,19 @@ class Runner:
         if g.status.get("gFLT"):
             return f"The gripper reports fault {g.status.get('gFLT')}. Clear it, then press Resume."
         if not g.activated:
-            return "The gripper is not activated. Activate it on the Setup tab, then press Resume."
+            # activating with something in the jaws calibrates the travel on it
+            where = "the full-pad socks" if pos is None else f"the socks on line {pos}"
+            return (f"The gripper is not activated. Take {where} off so the jaws are empty, activate it on "
+                    f"the Setup tab, put the socks back, then press Resume. The socks have moved: "
+                    f"redo the line if some of its grips are done.")
         return None
 
     def _wait_until(self, t_end, until=None):
         """Poll the gripper (recorded) until t_end, or until `until(status)`."""
         rec = self.current
         while True:
+            if self.stop_requested:
+                raise Stop()                # the session ends now; _finish opens the gripper
             now = self.clock.now()
             if now >= t_end:
                 return False
@@ -474,7 +498,10 @@ class Runner:
             c = [f[1] for f in frames]
             return an.settled(t, c, baseline, taxels, now)
 
-        return self._wait_until(t_from + cfg["wait_max_s"], until=back)
+        if self._wait_until(t_from + cfg["wait_max_s"], until=back):
+            return True
+        last_check[0] = -1.0
+        return back(None)                   # one last look at the time out
 
     def _open_fully(self):
         self.grip_phase = "opening"
@@ -516,7 +543,7 @@ class Runner:
         base = [f for t, f in frames if rec.t_close - cfg["baseline_s"] <= t < rec.t_close]
         baseline = [sum(col) / len(base) for col in zip(*base)] if base else None
         loaded = [pad * an.TAXELS + t for pad in range(an.PADS) for t in an.loaded_taxels(pos)]
-        self._wait_settled(rec.t_open, baseline, loaded)
+        rec.settled = self._wait_settled(rec.t_open, baseline, loaded)
         rec.t_end = self.clock.now()
         with self.lock:
             self.current = None
@@ -538,15 +565,22 @@ class Runner:
     # ------------------------------------------------------------ finish ---
 
     def _safe_finish(self):
+        """After an error: analyse and save what was recorded, and stay in the
+        error phase, with what happened."""
         try:
             if self.out_dir and self.records:
-                self._finish(self.phase if self.phase in ("done", "stopped") else "stopped")
-        except Exception:
+                self._finish("error")
+        except Exception as exc:
             traceback.print_exc()
+            self.prompt = {"kind": "error", "text": (
+                f"Unexpected error: {self.error}. The results could not be written ({type(exc).__name__}: "
+                f"{exc}). The raw data is in {self.out_dir}: analyse it again with --rebuild.")}
+        self.phase = "error"
 
     def _finish(self, phase):
         with self.lock:
             self.current = None
+        self.grip_phase = None
         self.phase = "analysing"
         self.prompt = {"kind": "busy", "text": "Fitting the taxels and writing the report…"}
         try:
@@ -562,12 +596,12 @@ class Runner:
         self._write_session(end)
         self.phase = phase
         done = sum(1 for r in self.records if not r.discarded)
+        saved = "What was recorded is analysed and saved; the calibration files are named _partial."
         self.prompt = {"kind": phase, "text": (
             f"All {done} grips recorded. Points extracted, taxels fitted, report and calibration files written."
-            if phase == "done" else
-            f"Stopped after {done} grips. What was recorded is analysed and saved; "
-            f"the calibration files are named _partial.")}
-        self._event("results", fits=self.fits, files=self.files)
+            if phase == "done" else f"Unexpected error: {self.error}. {saved}" if phase == "error" else
+            f"Stopped after {done} grips. {saved}")}
+        self._event("results", fits=self.fits, files=self.files, outcome=phase)
 
 
 CALIB_SUFFIX = {"k6": "_K6", "free": "_free_k"}   # calibration file name of each fit
@@ -582,6 +616,7 @@ def write_outputs(out_dir: Path, session: dict, records, results, force_of, timi
     from report import write_report
     an.mark_early_starts(records, results)
     res = [results[r.index] for r in records if r.index in results and not r.discarded]
+    session = {**session, "sensor": an.clean_name(session.get("sensor")) or "TSF"}
     by_method = {m: an.fit_all(res, m) for m in an.FIT_METHODS}   # same outliers: both use the free fit
     fit_method = an.DEFAULT_FIT
     fits, outliers = by_method[fit_method]
@@ -606,7 +641,7 @@ def write_outputs(out_dir: Path, session: dict, records, results, force_of, timi
         for m in an.FIT_METHODS:
             m_full = full if m == fit_method else an.complete_fits(by_method[m][0])[0]
             suffix = ("_partial" if partial else "") + CALIB_SUFFIX[m]
-            csv_name = f"tsf_calibration_{sensor}{suffix}.csv"
+            csv_name = f"tsf_calibration_{an.file_part(sensor)}{suffix}.csv"   # no / : * ? in a file name
             inc_name = f"tactile_calibration_{an.slug(sensor)}{suffix}.inc"
             an.write_calibration_csv(out_dir / csv_name, sensor, m_full)
             an.write_inc(out_dir / inc_name, sensor, session["fingers"], m_full, note)
@@ -629,14 +664,14 @@ def write_outputs(out_dir: Path, session: dict, records, results, force_of, timi
 def rebuild(out_dir: Path, force_of=None):
     """Analyse a session folder again from its raw files."""
     out_dir = Path(out_dir)
-    session = json.loads((out_dir / "session.json").read_text())
+    session = json.loads((out_dir / "session.json").read_text(encoding="utf-8"))
     if force_of is None:
         force_of = an.ForceTable(session["force_table"])
     elif getattr(force_of, "rows", None) and [list(r) for r in force_of.rows] != session.get("force_table"):
         # analysed with another table: record it, so the session says which forces its files use
         session["force_table"] = [[s, f] for s, f in force_of.rows]
         session["force_profile"] = getattr(force_of, "name", None)
-        (out_dir / "session.json").write_text(json.dumps(session, indent=2))
+        (out_dir / "session.json").write_text(json.dumps(session, indent=2), encoding="utf-8")
     timing = session["timing"]
     records = an.read_grips_csv(out_dir / "grips.csv")
     results = {}
@@ -649,7 +684,7 @@ def rebuild(out_dir: Path, force_of=None):
     files = write_outputs(out_dir, session, records, results, force_of, timing)
     files.pop("_fits")
     session["fit_method"], session["k_check"] = an.DEFAULT_FIT, files["summary"]["k_check"]
-    (out_dir / "session.json").write_text(json.dumps(session, indent=2))
+    (out_dir / "session.json").write_text(json.dumps(session, indent=2), encoding="utf-8")
     return files
 
 

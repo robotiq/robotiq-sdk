@@ -4,10 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TSF calibration report</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <style>
 /* Pad map of 28 mini plots left, selected taxel right, then pad-wide sections.
-   The fonts are optional: offline, the fallbacks are used. */
+   System fonts only: the report opens offline and loads nothing. */
 :root {
   --bg: #f6f7f9; --panel: #ffffff; --line: #e2e5ea; --grid: #eceef2;
   --fg: #191b1f; --fg2: #5d6470; --fg3: #8a909b;
@@ -193,6 +192,8 @@ function curveXY(tx, s) { const c = tx.speeds[s]; if (!c) return null; return c.
 function residualOf(tx) { return med(Object.values(tx.speeds).map(v => v.residual)); }
 
 /* ---- header ---- */
+// the session's own text (sensor name, serials, ports, notes) goes through esc() before innerHTML
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 function header() {
   const name = ses.sensor || "TSF";
   document.title = `${name} calibration report`;
@@ -201,10 +202,10 @@ function header() {
   $("intro").textContent = `${where}, ${speeds.length} speeds (rSP ${speeds[0]} to ${speeds[speeds.length - 1]}) × ${ses.repeats} repeats per position, force ${ses.force}. Every count is the taxel reading minus its mean over the ${tm.baseline_s} s before the close. The count at the end of the hold is the median over the last ${tm.read_s} s of a ${tm.hold_s} s hold after contact. Pick a taxel on the pad map to see its points, its fit and its load and unload curves.`;
   const dur = ses.finished && ses.started ? Math.round((new Date(ses.finished) - new Date(ses.started)) / 60000) : null;
   $("meta").innerHTML = `
-    <div>Sensor<b>${name}</b>${ses.fingers.map(f => f || "?").join(" · ")}</div>
-    <div>Gripper<b>2F-85 ${ses.gripper_serial || ""}</b>slave ID ${ses.gripper_id} · rFR ${ses.force}</div>
-    <div>Collected<b>${(ses.started || "").replace("T", " ")}</b>${dur != null ? dur + " min · " : ""}${D.grips.used} grips used of ${D.grips.total}</div>
-    <div>Firmware<b>${ses.firmware || "?"}</b>TSF on ${ses.tsf_port || "?"}, gripper on ${ses.gripper_port || "?"}</div>
+    <div>Sensor<b>${esc(name)}</b>${esc(ses.fingers.map(f => f || "?").join(" · "))}</div>
+    <div>Gripper<b>2F-85 ${esc(ses.gripper_serial)}</b>slave ID ${esc(ses.gripper_id)} · rFR ${esc(ses.force)}</div>
+    <div>Collected<b>${esc(String(ses.started || "").replace("T", " "))}</b>${dur != null ? dur + " min · " : ""}${D.grips.used} grips used of ${D.grips.total}</div>
+    <div>Firmware<b>${esc(ses.firmware || "?")}</b>TSF on ${esc(ses.tsf_port || "?")}, gripper on ${esc(ses.gripper_port || "?")}</div>
     <div>Fit<b>${FIT_NAME[D.fit_method] || "?"}</b>${D.k_check && D.k_check.median != null ? `median free-fit K ${D.k_check.median.toFixed(1)} N` : "K not checked"}</div>`;
   const filled = [];
   D.taxels.forEach((pad, p) => pad.forEach((tx, t) => { if (tx.filled) filled.push(`${p}/${t}`); }));
@@ -214,15 +215,16 @@ function header() {
   if (D.grips.early) msgs.push(`${D.grips.early} grip(s) left out of the fit: they started while the previous grip's counts were not back, so they read low.`);
   if (D.grips.outliers) msgs.push(`${D.grips.outliers} point(s) left out of the fit as outliers (hollow red rings on the taxel charts).`);
   if (ses.outcome === "stopped") msgs.push("The collection was stopped before the end of the plan.");
-  if (D.k_check && D.k_check.ok === false) msgs.push(D.k_check.text + " See calibration.md 2.11.2.");
+  if (ses.outcome === "error") msgs.push("The collection ended on an error before the end of the plan.");
+  if (D.k_check && D.k_check.ok === false) msgs.push(esc(D.k_check.text) + " See calibration.md 2.11.2.");
   if (msgs.length) { $("warn").hidden = false; $("warn").innerHTML = msgs.join("<br>"); }
   $("envCap0").textContent = `Finger 0 · ${ses.fingers[0] || ""}`; $("envCap1").textContent = `Finger 1 · ${ses.fingers[1] || ""}`;
   $("notes").innerHTML = `
     <li>Force per taxel = grip force ÷ ${nLoaded} loaded taxels on the pad. Grip force from the speed → force table: ${D.force_table.map(r => `${r[0]} → ${r[1].toFixed(1)} N`).join(", ")}.</li>
     <li>${D.fit_method === "free" ? "Fit by least squares on every point of the taxel, Cmax ≥ 0, 0.01 ≤ K ≤ 10 000 N." : `Fit by least squares with K fixed at the standard ${D.std ? D.std.K : 6} N, Cmax only: the standard count is then one gain per taxel, ${D.std ? D.std.Cmax : 1200} / Cmax, which keeps the share of a taxel that a contact covers (calibration.md 2.11).`} Same values as the calibration .csv and .inc files.</li>
-    <li>Free-fit K: K of the same points fitted with Cmax and K both free. ${D.k_check ? D.k_check.text : ""}</li>
+    <li>Free-fit K: K of the same points fitted with Cmax and K both free. ${D.k_check ? esc(D.k_check.text) : ""}</li>
     <li>After opening, each grip waits at least ${tm.wait_min_s ?? 2} s, then until every loaded taxel is back within 30 counts of its baseline and falling less than 15 counts/s, at most ${tm.wait_max_s ?? 5} s.</li>
-    <li>Left out of the fit: grips without contact, and grips that started while the previous grip's counts were not back. Then, per taxel, points further than 4 robust standard deviations from a first fit; the taxel is fitted again without them. All are listed in <code>grips.csv</code> and <code>points.csv</code>.</li>
+    <li>Left out of the fit: grips without contact, and grips that started while the previous grip's counts were not back. Then, per taxel, points further than 4 robust standard deviations from a first free fit (Cmax and K); the taxel is fitted again without them. All are listed in <code>grips.csv</code> and <code>points.csv</code>.</li>
     <li>Rebuild this report from the raw files with <code>static_signal_calibrator.py --rebuild &lt;folder&gt;</code>.</li>`;
 }
 

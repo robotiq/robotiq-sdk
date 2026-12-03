@@ -1,4 +1,4 @@
-# Line test tsf85_line_20261126_114458, configs L0-L6; full pad: split-sock test tsf85_split_sock_20261125_094808, config F1. Written by extract_data.py, see its docstring.
+# Line test (L0-L6, one row of 4 taxels per grip) and full-pad test (F1, all 28 taxels flat) on one TSF-140. Force from a load cell between the indenters.
 test,config,grip,speed_request,force_request,grip_force_N,pad,taxel,loaded_taxels,count
 line,L0,S000_F000_r1,0,0,17.067,0,0,4,339.8
 line,L0,S000_F000_r1,0,0,17.067,0,1,4,457.4

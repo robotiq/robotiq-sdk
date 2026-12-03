@@ -1,4 +1,4 @@
-"""full-pad-vs-line-mismatch-v2.png (calibration.md 2.10.1): full-pad and
+"""full-pad-vs-line-mismatch.png (calibration.md 2.10.1): full-pad and
 line points with their fits for three taxels that read lower, the same and
 higher under full-pad loading, each with a pad map showing its location."""
 
@@ -49,9 +49,9 @@ for ax, ((pad, t), title) in zip(axs, CASES):
     ax.set_xlabel("Force per taxel (N)")
     ax.tick_params(labelleft=True)
     ax.grid(alpha=.25)
-axs[0].set_ylabel("Raw count")
+axs[0].set_ylabel("Count")
 axs[0].legend(frameon=False, loc="upper left", fontsize=8.5, markerscale=1.5)
 axs[2].text(0.98, 0.04, "Dotted: fit extrapolated outside its data", transform=axs[2].transAxes,
             ha="right", fontsize=8, color="#4b5563")
 fig.tight_layout()
-save(fig, "full-pad-vs-line-mismatch-v2.png")
+save(fig, "full-pad-vs-line-mismatch.png")

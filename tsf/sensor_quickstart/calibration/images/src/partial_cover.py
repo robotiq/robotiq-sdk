@@ -121,7 +121,7 @@ a2.annotate("M4: every read\non the diagonal", xy=(0.44, 0.44), xytext=(0.56, 0.
             bbox=dict(fc="white", ec="none", pad=1),
             arrowprops=dict(arrowstyle="-|>", color="black", lw=1.2), zorder=6)
 a2.set_xlim(0.2, 0.8); a2.set_ylim(0.2, 0.8)
-a2.set_xlabel("Share in raw counts (between ÷ on its line)")
+a2.set_xlabel("Share in counts, before calibration (between ÷ on its line)")
 a2.set_ylabel("Share after calibration (M3 or M4)")
 a2.set_title(f"Indenter halfway between two lines, {len(P)} taxel reads", loc="left", fontsize=10)
 a2.legend(frameon=False, fontsize=8, loc="upper left")

@@ -1,4 +1,4 @@
-# Static signal calibrator session calib_th100054_20261128_2148, pad 0, taxel 13. Written by extract_data.py, see its docstring.
+# Static signal calibrator session on one TSF-140, pad 0, taxel 13.
 grip,position,rep,speed,pad,taxel,force_per_taxel_N,count,outlier
 330,L3,0,0,0,13,4.150,524.2,1
 331,L3,0,25,0,13,4.287,510.2,1

@@ -1,6 +1,7 @@
 """
 Turn recorded grips into count-to-force points, fit each taxel, and write the
-files: points.csv, grips.csv, the controller calibration (.csv and .inc).
+files: points.csv, grips.csv, the calibration (a per-taxel table as CSV, and
+the same table as a C++ initialiser).
 
 Pure logic and file I/O, no device: the calibrator calls it after each grip and
 at the end, and `static_signal_calibrator.py --rebuild <folder>` calls it on a folder of raw
@@ -21,8 +22,7 @@ Fit methods (calibration.md 2.10 and 2.11):
 Both methods also record the free-fit K of each taxel (K_free): its median
 over the sensor is checked against the standard K (k_check()).
 
-The controller's tactile_calibration.hpp also has a contact term A; the
-calibration files keep its column, always 0.
+The calibration files also have a column A for a contact term, always 0.
 
 F is the force on the taxel: the grip force (from the speed -> force table)
 shared evenly by the taxels the socks load on that pad.
@@ -235,6 +235,8 @@ class GripRecord:
     t_contact gripper reported the object (gOBJ = 2), None if it never did
     t_open    open command sent
     t_end     recording ends, just before the next grip's baseline
+    settled   the wait after the open saw the counts back (None: not recorded,
+              older sessions; the end level is checked instead)
     """
     index: int
     position: Optional[int]
@@ -246,6 +248,7 @@ class GripRecord:
     t_open: float = 0.0
     t_end: float = 0.0
     discarded: bool = False
+    settled: Optional[bool] = None
     tsf_t: list = field(default_factory=list)
     tsf_c: list = field(default_factory=list)      # 56 counts per frame, pad 0 then pad 1
     grip: list = field(default_factory=list)       # (t, gPO, gOBJ, gCU)
@@ -318,7 +321,9 @@ def extract(rec: GripRecord, timing: dict, force_of) -> GripResult:
 
     idx = [pad * TAXELS + tx for pad in range(PADS) for tx in loaded]
     drift = float(max(abs(end[i]) for i in idx))
-    if drift > BACK_THRESHOLD:
+    # the wait decided whether the counts were back (settled(), one rule for
+    # both); sessions without its result fall back on the end level
+    if (not rec.settled) if rec.settled is not None else drift > BACK_THRESHOLD:
         flags.append(FLAG_NOT_BACK)
 
     def level_at(dt):
@@ -445,7 +450,7 @@ def fit_all(results: List[GripResult], method: str = DEFAULT_FIT):
 
 
 def complete_fits(fits):
-    """The controller needs all 56 taxels. A taxel without a fit gets the
+    """The calibration table needs all 56 taxels. A taxel without a fit gets the
     median parameters of its pad's fitted taxels, and is listed as filled."""
     out = [[dict(f) if f else None for f in pad] for pad in fits]
     filled = []
@@ -498,10 +503,23 @@ def slug(text: str) -> str:
     return "".join(ch.lower() if ch.isalnum() else "_" for ch in text).strip("_") or "tsf"
 
 
+def file_part(text: str) -> str:
+    """Text safe in a file name on every system: letters, digits, - and _,
+    case kept (TSF140-22011 stays as is, A/B becomes A_B)."""
+    out = "".join(ch if ch.isascii() and (ch.isalnum() or ch in "-_") else "_" for ch in text)
+    return "_".join(p for p in out.split("_") if p) or "TSF"
+
+
+def clean_name(text) -> str:
+    """A name typed on the Setup page or read from the hub: printable
+    characters only (the hub pads with NULs), trimmed, at most 64."""
+    return "".join(ch for ch in str(text or "") if ch.isprintable()).strip()[:64]
+
+
 def write_calibration_csv(path, sensor: str, fits):
-    """The file the controller reads with loadSensorCalibration(). Its A
-    column (contact term of the controller's model) is always 0."""
-    with open(path, "w", newline="") as fh:
+    """The per-taxel table as CSV: a serial line, a header, 56 rows. Its A
+    column (a contact term) is always 0."""
+    with open(path, "w", newline="", encoding="utf-8") as fh:
         fh.write(f"# serial: {sensor}\n")
         fh.write("pad,taxel,A,Cmax,K,f_min,f_max\n")
         for pad in range(PADS):
@@ -511,9 +529,12 @@ def write_calibration_csv(path, sensor: str, fits):
 
 
 def write_inc(path, sensor: str, fingers: List[str], fits, note: str):
-    """The same table as a SensorCalibration initialiser, like
-    tactile_calibration_tsf140_22011.inc in the controller."""
+    """The same table as a C++ SensorCalibration initialiser: the sensor
+    name, then two pads of 28 {A, Cmax, K, f_min, f_max} rows."""
     name = "k" + "".join(part.capitalize() for part in slug(sensor).split("_"))
+    one_line = lambda s: " ".join(str(s).split())          # nothing ends a // comment early
+    c_str = one_line(sensor).replace("\\", "\\\\").replace('"', '\\"')
+    sensor, note, fingers = one_line(sensor), one_line(note), [one_line(f) for f in fingers]
     method, kc = fit_method_of(fits), k_check(fits)
     about = []
     if method == "k6":
@@ -537,7 +558,7 @@ def write_inc(path, sensor: str, fingers: List[str], fits, note: str):
         "//     counts = Cmax * F / (F + K)    (A, the contact term, is always 0)",
         "",
         f"const SensorCalibration {name}{{",
-        f'   "{sensor}",',
+        f'   "{c_str}",',
         "   {{",
     ]
     for pad in range(PADS):
@@ -547,16 +568,16 @@ def write_inc(path, sensor: str, fingers: List[str], fits, note: str):
             lines.append(f"         {{0.0, {f['Cmax']:.1f}, {f['K']:.3f}, {f['f_min']:.3f}, {f['f_max']:.3f}}},")
         lines.append("      }},")
     lines += ["   }}", "};", ""]
-    Path(path).write_text("\n".join(lines))
+    Path(path).write_text("\n".join(lines), encoding="utf-8")
 
 
 GRIP_FIELDS = ["index", "position", "rep", "speed", "grip_force_N", "force_per_taxel_N", "contact_gPO",
                "t_start", "t_close", "t_contact", "t_open", "t_end", "duration_s", "drift_counts",
-               "discarded", "flags"]
+               "discarded", "flags", "settled"]
 
 
 def write_grips_csv(path, records: List[GripRecord], results: Dict[int, GripResult]):
-    with open(path, "w", newline="") as fh:
+    with open(path, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(GRIP_FIELDS)
         for rec in records:
@@ -568,12 +589,13 @@ def write_grips_csv(path, records: List[GripRecord], results: Dict[int, GripResu
                         f"{rec.t_contact:.3f}" if rec.t_contact is not None else "",
                         f"{rec.t_open:.3f}", f"{rec.t_end:.3f}", f"{rec.t_end - rec.t_start:.2f}",
                         f"{r.drift:.1f}" if r else "", int(rec.discarded),
-                        "; ".join(r.flags) if r else ""])
+                        "; ".join(r.flags) if r else "",
+                        "" if rec.settled is None else int(rec.settled)])
 
 
 def read_grips_csv(path) -> List[GripRecord]:
     out = []
-    with open(path, newline="") as fh:
+    with open(path, newline="", encoding="utf-8") as fh:
         for row in csv.DictReader(fh):
             out.append(GripRecord(
                 index=int(row["index"]), position=parse_position(row["position"]),
@@ -581,7 +603,8 @@ def read_grips_csv(path) -> List[GripRecord]:
                 t_close=float(row["t_close"]),
                 t_contact=float(row["t_contact"]) if row["t_contact"] else None,
                 t_open=float(row["t_open"]), t_end=float(row["t_end"]),
-                discarded=row["discarded"] == "1"))
+                discarded=row["discarded"] == "1",
+                settled=None if row.get("settled", "") == "" else row["settled"] == "1"))
     return out
 
 
@@ -594,7 +617,7 @@ def write_fits_csv(path, fits):
         if v is None or (isinstance(v, float) and math.isnan(v)):
             return ""
         return f"{v:.4f}" if isinstance(v, float) else str(v)
-    with open(path, "w", newline="") as fh:
+    with open(path, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(FIT_FIELDS)
         for pad in range(PADS):
@@ -606,7 +629,7 @@ def write_fits_csv(path, fits):
 def write_points_csv(path, results: List[GripResult], outliers=frozenset()):
     """The points of the grips used in the fit; `outlier` 1 marks a point the
     fit then left out (fit_all)."""
-    with open(path, "w", newline="") as fh:
+    with open(path, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(["grip", "position", "rep", "speed", "pad", "taxel", "force_per_taxel_N", "count", "outlier"])
         for r in results:
@@ -619,12 +642,12 @@ def write_points_csv(path, results: List[GripResult], outliers=frozenset()):
 
 def save_raw(raw_dir: Path, rec: GripRecord):
     raw_dir.mkdir(parents=True, exist_ok=True)
-    with open(raw_dir / f"grip_{rec.index:03d}_tsf.csv", "w", newline="") as fh:
+    with open(raw_dir / f"grip_{rec.index:03d}_tsf.csv", "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(["t"] + [f"p{p}_t{t}" for p in range(PADS) for t in range(TAXELS)])
         for t, c in zip(rec.tsf_t, rec.tsf_c):
             w.writerow([f"{t:.4f}"] + list(c))
-    with open(raw_dir / f"grip_{rec.index:03d}_gripper.csv", "w", newline="") as fh:
+    with open(raw_dir / f"grip_{rec.index:03d}_gripper.csv", "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(["t", "gPO", "gOBJ", "gCU"])
         for row in rec.grip:
@@ -632,7 +655,7 @@ def save_raw(raw_dir: Path, rec: GripRecord):
 
 
 def load_raw(raw_dir: Path, rec: GripRecord):
-    with open(raw_dir / f"grip_{rec.index:03d}_tsf.csv", newline="") as fh:
+    with open(raw_dir / f"grip_{rec.index:03d}_tsf.csv", newline="", encoding="utf-8") as fh:
         r = csv.reader(fh)
         next(r)
         for row in r:
@@ -640,7 +663,7 @@ def load_raw(raw_dir: Path, rec: GripRecord):
             rec.tsf_c.append([int(v) for v in row[1:]])
     gp = raw_dir / f"grip_{rec.index:03d}_gripper.csv"
     if gp.exists():
-        with open(gp, newline="") as fh:
+        with open(gp, newline="", encoding="utf-8") as fh:
             r = csv.reader(fh)
             next(r)
             rec.grip = [(float(row[0]), int(row[1]), int(row[2]), int(row[3])) for row in r]

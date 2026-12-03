@@ -1,4 +1,4 @@
-# Force parameter 0, every grid grip of tsf85_indenter_20261117_085913, tsf85_split_sock_20261125_094808 and tsf85_line_20261126_114458. Written by extract_data.py, see its docstring.
+# Force parameter 0, every grid grip of the indenter, full-pad and line tests on one 2F-85. Force from a load cell between the indenters.
 test,config,grip,speed_request,grip_force_N
 indenter,B01,S000_F000,0,22.462
 indenter,B01,S010_F000,10,17.193

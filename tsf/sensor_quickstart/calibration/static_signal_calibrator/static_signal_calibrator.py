@@ -4,7 +4,8 @@ TSF static signal calibrator.
 
 Drives a 2F-85 closing on calibration socks over a TSF, records every grip,
 extracts the count-to-force points, fits each taxel, and writes the report and
-the calibration files of the real-time controller. The operator follows it in
+the calibration files (a per-taxel table as CSV, and the same table as a C++
+initialiser). The operator follows it in
 a web page, like the TSF web viewer.
 
     python static_signal_calibrator.py                 find the TSF and the gripper, open the page

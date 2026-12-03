@@ -1,4 +1,4 @@
-"""calibration-methods-comparison-v12.png (calibration.md 2.10): full-pad and
+"""calibration-methods-comparison.png (calibration.md 2.10): full-pad and
 line points of the 56 taxels, before calibration and after each method:
 
 - M1: full-pad fit, then one gain per taxel so that its curve meets the
@@ -90,7 +90,7 @@ a0.fill_between(Fx, q[0], q[4], color=C_ENV, alpha=.12, lw=0, label="Min–max o
 a0.fill_between(Fx, q[1], q[3], color=C_ENV, alpha=.22, lw=0, label="10th–90th percentile")
 a0.plot(Fx, q[2], color=C_ENV, lw=2, zorder=4, label="Median")
 scatter(a0, raw_f, raw_l)
-a0.set_title("Before calibration: raw counts", loc="left", fontsize=10, fontweight="bold")
+a0.set_title("Before calibration: counts", loc="left", fontsize=10, fontweight="bold")
 
 envelope(a1, m1_f, m1_l, labels=True)
 for pt in TAX:
@@ -148,4 +148,4 @@ fig.suptitle(f"56 taxels of one sensor. Full pad: {Ff.min():.1f}–{Ff.max():.1f
 a0.tick_params(labelbottom=True)
 a0.set_xlabel("Force per taxel (N)")
 fig.subplots_adjust(left=0.085, right=0.985, top=0.96, bottom=0.04)
-save(fig, "calibration-methods-comparison-v12.png")
+save(fig, "calibration-methods-comparison.png")

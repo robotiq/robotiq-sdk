@@ -35,27 +35,45 @@ be helpful to make these responses uniform. This makes it possible, for
 example, to take decisions based on a count threshold. This is achieved with a
 calibration process.
 
-This document suggests methods to calibrate the static force response.
+This document suggests methods to calibrate the static force response. The
+dynamic response is not covered. The methods apply to the TSF-85 and the
+TSF-140; the measurements shown are from one TSF-140 mounted on one 2F-85.
 
 > [!WARNING]
 > The information in this document is provided to help TSF users make the TSF
-> count response to static and dynamic forces uniform. The methods presented
-> here are only suggestions and should not be taken as a source of truth. You
-> may find calibration methods that better fit your use of the TSF.
+> count response to static forces uniform. It does not give the force on a
+> taxel from its count, except when the force loads the whole taxel evenly,
+> as in the calibration: most real contacts load taxels partly and unevenly.
+> The methods presented here are only suggestions and should not be taken as
+> a source of truth. You may find other calibration methods that better fit
+> your use of the TSF.
 
 ## 2 Static force calibration
 
 ### 2.1 Typical static response
 
-The count of a taxel rises with the static force applied on it, following a
-hyperbola: fast at low force, then levelling off. The hyperbola is not the
-same while the force increases (loading) and while it decreases (unloading):
+The count of a taxel rises with the static force applied on it, roughly
+following a hyperbola: fast at low force, then levelling off. The curve is not
+the same while the force increases (loading) and while it decreases (unloading):
 for the same force, the taxel reads more counts on the way down. This is
 hysteresis.
 
+This document uses three kinds of count:
+
+- the **reading**: the raw value the sensor returns for a taxel;
+- the **count**: the reading minus its at-rest baseline (the reading with
+  nothing touching the taxel); every plot shows it unless it says otherwise;
+- the **standard count**: the count after calibration
+  ([section 2.9](#29-convert-the-taxel-response-to-a-standard-response)).
+
 <p align="center">
-  <img src="images/hysteresis-median-v2.png" width="560" alt="Median loading and unloading curves of one pad, smoothed with the models, with the hysteresis in % of the count range on a right-hand axis">
+  <img src="images/hysteresis-median.png" width="560" alt="Median loading and unloading curves of one pad, smoothed with the models, with the hysteresis in % of the count range on a right-hand axis">
 </p>
+
+Measured with a hand-held force gauge pressing each taxel of one pad through a
+4 × 4 mm tip, one load and unload cycle to about 60 N at 1 to 8 N/s. The
+models of the loading and unloading curves and the effect of the loading rate
+are in sections 2.1.1 to 2.1.3.
 
 The sensitivity range of the sensor is roughly 0 to 50 N:
 
@@ -80,12 +98,22 @@ stiffens as it is squeezed, so each newton changes the count less than the one
 before. A hyperbola has that shape: it starts as a line of slope $C_{max}/K$,
 reaches half its ceiling at $F = K$, and tends to $C_{max}$.
 
+It is also what a compression that slows as the gap closes gives, read
+through a capacitance across that gap. Among two-parameter curves it fits the
+measured taxels as well as any (better than an exponential or a logarithm).
+Curves with three or four parameters fit a little better, but the gain is
+small next to the hysteresis, the loading rate and the force reference
+([section 2.3](#23-use-the-2f-85-grip-force-as-reference)), which the model
+leaves out anyway. They also risk overfitting: the plan of section 2.7 gives
+only 11 forces per taxel, all above about 3.6 N, so the extra parameters
+would be set by the noise and could extrapolate badly to the first touch.
+
 Where:
 
 | Symbol | Meaning |
 | --- | --- |
 | $F$ | Force on the taxel, in N |
-| $c(F)$ | Taxel reading minus its at-rest baseline, in counts |
+| $c(F)$ | Count: the taxel reading minus its at-rest baseline |
 | $C_{max}$ | Ceiling of the response, in counts (fitted per taxel): the highest reading the taxel can give |
 | $K$ | Half-force, in N (fitted per taxel); a small $K$ rises fast and saturates early. Roughly 6 N, observed on one sensor only: to be confirmed on others |
 
@@ -110,7 +138,7 @@ Where:
 | Symbol | Meaning |
 | --- | --- |
 | $F$ | Force on the taxel while it decreases, in N |
-| $c_u(F)$ | Taxel reading minus its at-rest baseline while the force decreases, in counts |
+| $c_u(F)$ | Count while the force decreases |
 | $F_p$ | Peak force, where unloading starts, in N |
 | $C_p$ | Count at the peak force, in counts |
 | $K_u$ | Half-force of the unloading curve, in N (fitted per taxel); smaller than the loading $K$. Roughly 2 N, observed on one sensor only: to be confirmed on others |
@@ -131,13 +159,21 @@ Both models ignore time. They do not capture:
   are still present when the force is back at 0 (see
   [section 2.4](#24-read-the-count-at-a-given-grip-force));
 - **the loading rate:** the loading curve changes a little with the loading
-  rate. From 1 to 50 N/s, the count at 10 N drops by about 15 %, and by less
-  than 5 % above 40 N. The unloading curve stays about the same (within about
-  4 %).
+  rate. From about 1 to 40 N/s, the count at 10 N drops by about 15 %, and by
+  less than 5 % above 40 N. The unloading curve stays about the same (within
+  about 4 %).
 
 <p align="center">
   <img src="images/hysteresis-rate.png" width="560" alt="One taxel cycled at 1, 5 and 50 N/s: faster loading reads a bit lower, unloading barely moves">
 </p>
+
+One taxel cycled with the force gauge through a 4 × 4 mm tip at set rates:
+1, 5 and 50 N/s nominal, 1.0, 6.0 and 38.6 N/s measured.
+
+The loading model is also least precise at very low force. The calibration
+plan of section 2.7 has no point below about 3.6 N per taxel, so the first
+touch is extrapolated: on the force-gauge data, below 2 N, the model reads
+a median 12 % above the measured count, and up to about 70 % on some taxels.
 
 The gripper applies and removes the force very fast, so the calibration of
 this document gives the response at high loading and unloading rates. If you
@@ -152,10 +188,13 @@ another. Corner taxels typically have a slightly lower response than the
 others, and inner taxels have the highest response.
 
 Example of count spread over the taxels of a TSF finger pad (median, min–max
-and 10th–90th percentile envelopes):
+and 10th–90th percentile envelopes). It comes from a one-line indentation
+test: a line indenter presses one line of 4 taxels on each finger, each of the
+7 lines in turn, at several grip forces read by a load cell (section 2.3).
+The full-pad indentation test used later presses all 28 taxels at once.
 
 <p align="center">
-  <img src="images/fitted-response-one-line.png" width="420" alt="Fitted count versus force per loaded taxel for the 28 taxels of one finger, line test: median, 10th–90th percentile and min–max">
+  <img src="images/fitted-response-one-line.png" width="420" alt="Fitted count versus force per loaded taxel for the 28 taxels of one finger, one-line indentation test: median, 10th–90th percentile and min–max">
 </p>
 
 The way the force is distributed on the TSF surface (along 1 line, 2 lines,
@@ -163,14 +202,16 @@ the full pad, …) changes the taxel response. This is partly because the
 taxels are linked to each other by the dielectric elastomer and the skin of
 the sensor. A force applied on one taxel
 also raises the count of the surrounding taxels (load spread). A side
-neighbour of a loaded taxel reads up to about 10 % of the loaded taxel's
-count, for 3 to 40 N per loaded taxel. The share is higher at low force
-(about 14 % below 10 N) and lower at high force (about 9.5 % above 20 N):
-the neighbour's count levels off while the loaded taxel's count keeps rising.
+neighbour of a loaded taxel reads a median of about 7.5 % of the loaded
+taxel's count, for 3 to 40 N per loaded taxel, and the strongest neighbours
+reach 15 to 18 % (90th percentile). The share is higher at low force (about
+10 % below 10 N) and lower at high force (about 6.6 % above 20 N): the
+neighbour's count levels off while the loaded taxel's count keeps rising.
 
 Typical load spread to neighbouring taxels, in % of the loaded taxel's count
-(median over 3 to 40 N per loaded taxel). Each loaded taxel was pressed by a
-4 × 4 mm flat indenter tip, centred on the taxel (taxels about 5 × 5 mm,
+(median over 3 to 40 N per loaded taxel). A jig in the gripper pressed
+chosen taxels of both pads with 4 × 4 mm flat tips, centred on the taxels
+(bridged when two pressed taxels are side by side; taxels about 5 × 5 mm,
 5.25 mm apart across the pad and 5.5 mm along it):
 
 <p align="center">
@@ -185,9 +226,10 @@ It is difficult to make sure the load is equally distributed on each
 taxel when you apply a reference force on the pad.
 
 The calibration proposed in this document (sections 2.7 to 2.9) evens out the
-spread of the loading curve between taxels. It does not correct the load
-spread to neighbouring taxels or the hysteresis: a count read while the force
-decreases converts to a force that is too high.
+spread of the loading curve between taxels. Only the loading model is
+calibrated. It does not correct the load spread to neighbouring taxels or the
+hysteresis: a count read while the force decreases converts to a force that
+is too high (the unloading model of section 2.1.2 is not used).
 
 ### 2.3 Use the 2F-85 grip force as reference
 
@@ -199,14 +241,37 @@ the gripper is set by its speed parameter. It stays at 15–21 N up to speed 50,
 then rises about 0.5 N per speed step.
 
 The maximum grip force of the gripper is 235 N when closing on a rigid object
-with aluminium fingers. With the TSF, this force drops to about 125 N because
-of the soft elastomer of the TSF.
+with aluminium fingers. With the TSF it is lower, because of the soft
+elastomer of the TSF. On the gripper of these measurements, at speed 255, the
+load cell read 100 to 151 N depending on the line indented (120 N on the full
+pad), with force parameter 0 or 255 alike. That gripper gave less force than
+nominal (it failed its production test), so take the absolute forces of this
+document as an example and measure those of your gripper.
 
-Grip force of a 2F-85 with TSF, measured with a force gauge:
+To measure the grip force on one line of taxels, put a line-indenter sock on
+each finger and close the gripper on a load cell between the two indenters:
 
 <p align="center">
-  <img src="images/grip-force-vs-speed.png" width="560" alt="Grip force against the speed parameter: about 17 N up to speed 50, then rising to 124 N at speed 250">
+  <img src="images/load-cell-setup.png" width="620" alt="Two fingers, each with a line-indenter sock whose bar presses one line of the TSF pad, closing on a load cell between the two bars">
 </p>
+
+Grip force of a 2F-85 with TSF at force parameter 0, measured with a load cell
+in two tests: the one-line indentation test, with a line-indenter sock on
+each line in turn (one curve per line), and the full-pad indentation test,
+with a full-pad sock on each finger:
+
+<p align="center">
+  <img src="images/grip-force-vs-speed.png" width="560" alt="Grip force against the speed parameter, one curve per line of the one-line indentation test and one for the full-pad indentation test: about 17 to 23 N up to speed 50, then 100 to 151 N at speed 255 depending on the line">
+</p>
+
+The force at a given speed depends on what is in the jaws: the contact
+surface and the materials in contact. Soft materials, like the elastomer of
+the TSF, lower the grip force. In the one-line indentation test, the force also changed with
+the line: it rose steadily from line 0 to line 6, from 35 to 46 N at speed 100
+and from 77 to 111 N at speed 200, while two grips on the same line agree
+within about 3 %. Measure the speed-to-force table with the fixture you
+calibrate with, on several lines: one table for all lines turns this
+difference into a difference between the rows of the calibration.
 
 You can use this property of the gripper to apply a chosen force and measure
 the taxel count response. Measuring the taxel response at speeds 0, 25, …,
@@ -218,9 +283,14 @@ and the counts repeat less well there.
 > The gripper is not a metrology tool. The grip force may vary from one
 > gripper to another and decrease over time with the wear of the gripper. We
 > recommend that you check the actual grip force at each speed parameter value
-> with a force gauge.
+> with a force gauge, with the fixture you calibrate with.
 
 ### 2.4 Read the count at a given grip force
+
+The grip below is from the one-line indentation test of section 2.3: line 3
+pressed, speed 255, force 255 (not a grip of the plan of section 2.7). Its
+force is read by the load cell between the two line indenters, resampled
+every 10 ms, so the peak shown is a lower bound.
 
 The count lags behind the grip force. At contact, the force peaks at once,
 about 16 % above its final value, then relaxes. The counts take about 0.2 s
@@ -228,7 +298,7 @@ about 16 % above its final value, then relaxes. The counts take about 0.2 s
 rising slowly (+1 to 2 % from 1 s to 5 s).
 
 <p align="center">
-  <img src="images/grip-timing-v2.png" width="900" alt="Grip force and line counts against time for one grip: the force peaks at contact, the counts rise in about 0.2 s and keep creeping during the hold">
+  <img src="images/grip-timing.png" width="900" alt="Grip force and line counts against time for one grip: the force peaks at contact, the counts rise in about 0.2 s and keep creeping during the hold">
 </p>
 
 - **Close from fully open:** to generate a target grip force, set the
@@ -236,28 +306,36 @@ rising slowly (+1 to 2 % from 1 s to 5 s).
   position, so that the gripper has time to build up speed.
 - **Wait for the reading:** after contact, the counts reach about 90 % of
   their final value within 0.2 s, and the force peak of the impact relaxes
-  over time. We recommend reading both the count and the reference force as
-  the median between 4.5 s and 5 s after contact, so that both are settled
-  and taken at the same time.
+  over time. We recommend reading the count as the median between 4.5 s and
+  5 s after the gripper reports the object (object detection), when it is
+  settled. With a live force sensor, read the force over the same window;
+  with a speed-to-force table (section 2.3), the force is the table's. The
+  figures of this document use the mean over that window.
 
 After the gripper opens, the counts do not drop back to the baseline at once.
 They are back within 30 counts of the baseline after about 1.5 s.
 
 <p align="center">
-  <img src="images/release-baseline-v2.png" width="560" alt="Line counts after release for one grip: back within 30 counts of the baseline after about 1.5 s">
+  <img src="images/release-baseline.png" width="560" alt="Line counts after release for one grip: back within 30 counts of the baseline after about 1.5 s">
 </p>
 
-- **Wait until the counts are back before the next grip:** we recommend
-  waiting about 5 s after a release before the next grip, so that the counts
-  have time to go back to the baseline.
-- **Reset the baseline before each grip.**
+- **Wait until the counts are back before the next grip:** wait at least
+  2 s after a release, then until the counts are back near the baseline. The
+  calibrator waits at most 5 s. If the counts are still not back, it marks
+  the grip "baseline not back" in its report and leaves the next grip out of
+  the fit: that grip would start from a baseline that still holds the fading
+  counts.
+- **Reset the baseline before each grip.** How long the sensor should warm up
+  and how much its baseline drifts over a session were not characterised.
 
 ### 2.5 Distribution of the grip force on the TSF taxels
 
-The maximum grip force of a 2F-85 with TSF is typically 125 N. The load per
-taxel can be adjusted by choosing the number of indented taxels.
+The maximum grip force of a 2F-85 with TSF is about 100 to 150 N
+([section 2.3](#23-use-the-2f-85-grip-force-as-reference)). The load per
+taxel can be adjusted by choosing the number of indented taxels. For a grip
+force of 125 N, for example:
 
-| 125 N grip force | Full pad (28 taxels) | 2 lines (8 taxels) | 1 line (4 taxels) | 2 taxels | 1 taxel |
+| 125 N grip force (example) | Full pad (28 taxels) | 2 lines (8 taxels) | 1 line (4 taxels) | 2 taxels | 1 taxel |
 | --- | --- | --- | --- | --- | --- |
 | Load per taxel | 4.5 N | 16 N | 31 N | 62 N | 125 N |
 
@@ -270,7 +348,7 @@ the sensitivity range of the TSF.
 </p>
 
 **Indenting 2 lines** covers the 0–16 N range. It
-helps to estimate the count-to-newton relation in the most sensitive range of
+helps to estimate the count-to-force relation in the most sensitive range of
 the sensor. However, it is not easy to apply the force evenly on all taxels of
 two lines.
 
@@ -315,9 +393,9 @@ loading point.
 
 CAD files in [calibration_accessories/Calibration_socks_full_pad/](calibration_accessories/Calibration_socks_full_pad/):
 
-- [Calibration_socks_full_pad_finger1.stl](calibration_accessories/Calibration_socks_full_pad/Calibration_socks_full_pad_finger1.stl)
+- [Calibration_socks_full_pad-finger1.stl](calibration_accessories/Calibration_socks_full_pad/Calibration_socks_full_pad-finger1.stl)
   and
-  [Calibration_socks_full_pad_finger2.stl](calibration_accessories/Calibration_socks_full_pad/Calibration_socks_full_pad_finger2.stl):
+  [Calibration_socks_full_pad-finger2.stl](calibration_accessories/Calibration_socks_full_pad/Calibration_socks_full_pad-finger2.stl):
   the two socks, ready to print;
 - [Calibration_socks_full_pad.FCStd](calibration_accessories/Calibration_socks_full_pad/Calibration_socks_full_pad.FCStd):
   the FreeCAD model, to modify them.
@@ -381,6 +459,12 @@ point and selects which taxels to indent.
 
 ### 2.7 Suggested calibration plan
 
+> [!IMPORTANT]
+> Activate the gripper with empty jaws. An activation with socks or an
+> indenter in the jaws calibrates the stroke on them, and the grips that
+> follow are wrong. If the gripper must be activated again during a plan,
+> remove the socks, activate, put them back and redo the current line.
+
 #### 2.7.1 Full-pad socks (fast but limited)
 
 As explained above, full-pad socks only cover the low end of the sensitivity
@@ -412,7 +496,19 @@ with $C_{max}$ and $K$ free. It warns when the sensor's median
 $K$ is far from 6 N. Its **Data** tab shows the points and fits of every saved
 session. See its [README](static_signal_calibrator/README.md) to run it.
 
+The calibrator is a prototype, provided to help you experiment. Its default
+speed-to-force profile was measured on one gripper: measure your own
+([section 2.3](#23-use-the-2f-85-grip-force-as-reference)).
+
 ### 2.8 Fit the response curve to each taxel using the calibration points
+
+The examples of sections 2.8 to 2.11 come from one TSF-140 on one 2F-85: the
+one-line indentation test, each line in turn, and the full-pad indentation
+test of section 2.3. In both, each finger wore
+a sock and the gripper closed on a load cell, as in section 2.3, so the force
+of each grip is the load cell's during the hold, not a speed-to-force table.
+They use force parameters 0 and 255 at speeds 0 to 255, so up to about
+155 N, or 39 N per taxel on a line.
 
 Each grip gives one calibration point per loaded taxel:
 
@@ -472,23 +568,26 @@ Cmax, K = fit(F[keep], c[keep])                       # 3. fit again, kept point
 ### 2.9 Convert the taxel response to a standard response
 
 The fitted formula of a taxel tells which force produces a given count on that
-taxel. Uniformization uses it in two steps, with $c$ the count minus its at-rest
-baseline:
+taxel. Uniformization uses it in two steps, with $c$ the count:
 
-1. **Count → newtons, with the fitted formula of the taxel:**
+1. **Count → force, with the fitted formula of the taxel:**
 
    $$F = K\,\frac{c}{C_{max} - c} \qquad (0 \le c < C_{max})$$
 
-2. **Newtons → standard count, with the same formula for every taxel:**
+2. **Force → standard count, with the same formula for every taxel:**
 
    $$c_{std} = 1200\,\frac{F}{F + 6}$$
+
+   with $F$ in N and $c_{std}$ in counts.
 
    The 6 N is the median $K$ of one sensor (see
    [section 2.1.1](#211-loading-model)).
 
-After this conversion, every taxel of every sensor reports the same count for
-the same force, within the fit error, and a single threshold means the same
-force everywhere.
+After this conversion, the loading curves of all taxels follow the standard
+curve, within the fit error: for a contact loaded like the calibration, a
+single count threshold means about the same force on every taxel. The load
+spread, the hysteresis, the loading rate and the force reference
+([sections 2.1 to 2.3](#21-typical-static-response)) still add error.
 
 With $K$ fitted per taxel (M3), the conversion is exact only for contacts that
 cover whole taxels. The recommended method fixes $K$ at 6 N (M4): the two
@@ -499,12 +598,14 @@ share of a partly covered taxel
 The two steps on a graph, for two taxels under the same force:
 
 <p align="center">
-  <img src="images/count-newton-count.png" width="900" alt="Count to newtons with each taxel's formula, then newtons to standard count with the standard formula">
+  <img src="images/count-force-count.png" width="900" alt="Count to force with each taxel's formula, then force to standard count with the standard formula">
 </p>
 
-Before and after calibration, over all 56 taxels of a sensor (line test): at
+Before and after calibration, over all 56 taxels of a sensor (one-line indentation test): at
 20 N per taxel, the 10th–90th percentile spread drops from about ±17 % to ±2 %
-of the count.
+of the count. These are the points the taxels were fitted on: the ±2 % shows
+how well the curves fit, not how well the calibration predicts a later grip.
+A repeat session was not run.
 
 <p align="center">
   <img src="images/calibration-before-after.png" width="900" alt="56 taxels before calibration (raw counts with the envelope of the fitted curves) and after (standard counts), every measurement shown">
@@ -519,18 +620,19 @@ of the count.
 
 ### 2.10 Comparison of calibration methods
 
-Four methods, applied to full-pad measurements (0.6–4.4 N per taxel) and
-line measurements (4–39 N per taxel) of the same 56 taxels:
+Four methods, applied to the full-pad indentation test (0.6–4.4 N per taxel,
+"full-pad data" below) and the one-line indentation test (4–39 N per taxel,
+"line data") of the same 56 taxels:
 
 - **M1:** fit on full-pad data, then one gain per taxel so that its curve meets
   the standard curve at 5 N, 545 counts (gain = 545 / fitted count at 5 N);
-- **M2:** fit on full-pad data, then count → newtons → standard count;
-- **M3:** fit on line data, then count → newtons → standard count;
+- **M2:** fit on full-pad data, then count → force → standard count;
+- **M3:** fit on line data, then count → force → standard count;
 - **M4:** fit on line data with $K$ fixed at 6 N, then one gain per taxel,
   $1200 / C_{max}$ (see [section 2.11.2](#2112-fix-k-at-6-n-one-gain-per-taxel-recommended)).
 
 <p align="center">
-  <img src="images/calibration-methods-comparison-v12.png" width="900" alt="Full-pad and line measurements before calibration with the envelope of the fitted curves, and after each of the four calibration methods">
+  <img src="images/calibration-methods-comparison.png" width="900" alt="Full-pad and line measurements before calibration with the envelope of the fitted curves, and after each of the four calibration methods">
 </p>
 
 Spread $\sigma$ between taxels, before → after calibration:
@@ -544,8 +646,11 @@ Spread $\sigma$ between taxels, before → after calibration:
 
 Each method reduces the spread for the loading it was calibrated with, and only
 M3 and M4 cover most of the measurement range of the TSF. M4 is the recommended
-method: it also handles contacts that cover part of a taxel
-([section 2.11](#211-contacts-that-cover-part-of-a-taxel)).
+method: 2 % spread above 5 N per taxel, from 4 to 39 N per taxel, and it also
+handles contacts that cover part of a taxel
+([section 2.11](#211-contacts-that-cover-part-of-a-taxel)). Its limit is the
+low force: on full-pad loading, below 5 N per taxel, a 24 % spread is left,
+so the first touch is the weak range.
 
 #### 2.10.1 Why full-pad and line data do not match
 
@@ -553,7 +658,7 @@ For the same force per taxel, some taxels read very differently under
 full-pad and line indentation:
 
 <p align="center">
-  <img src="images/full-pad-vs-line-mismatch-v2.png" width="900" alt="Full-pad and line points with their fitted formulas for three taxels, each with a pad map showing its location">
+  <img src="images/full-pad-vs-line-mismatch.png" width="900" alt="Full-pad and line points with their fitted formulas for three taxels, each with a pad map showing its location">
 </p>
 
 Two effects explain it:
@@ -587,7 +692,7 @@ and $K$ is the taxel's own half-force, unchanged by the partial cover: only
 the ceiling drops. Halfway between two lines, the shares
 of the two taxels add up to about 1 (median 1.02).
 
-#### 2.11.1 Why count → newtons → standard count is not exact
+#### 2.11.1 Why count → force → standard count is not exact
 
 The conversion of [section 2.9](#29-convert-the-taxel-response-to-a-standard-response)
 assumes that the load covers the whole taxel. If the covered surface were
@@ -613,6 +718,12 @@ left).
 
 #### 2.11.2 Fix K at 6 N, one gain per taxel (recommended)
 
+> [!WARNING]
+> The 6 N and the comparison of this section come from the analysis of one
+> sensor. Whether other sensors share the same $K$ is still to be confirmed.
+> The calibrator checks the median $K$ of each sensor it calibrates (see the
+> end of this section).
+
 Fit each taxel with $K$ fixed at the standard 6 N and only $C_{max}$ free (M4
 in [section 2.10](#210-comparison-of-calibration-methods)). The two steps of
 section 2.9 then give the right standard count for any covered share.
@@ -621,11 +732,11 @@ Write $h(F) = F/(F + 6)$. A taxel fitted with $K$ = 6 N reads
 $C_{max}\,h(F)$ when it is fully covered, and $u\,C_{max}\,h(F)$ when a share
 $u$ of it is covered:
 
-1. **Count → newtons:** step 1 finds the force $F'$ whose full-cover count
+1. **Count → force:** step 1 finds the force $F'$ whose full-cover count
    equals the reading: $C_{max}\,h(F') = u\,C_{max}\,h(F)$, so
    $h(F') = u\,h(F)$. $F'$ is not the real force, but $h(F')$ is exactly
    $u$ times $h(F)$.
-2. **Newtons → standard count:** $c_{std} = 1200\,h(F') = u \cdot 1200\,h(F)$,
+2. **Force → standard count:** $c_{std} = 1200\,h(F') = u \cdot 1200\,h(F)$,
    which is the count of a standard taxel covered by the same share $u$.
 
 Both steps use the same $h$, so the wrong force of step 1 cancels in step 2.
@@ -666,7 +777,7 @@ M4 does not remove the spread of $K$ between taxels: a taxel whose real $K$
 is far from 6 N still bends differently from the standard curve. The error
 moves to the full-cover readings, mostly at low force, where M3 had none. The
 calibrator therefore also fits each taxel with $K$ free and warns when the
-median of these $K$ is outside 4.5 to 8 N (the line test is needed: below
+median of these $K$ is outside 4.5 to 8 N (the one-line indentation test is needed: below
 about 12 N per taxel, $K$ cannot be measured).
 
 #### 2.11.3 Comparison on contacts between two lines

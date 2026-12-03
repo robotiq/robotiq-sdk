@@ -9,7 +9,8 @@ Runs the static force calibration of a TSF on a 2F-85
 the line indenter (recommended) or on the whole pad with the full-pad socks.
 It drives the gripper, records the TSF and the gripper during every grip,
 extracts the count-to-force points, fits each taxel, and writes a report and
-the calibration files of the real-time controller. The operator follows it in
+the calibration files: a per-taxel table as CSV, and the same table as a C++
+initialiser. The operator follows it in
 a web page, like the TSF web viewer.
 
 ## Run it
@@ -28,15 +29,18 @@ The page opens at <http://localhost:8090>. With nothing plugged in,
 The page has four tabs:
 
 1. **Setup**: the TSF and the gripper are detected (gripper slave ID 9).
-   Activate the gripper, check the sensor name, choose the line indenter
-   (7 lines) or the full-pad socks (1 position), the
-   [force profile](#force-profile) of your gripper and the
-   [fit method](#fit-method), press
-   **Start collection**.
+   Activate the gripper with its jaws empty: an activation with the socks
+   or an object in the jaws calibrates the travel on them. Check the sensor
+   name, choose the line indenter (7 lines) or the full-pad socks
+   (1 position) and the [force profile](#force-profile) of your gripper,
+   press **Start collection**.
 2. **Collection**: place the indenter where the page shows, press **Start**.
    Each position runs the sweep rSP 0, 25, …, 250 at rFR 1, repeated 10 times
-   by default. Pause, redo the last grip, redo the last line or stop between
-   grips.
+   by default. Pause or redo the last grip between grips, redo the last
+   line between lines. **Stop and save** ends the session at once, even during
+   a grip: the gripper opens and what was recorded is analysed. If the
+   gripper loses its activation during a line, the page asks you to take the
+   socks off, activate, put them back, and offers to redo the line.
 3. **Results**: the fits, the report and the files of the session that just
    ended.
 4. **Data**: any session saved in the `data` folder. Pick one to see every
@@ -132,6 +136,11 @@ To analyse a session again from its raw files:
 
 ## Fit method
 
+> [!WARNING]
+> The standard K of 6 N comes from the analysis of one sensor. Whether other
+> sensors share it is still to be confirmed: check the K warning below on
+> each sensor you calibrate.
+
 Every session writes two sets of calibration files, from the same points
 and the same outliers:
 
@@ -167,7 +176,7 @@ The first line names the sensor, the second is the header, then one row per
 taxel, pad 0 first:
 
 ```text
-# serial: TH100054
+# serial: TSF-XXXXX
 pad,taxel,A,Cmax,K,f_min,f_max
 0,0,0.0000,887.1225,6.000000,4.1500,31.0500
 0,1,0.0000,1013.4357,6.000000,4.1500,31.0500
@@ -178,14 +187,15 @@ pad,taxel,A,Cmax,K,f_min,f_max
 | --- | --- |
 | `pad` | 0 or 1: the finger, in the order of `session.json` (`fingers`) |
 | `taxel` | 0 to 27, = row × 4 + column (7 rows of 4 columns, the rows are the lines L0 to L6) |
-| `A` | Always 0. Kept for the controller, whose model has a contact term |
+| `A` | Always 0. A contact term, kept so the table has the same columns as other per-taxel models |
 | `Cmax` | Ceiling of the response, in counts: the highest count the taxel can give |
 | `K` | Force at which the response reaches half of Cmax, in N: 6 in the `_K6` file |
 | `f_min`, `f_max` | Lowest and highest force per taxel among the points used in the fit, in N: the range where the formula is measured. Outside it, the formula is extrapolated |
 
-A taxel with fewer than 6 points left after the fit gets the median Cmax,
-K, f_min and f_max of its pad's fitted taxels, so the file always has 56 rows.
-The report and the Results tab list these taxels.
+A taxel with fewer than 6 points gets the median Cmax, K, f_min and f_max of
+its pad's fitted taxels, so the file always has 56 rows. The report and the
+Results tab list these taxels. When leaving a taxel's outliers out would leave
+fewer than 6 points, its outliers are kept and it is fitted on all its points.
 
 To turn a count into a force, invert the formula:
 F = K · c / (Cmax − c). Section 2.9 of [calibration.md](../calibration.md)
@@ -194,7 +204,7 @@ K = 6 both steps together are the gain 1200 / Cmax, so the file format and
 the code that reads it do not change with the fit method.
 
 `tactile_calibration_<sensor>_K6.inc` holds the same values, rounded, as a C++
-initialiser to compile into the controller: the sensor name, then two pads of
+initialiser: the sensor name, then two pads of
 28 `{A, Cmax, K, f_min, f_max}` rows in the same order as the CSV. Its header
 comment gives the fingers of pad 0 and pad 1, the session it comes from,
 the fit method and the median free-fit K.

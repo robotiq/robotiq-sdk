@@ -59,6 +59,12 @@ cd tsf/sensor_quickstart
 run_web_viewer.bat
 ```
 
+**Calibration:** [sensor_quickstart/calibration/calibration.md](sensor_quickstart/calibration/calibration.md)
+suggests a method to make the static count response uniform across taxels and
+sensors, with the
+[TSF static signal calibrator](sensor_quickstart/calibration/static_signal_calibrator/)
+to run it.
+
 ### [utils](utils/)
 
 Platform utilities for device setup:

@@ -1,5 +1,5 @@
 """fit-example-finger1-taxel13.png (calibration.md 2.8) and
-count-newton-count.png (2.9), from the line-test points of two taxels: a
+count-force-count.png (2.9), from the line-test points of two taxels: a
 strong one (finger 1, taxel 13) and a weak one (finger 0, taxel 8)."""
 
 import numpy as np
@@ -39,7 +39,7 @@ ax.legend(frameon=False, loc="lower right")
 fig.tight_layout()
 save(fig, "fit-example-finger1-taxel13.png")
 
-# ---- count -> newtons -> standard count
+# ---- count -> force -> standard count
 Fr = 20
 c_hi, c_lo, c_std = model(p, Fr), model(pl, Fr), std(Fr)
 fig, (a1, a2) = plt.subplots(1, 2, figsize=(10, 4.3), dpi=150)
@@ -78,8 +78,8 @@ for c, col, dx in ((c_hi, BLUE, -0.3), (c_lo, ORANGE, 0.3)):
 badge(a1, Fr - 1.8, (c_hi + c_lo) / 2, 2, BLUE)
 badge(a1, Fr + 1.8, c_lo / 2, 2, ORANGE)
 ticks(a1, [0, c_lo, c_hi], ["black", ORANGE, BLUE])
-a1.set_ylabel("Raw count")
-a1.set_title("Steps 1-2: raw count to newtons, with each taxel's formula", fontsize=10, loc="left")
+a1.set_ylabel("Count")
+a1.set_title("Steps 1-2: count to force, with each taxel's formula", fontsize=10, loc="left")
 a1.legend(frameon=False, loc="lower right", fontsize=8.5)
 
 a2.plot(Fx, std(Fx), color="black", lw=2.2, ls="--", label="Standard: 1200·F / (F + 6)")
@@ -91,9 +91,9 @@ badge(a2, Fr / 2, c_std + 60, 4, "black")
 a2.text(Fr + 1.5, 1230, "same standard count\nfor both taxels", va="center", fontsize=9, fontweight="bold")
 ticks(a2, [0, c_std], ["black", "black"])
 a2.set_ylabel("Standard count")
-a2.set_title("Steps 3-4: newtons to standard count, same formula for all", fontsize=10, loc="left")
+a2.set_title("Steps 3-4: force to standard count, same formula for all", fontsize=10, loc="left")
 a2.legend(frameon=False, loc="upper left", fontsize=8.5)
 fig.tight_layout(w_pad=3)
-save(fig, "count-newton-count.png")
+save(fig, "count-force-count.png")
 print(f"at {Fr} N: {c_hi:.0f} / {c_lo:.0f} counts -> {to_newtons(p, c_hi):.2f} / {to_newtons(pl, c_lo):.2f} N "
       f"-> standard {c_std:.0f}")

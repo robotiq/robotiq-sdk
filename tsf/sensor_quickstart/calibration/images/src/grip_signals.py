@@ -1,4 +1,4 @@
-"""grip-timing-v2.png and release-baseline-v2.png (calibration.md 2.4): one
+"""grip-timing.png and release-baseline.png (calibration.md 2.4): one
 line-test grip (line 3, speed 255, force 255) against time.
 
 Line counts: sum of the 4 loaded taxels minus the open-finger baseline. Force
@@ -57,7 +57,7 @@ ax.set_title("Force peaks at contact then relaxes; counts rise in ~0.2 s with no
 fig.suptitle("One grip, line 3, speed 255 / force 255, 5 s hold. Line counts: sum of the 4 loaded taxels minus "
              "the open-finger baseline.", fontsize=9, x=0.01, ha="left", color="#4b5563")
 fig.tight_layout()
-save(fig, "grip-timing-v2.png")
+save(fig, "grip-timing.png")
 
 # ---- release
 fig, ax = plt.subplots(figsize=(7, 4.0), dpi=150)
@@ -75,4 +75,4 @@ ax.text(1.55, 30, "1.5 s: median return\nto the baseline", fontsize=8, color="#b
 fig.suptitle("One grip, line 3, speed 255 / force 255. Release = probe force below 2 N.",
              fontsize=9, x=0.01, ha="left", color="#4b5563")
 fig.tight_layout()
-save(fig, "release-baseline-v2.png")
+save(fig, "release-baseline.png")

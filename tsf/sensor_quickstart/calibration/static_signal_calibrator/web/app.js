@@ -3,15 +3,21 @@
    times a second with the state, the new events and the new live frames. */
 
 const $ = id => document.getElementById(id);
+/* Any text that is not a constant of this page (names, serials, ports, errors,
+   file names) goes through esc() before innerHTML: a sensor name or a session
+   folder from someone else must not run script in the page. */
+/* Median of the finite values (mean of the two middle ones for an even count); NaN when none. */
+const median = a => { const b = a.filter(v => v != null && isFinite(v)).sort((x, y) => x - y); if (!b.length) return NaN; const m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const SPEEDS = Array.from({ length: 11 }, (_, i) => i * 25);
 const PHASES = [["baseline", "Baseline"], ["closing", "Closing"], ["hold", "Hold · reading"], ["opening", "Opening"], ["settling", "Back to baseline"]];
 
 const S = {
   ws: null, state: null, grips: new Map(), order: [], fits: null, files: null,
-  live: { grip: -1, t: [], c: [], pos: [] }, forceTable: [], colorBy: "line", mapKey: "Cmax",
+  live: { grip: -1, t: [], c: [], pos: [] }, colorBy: "line", mapKey: "Cmax",
   timing: { baseline_s: 0.5, hold_s: 5.0, read_s: 0.5, wait_min_s: 2.0, wait_max_s: 5.0 },
-  tab: "setup", autoTabbed: false, confirmStop: false, formTouched: false,
+  tab: "setup",
   profiles: [], defaultProfile: "",
 };
 
@@ -25,7 +31,7 @@ function connect() {
     const m = JSON.parse(e.data);
     if (m.type === "hello") {
       S.grips.clear(); S.order = []; S.fits = null; S.files = null; S.logKey = null;
-      S.forceTable = m.force_table; S.timing = m.timing;
+      S.timing = m.timing;
       S.profiles = m.profiles || []; S.defaultProfile = m.default_profile || "";
       fillProfiles(m.profile); estimate();
       for (const ev of m.events) applyEvent(ev);
@@ -45,7 +51,8 @@ function applyEvent(ev) {
   if (ev.type === "reset") { S.grips.clear(); S.order = []; S.fits = null; S.files = null; }
   else if (ev.type === "grip") { S.grips.set(ev.grip.index, ev.grip); S.order.push(ev.grip.index); }
   else if (ev.type === "discard") { for (const i of ev.indices) { const g = S.grips.get(i); if (g) g.discarded = true; } }
-  else if (ev.type === "results") { S.fits = ev.fits; S.files = ev.files; if (S.tab === "collect") showTab("results"); }
+  // after an error the Collection tab stays, with the error
+  else if (ev.type === "results") { S.fits = ev.fits; S.files = ev.files; if (S.tab === "collect" && ev.outcome !== "error") showTab("results"); }
 }
 function applyLive(l) {
   if (!l) return;
@@ -70,7 +77,6 @@ const posName = p => p == null ? "full pad" : "L" + p;
 const loadedOf = p => p == null ? Array.from({ length: 28 }, (_, i) => i) : [0, 1, 2, 3].map(c => p * 4 + c);
 const posHue = (i, n) => `hsl(${195 + i * (168 / Math.max(1, n - 1))} 70% 62%)`;
 const colHue = c => ["#5ec8e8", "#a98bf0", "#f07aa8", "#f5c36b"][c];
-const fOf = s => { const t = S.forceTable; if (!t.length) return NaN; const r = t.find(x => x[0] === s); return r ? r[1] : NaN; };
 function fitCanvas(cv) {
   const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1, w = Math.max(1, Math.round(r.width * d)), h = Math.max(1, Math.round(r.height * d));
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
@@ -123,11 +129,11 @@ function estimate() {
 $("s-manual").onchange = e => { $("s-tsfport").disabled = $("s-gport").disabled = !e.target.checked; };
 $("detectBtn").onclick = () => send("detect", $("s-manual").checked ? { tsf_port: $("s-tsfport").value.trim() || null, gripper_port: $("s-gport").value.trim() || null } : {});
 $("actBtn").onclick = () => send("activate");
-$("startBtn").onclick = () => { send("start", cfgFromForm()); S.autoTabbed = false; showTab("collect"); };
+$("startBtn").onclick = () => { send("start", cfgFromForm()); showTab("collect"); };
 
 function fillProfiles(current) {
   const sel = $("s-profile"), keep = sel.value || current || S.defaultProfile;
-  sel.innerHTML = S.profiles.map(p => `<option value="${p.name}"${p.error ? " disabled" : ""}>${p.name}${p.name === S.defaultProfile ? " (example)" : ""}${p.error ? " · unusable: " + p.error : ""}</option>`).join("");
+  sel.innerHTML = S.profiles.map(p => `<option value="${esc(p.name)}"${p.error ? " disabled" : ""}>${esc(p.name)}${p.name === S.defaultProfile ? " (example)" : ""}${p.error ? " · unusable: " + esc(p.error) : ""}</option>`).join("");
   const ok = S.profiles.filter(p => !p.error);
   sel.value = ok.some(p => p.name === keep) ? keep : ok.length ? ok[0].name : "";
   renderProfile();
@@ -157,14 +163,14 @@ function renderSetup() {
   $("s-tsfinfo").textContent = t.ok ? `${t.sensor || "hub"} · firmware ${t.firmware || "?"} · fingers ${t.fingers.map(f => f || "?").join(", ")}` : (t.error || "not found");
   $("s-ginfo").textContent = g.ok ? `2F-85 · slave ID 9 · gSTA ${gs.gSTA ?? "?"}${gs.gFLT ? " · fault " + gs.gFLT : ""}` : (g.error || "not found");
   const ic = (el, cls, txt) => { el.className = "ic " + cls; el.textContent = txt; };
-  if (t.ok && t.streaming) { ic($("chkTsfIc"), "ok", "✓"); $("chkTsf").innerHTML = `TSF streaming, 56 taxels <small>· ${t.port}</small>`; }
+  if (t.ok && t.streaming) { ic($("chkTsfIc"), "ok", "✓"); $("chkTsf").innerHTML = `TSF streaming, 56 taxels <small>· ${esc(t.port)}</small>`; }
   else if (t.ok) { ic($("chkTsfIc"), "warn", "!"); $("chkTsf").innerHTML = `TSF connected, no data <small>· check the finger cables</small>`; }
-  else { ic($("chkTsfIc"), "bad", "✕"); $("chkTsf").innerHTML = `TSF not found <small>· ${t.error || ""}</small>`; }
+  else { ic($("chkTsfIc"), "bad", "✕"); $("chkTsf").innerHTML = `TSF not found <small>· ${esc(t.error)}</small>`; }
   const act = $("actBtn");
-  if (!g.ok) { ic($("chkGripIc"), "bad", "✕"); $("chkGrip").innerHTML = `Gripper not found <small>· ${g.error || ""}</small>`; act.disabled = true; }
+  if (!g.ok) { ic($("chkGripIc"), "bad", "✕"); $("chkGrip").innerHTML = `Gripper not found <small>· ${esc(g.error)}</small>`; act.disabled = true; }
   else if (g.activating) { ic($("chkGripIc"), "warn", "…"); $("chkGrip").innerHTML = "Activating <small>· fingers moving</small>"; act.disabled = true; act.textContent = "Activating…"; }
-  else if (g.activated) { ic($("chkGripIc"), "ok", "✓"); $("chkGrip").innerHTML = `Gripper activated <small>· gSTA ${gs.gSTA}</small>`; act.disabled = false; act.textContent = "Activate again"; act.className = "btn"; }
-  else { ic($("chkGripIc"), "warn", "!"); $("chkGrip").innerHTML = `Gripper not activated <small>· gSTA ${gs.gSTA ?? "?"}${gs.gFLT ? ", fault " + gs.gFLT : ""}</small>`; act.disabled = false; act.textContent = "Activate gripper"; act.className = "btn primary"; }
+  else if (g.activated) { ic($("chkGripIc"), "ok", "✓"); $("chkGrip").innerHTML = `Gripper activated <small>· gSTA ${esc(gs.gSTA)}</small>`; act.disabled = false; act.textContent = "Activate again"; act.className = "btn"; }
+  else { ic($("chkGripIc"), "warn", "!"); $("chkGrip").innerHTML = `Gripper not activated <small>· gSTA ${esc(gs.gSTA ?? "?")}${gs.gFLT ? ", fault " + esc(gs.gFLT) : ""}${g.error ? " · " + esc(g.error) : ""} · keep the jaws empty</small>`; act.disabled = false; act.textContent = "Activate gripper"; act.className = "btn primary"; }
   const free = ["setup", "done", "stopped", "error"].includes(st.phase);
   const prof = S.profiles.find(p => p.name === $("s-profile").value);
   const why = !free ? "A collection is running." : !prof || prof.error ? "Choose a usable force profile." : !t.ok ? "Connect the TSF first." : !t.streaming ? "The TSF sends no data." : !g.ok ? "Connect the gripper first." : !g.activated ? "Activate the gripper first." : "";
@@ -184,21 +190,22 @@ function renderOperator() {
   panel.classList.toggle("attn", st.phase === "waiting" || st.phase === "done");
   panel.classList.toggle("fault", !!(p && p.kind === "fault") || st.phase === "error");
   const cur = st.current, npos = st.positions.length;
-  const stopBtn = `<button class="btn ${S.confirmStop ? "danger" : "ghost"}" id="aStop">${S.confirmStop ? "Confirm: stop and save" : "Stop and save"}</button>`;
+  const stopBtn = `<button class="btn danger" id="aStop" title="Ends the session now, the gripper opens, and analyses what was recorded">Stop and save</button>`;
   let step = "Not started", msg = "Set up the test on the Setup tab, then press Start collection.", btns = "";
   if (st.phase === "waiting") {
     step = `Position ${st.progress.pos_index + 1} of ${npos} · waiting for you`;
     msg = p.text;
-    btns = `<button class="btn primary" id="aGo">Start ${p.position}</button>` + (p.previous ? `<button class="btn ghost" id="aRedoL">Redo ${p.previous}</button>` : "") + stopBtn;
+    btns = `<button class="btn primary" id="aGo">Start ${esc(p.position)}</button>` + (p.previous ? `<button class="btn ghost" id="aRedoL">Redo ${esc(p.previous)}</button>` : "") + stopBtn;
   } else if (st.phase === "running" || st.phase === "paused") {
     step = cur ? `${posName(cur.position)} · sweep ${cur.rep + 1} of ${st.cfg.repeats} · rSP ${cur.speed}` : `Position ${st.progress.pos_index + 1} of ${npos}`;
     msg = st.phase === "paused" ? p.text : (S.pausing ? "Pausing after this grip. The gripper opens first." : "Running. Keep hands clear of the gripper.");
     btns = (st.phase === "paused" ? `<button class="btn primary" id="aResume">Resume</button>` : `<button class="btn" id="aPause">Pause after this grip</button>`)
+      + (st.phase === "paused" && p && p.redo ? `<button class="btn ghost" id="aRedoL">Redo ${esc(p.redo)}</button>` : "")
       + `<button class="btn ghost" id="aRedo">Redo last grip</button>` + stopBtn;
   } else if (st.phase === "analysing") { step = "Analysing"; msg = p ? p.text : ""; }
   else if (st.phase === "done" || st.phase === "stopped" || st.phase === "error") {
     step = st.phase === "done" ? "Collection complete" : st.phase === "stopped" ? "Collection stopped" : "Error";
-    msg = p ? p.text : ""; btns = S.files ? `<button class="btn primary" id="aRes">See results</button>` : "";
+    msg = p ? p.text : st.error || ""; btns = S.files ? `<button class="btn primary" id="aRes">See results</button>` : "";
   }
   if (st.phase !== "paused") S.pausing = S.pausing && st.phase === "running";
   $("opStep").textContent = step; $("opMsg").textContent = msg;
@@ -211,7 +218,7 @@ function renderOperator() {
     on("aResume", () => { S.pausing = false; send("resume"); });
     on("aRedo", () => send("redo_last"));
     on("aRes", () => showTab("results"));
-    on("aStop", () => { if (S.confirmStop) { S.confirmStop = false; send("stop"); } else { S.confirmStop = true; setTimeout(() => { S.confirmStop = false; render(); }, 4000); } render(); });
+    on("aStop", () => send("stop"));
   }
   // pads
   const pos = st.phase === "waiting" ? (p.position === "full pad" ? null : +p.position.slice(1)) : cur ? cur.position : undefined;
@@ -237,13 +244,13 @@ function renderProgress() {
   for (const name of st.positions) {
     const row = pr.cells[name] || {};
     let n = 0;
-    h += `<span class="rl">${name === "full pad" ? "Full" : name}</span>`;
+    h += `<span class="rl">${name === "full pad" ? "Full" : esc(name)}</span>`;
     for (const s of SPEEDS) {
       const [k, w] = row[s] || [0, 0]; n += k;
       const isCur = cur && posName(cur.position) === name && cur.speed === s;
       const cls = isCur ? "cur" : w ? "warn" : k ? "ok" : "";
       const op = !isCur && !w && k && k < reps ? ` style="opacity:${(.25 + .5 * k / reps).toFixed(2)}"` : "";
-      h += `<span class="cell ${cls}"${op} title="${name}, rSP ${s}: ${k} of ${reps}${w ? `, ${w} flagged` : ""}"></span>`;
+      h += `<span class="cell ${cls}"${op} title="${esc(name)}, rSP ${s}: ${k} of ${reps}${w ? `, ${w} flagged` : ""}"></span>`;
     }
     h += `<span class="rs">${n}/${reps * 11}</span>`;
   }
@@ -337,7 +344,7 @@ function drawScatter() {
     $("sc" + pad + "n").textContent = `${n} points · ${taxels.size} / 28 taxels`;
   }
   $("scLegend").innerHTML = (S.colorBy === "line"
-    ? st.positions.map((name, i) => `<span><i class="dot" style="background:${posHue(i, npos)}"></i>${name}</span>`).join("")
+    ? st.positions.map((name, i) => `<span><i class="dot" style="background:${posHue(i, npos)}"></i>${esc(name)}</span>`).join("")
     : [0, 1, 2, 3].map(c => `<span><i class="dot" style="background:${colHue(c)}"></i>Column ${c}</span>`).join(""))
     + `<span><i class="dot" style="background:#fff"></i>Latest grip</span><span><i class="bg-fg3"></i>Live fit (dashed)</span>`;
 }
@@ -352,9 +359,9 @@ function renderLog() {
   if (key === S.logKey) return;
   S.logKey = key;
   const rows = S.order.slice().reverse().map(i => S.grips.get(i)).filter(Boolean);
-  const med = (g, pad) => { const v = loadedOf(g.position).map(t => g.hold[pad * 28 + t]).sort((a, b) => a - b); return v.length ? v[v.length >> 1] : NaN; };
+  const med = (g, pad) => median(loadedOf(g.position).map(t => g.hold[pad * 28 + t]));
   $("log").innerHTML = rows.map(g => {
-    const chk = g.discarded ? `<span class="chipwarn">Redone</span>` : g.flags.length ? `<span class="${g.ok ? "chipwarn" : "chipbad"}">${g.flags.join("; ")}</span>` : `<span class="chipok">OK</span>`;
+    const chk = g.discarded ? `<span class="chipwarn">Redone</span>` : g.flags.length ? `<span class="${g.ok ? "chipwarn" : "chipbad"}">${esc(g.flags.join("; "))}</span>` : `<span class="chipok">OK</span>`;
     return `<tr class="${g.discarded ? "gone" : ""}"><td class="num">${g.index + 1}</td><td>${posName(g.position)}</td><td class="n">${g.rep + 1}/${reps}</td><td class="n">${g.speed}</td><td class="n">${g.grip_force.toFixed(1)}</td><td class="n">${g.force_per_taxel.toFixed(1)}</td><td class="n">${g.contact_gpo ?? "–"}</td><td class="n">${g.hold.length ? Math.round(med(g, 0)) : "–"}</td><td class="n">${g.hold.length ? Math.round(med(g, 1)) : "–"}</td><td class="n">${g.drift > 0 ? "+" : ""}${Math.round(g.drift)}</td><td>${chk}</td></tr>`;
   }).join("");
 }
@@ -367,28 +374,28 @@ function renderResults() {
   const st = S.state, sum = S.files.summary, dir = (st.out_dir || "").split(/[\\/]/).pop();
   $("outDir").textContent = st.out_dir || "";
   const filled = sum.filled.length;
-  $("kpis").innerHTML = `<span>Taxels fitted <b>${sum.fitted} / 56</b></span>` + (filled ? `<span class="warn">Filled with the pad median <b>${sum.filled.join(", ")}</b></span>` : "")
+  $("kpis").innerHTML = `<span>Taxels fitted <b>${sum.fitted} / 56</b></span>` + (filled ? `<span class="warn">Filled with the pad median <b>${esc(sum.filled.join(", "))}</b></span>` : "")
     + `<span>Grips used <b>${sum.grips}</b> of ${sum.recorded ?? sum.grips}</span>`
     + (sum.early ? `<span class="warn">Started before the baseline settled <b>${sum.early}</b> (left out)</span>` : "")
     + (sum.outliers ? `<span>Outlier points left out <b>${sum.outliers}</b></span>` : "")
     + `<span>Flagged <b>${sum.flagged}</b></span>`
     + (sum.fit_method ? `<span>Fit <b>${sum.fit_method === "k6" ? "K fixed at 6 N" : "Cmax and K free"}</b></span>` : "")
     + kSpan(sum.k_check);
-  const fl = S.fits.flat().filter(Boolean), rms = fl.map(f => f.rms).filter(v => v != null).sort((a, b) => a - b);
-  if (rms.length) $("kpis").innerHTML += `<span>rms median <b>${rms[rms.length >> 1].toFixed(0)}</b> counts</span>`;
+  const fl = S.fits.flat().filter(Boolean), rms = median(fl.map(f => f.rms));
+  if (!isNaN(rms)) $("kpis").innerHTML += `<span>rms median <b>${rms.toFixed(0)}</b> counts</span>`;
   const fingers = st.cfg ? st.cfg.fingers : ["", ""];
   $("envT0").textContent = `Finger 0 · ${fingers[0] || ""}`; $("envT1").textContent = `Finger 1 · ${fingers[1] || ""}`;
   const desc = {
     report: "Raw data report: pad map, count vs force per taxel with its fit, load and unload per speed, envelopes, residual map",
-    calibration_csv: "Controller calibration, K fixed at 6 N (recommended), read by loadSensorCalibration()", calibration_inc: "Same table as a SensorCalibration C++ initialiser",
-    calibration_free_csv: "Controller calibration, Cmax and K free per taxel", calibration_free_inc: "Same table as a SensorCalibration C++ initialiser",
+    calibration_csv: "Calibration, a per-taxel table as CSV: K fixed at 6 N (recommended)", calibration_inc: "The same table as a C++ initialiser",
+    calibration_free_csv: "Calibration, a per-taxel table as CSV: Cmax and K free per taxel", calibration_free_inc: "The same table as a C++ initialiser",
     fits: "Fit of every taxel, with its free-fit K",
     points: "Extracted count-to-force points, one row per taxel and grip", grips: "One row per grip: times, contact, flags",
     raw: "Every TSF frame and gripper status of every grip", session: "Setup, serials, plan, timing",
   };
   $("files").innerHTML = Object.entries(desc).filter(([k]) => S.files[k]).map(([k, d]) => {
     const f = S.files[k], link = k === "raw" ? "" : `<a class="btn ghost" href="/data/${encodeURIComponent(dir)}/${encodeURIComponent(f)}" target="_blank" rel="noopener">Open</a>`;
-    return `<li><span class="p">${f}<small>${d}</small></span>${link}</li>`;
+    return `<li><span class="p">${esc(f)}<small>${d}</small></span>${link}</li>`;
   }).join("") + (S.files.calibration_csv ? "" : `<li><span class="p" style="color:var(--warn)">No calibration file<small>No taxel could be fitted on a pad. See the report.</small></span></li>`);
   $("openReport").href = `/data/${encodeURIComponent(dir)}/report.html`;
   drawEnvelopes(); drawMaps();
@@ -434,8 +441,8 @@ function drawMaps() {
    standard 6 N (analysis.k_check). */
 function kSpan(kc) {
   if (!kc) return "";
-  if (kc.median == null) return `<span title="${kc.text}">Free-fit K <b>not checked</b> (forces too low)</span>`;
-  return `<span${kc.ok ? "" : ' class="warn"'} title="${kc.text}">Median free-fit K <b>${kc.median.toFixed(1)} N</b>${kc.ok ? "" : ` · far from 6 N`}</span>`;
+  if (kc.median == null) return `<span title="${esc(kc.text)}">Free-fit K <b>not checked</b> (forces too low)</span>`;
+  return `<span${kc.ok ? "" : ' class="warn"'} title="${esc(kc.text)}">Median free-fit K <b>${kc.median.toFixed(1)} N</b>${kc.ok ? "" : ` · far from 6 N`}</span>`;
 }
 
 /* --------------------------------------------------------------- data --- */
@@ -453,7 +460,7 @@ const socksName = s => s === "full" ? "full pad" : s === "line" ? "one line" : s
 async function loadSessions() {
   try { D.sessions = await (await fetch("/api/sessions", { cache: "no-store" })).json(); } catch (e) { D.sessions = []; }
   const sel = $("dSession");
-  sel.innerHTML = D.sessions.map(x => `<option value="${x.name}">${x.name} · ${socksName(x.socks)}${x.outcome && x.outcome !== "done" ? " · " + x.outcome : ""}</option>`).join("");
+  sel.innerHTML = D.sessions.map(x => `<option value="${esc(x.name)}">${esc(x.name)} · ${esc(socksName(x.socks))}${x.outcome && x.outcome !== "done" ? " · " + esc(x.outcome) : ""}</option>`).join("");
   $("dEmpty").hidden = D.sessions.length > 0;
   if (!D.sessions.length) { $("dBody").hidden = true; $("dKpis").innerHTML = ""; $("dReport").hidden = true; return; }
   const want = D.name || decodeURIComponent((location.hash.match(/^#data=(.+)$/) || [])[1] || "");
@@ -497,8 +504,8 @@ async function loadSession(name, fresh = true) {
   $("dReport").hidden = !s.report; if (s.report) $("dReport").href = base + "report.html";
   const nOut = D.pts.filter(p => p.out).length, grips = new Set(D.pts.map(p => p.grip)).size;
   const fitted = D.fits ? D.fits.flat().filter(f => f && !f.filled).length : 0;
-  $("dKpis").innerHTML = `<span>Sensor <b>${s.sensor || "–"}</b></span><span>Fingers <b>${(s.fingers || []).map(f => f || "?").join(", ")}</b></span>`
-    + `<span>Started <b>${(s.started || "–").replace("T", " ")}</b></span><span>Socks <b>${socksName(s.socks)}</b></span>`
+  $("dKpis").innerHTML = `<span>Sensor <b>${esc(s.sensor || "–")}</b></span><span>Fingers <b>${esc((s.fingers || []).map(f => f || "?").join(", "))}</b></span>`
+    + `<span>Started <b>${esc(String(s.started || "–").replace("T", " "))}</b></span><span>Socks <b>${esc(socksName(s.socks))}</b></span>`
     + `<span>Grips used <b>${grips}</b></span><span>Points <b>${D.pts.length}</b></span><span>Left out <b>${nOut}</b></span>`
     + `<span${D.fits ? "" : ' class="warn"'}>Taxels fitted <b>${D.fits ? fitted + " / 56" : "no calibration file"}</b></span>`
     + (s.fit_method ? `<span>Fit <b>${s.fit_method === "k6" ? "K fixed at 6 N" : "Cmax and K free"}</b></span>` : "")
@@ -537,7 +544,7 @@ function renderData() {
     $("dN" + pad).textContent = `${n} kept · ${no} left out`;
   }
   $("dLegend").innerHTML = (D.colorBy === "line"
-    ? D.positions.map((name, i) => `<span><i class="dot" style="background:${posHue(i, npos)}"></i>${name}</span>`).join("")
+    ? D.positions.map((name, i) => `<span><i class="dot" style="background:${posHue(i, npos)}"></i>${esc(name)}</span>`).join("")
     : [0, 1, 2, 3].map(c => `<span><i class="dot" style="background:${colHue(c)}"></i>Column ${c}</span>`).join(""))
     + (showOut ? `<span><i class="dot xmark" style="color:var(--fg)"></i>Left out of the fit</span>` : "") + (D.fits ? `<span><i class="bg-fg3"></i>Fitted formula of each taxel</span>` : "");
   drawDataMaps(); drawDataTaxel();

@@ -47,7 +47,7 @@ ax.plot(before[:, 0], before[:, 3], color=RAW, lw=2, label="Median")
 ax.scatter(pts[:, 0], pts[:, 1], s=5, color=RAW, alpha=.45, lw=0, zorder=3, label=f"Measurements ({n})")
 ax = axs[1]
 ax.scatter(pts[:, 0], pts[:, 2], s=5, color=CAL, alpha=.45, lw=0, zorder=3, label=f"Measurements ({n})")
-for ax, title in ((axs[0], "Before: raw counts"), (axs[1], "After: standard counts")):
+for ax, title in ((axs[0], "Before: counts"), (axs[1], "After: standard counts")):
     ax.plot(Fx, std(Fx), color="black", lw=1.6, ls="--", label="Standard 1200·F / (F + 6)")
     ax.set_xlim(0, 40); ax.set_ylim(0, 1700)
     ax.set_xlabel("Force per taxel (N)")

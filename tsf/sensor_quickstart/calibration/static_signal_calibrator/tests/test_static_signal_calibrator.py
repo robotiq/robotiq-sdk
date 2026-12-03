@@ -246,7 +246,8 @@ def test_outliers_come_from_the_free_fit_whatever_the_method():
     assert f["K_free"] == pytest.approx(free_fits[0][5]["K"]) == pytest.approx(11.0, rel=.1)
 
 
-def _run_session(tmp_path, socks, repeats, scale=60.0, slow_taxel=None, profiles_dir=None, **cfg):
+def _run_session(tmp_path, socks, repeats, scale=60.0, slow_taxel=None, profiles_dir=None,
+                 sensor="TSF140-SIM01", **cfg):
     clock = Clock(scale)
     rig = _sim_rig(clock, FORCE)
     if slow_taxel:
@@ -258,7 +259,7 @@ def _run_session(tmp_path, socks, repeats, scale=60.0, slow_taxel=None, profiles
     deadline = time.time() + 30
     while not rig.activated and time.time() < deadline:
         time.sleep(.01)
-    runner.command("start", socks=socks, repeats=repeats, sensor="TSF140-SIM01", **cfg)
+    runner.command("start", socks=socks, repeats=repeats, sensor=sensor, **cfg)
     positions_done = 0
     while runner.phase not in ("done", "stopped", "error", "paused") and time.time() < deadline + 300:
         if runner.phase == "waiting" and runner.pos_index == positions_done:
@@ -268,10 +269,9 @@ def _run_session(tmp_path, socks, repeats, scale=60.0, slow_taxel=None, profiles
     return runner
 
 
-# The timing tests run at 20x, not 60x: a short CI stall then costs a third of
-# the simulated time, and the bounds allow one such stall past the time out.
+# The timing tests run at 20x, not 60x, and check only lower bounds and
+# flags: a CI stall can make any wait longer, never shorter.
 TIMING_SCALE = 20.0
-STALL_S = 1.0
 
 
 def test_full_pad_session_on_the_simulator(tmp_path):
@@ -284,7 +284,8 @@ def test_full_pad_session_on_the_simulator(tmp_path):
     # the wait after opening ends when the counts are back: past the minimum, well before the time out
     settle = [float(g["t_end"]) - float(g["t_open"]) for g in grips]
     assert runner.cfg["wait_max_s"] == 5.0          # default baseline time out
-    assert all(2.0 <= s < 5.0 + STALL_S for s in settle), settle
+    assert all(2.0 <= s for s in settle), settle
+    assert all(g["settled"] == "1" for g in grips)  # the wait saw every grip's counts back
     assert not any(g["flags"] for g in grips), [g["flags"] for g in grips]
     assert runner.files["summary"]["fitted"] == 56
     cal = (out / runner.files["calibration_csv"]).read_text().splitlines()
@@ -335,8 +336,10 @@ def test_slow_taxel_times_out_and_the_next_grip_is_left_out(tmp_path):
     assert runner.phase == "done", runner.prompt
     grips = list(csv.DictReader(open(runner.out_dir / "grips.csv")))
     settle = [float(g["t_end"]) - float(g["t_open"]) for g in grips]
-    assert 6.0 <= max(settle) < 6.0 + STALL_S, settle
+    assert 6.0 <= max(settle), settle
     not_back = [i for i, g in enumerate(grips) if an.FLAG_NOT_BACK in g["flags"]]
+    # one rule: a grip is flagged exactly when its wait timed out
+    assert not_back == [i for i, g in enumerate(grips) if g["settled"] == "0"]
     early = [i for i, g in enumerate(grips) if an.FLAG_EARLY in g["flags"]]
     assert not_back and early
     assert all(i - 1 in not_back for i in early)        # each early grip follows a time out
@@ -490,3 +493,126 @@ def test_data_path_stays_in_the_data_folder(tmp_path):
     for rel in outside:
         p = data_path(root, rel)
         assert p.is_relative_to(root.resolve()) and not p.exists(), rel
+
+
+def test_sensor_name_with_path_characters(tmp_path):
+    # a name typed on the Setup page goes into file names: / : * ? must not lose the session
+    runner = _run_session(tmp_path, "full", 1, sensor="A/B:C*?\x00")
+    assert runner.phase == "done", runner.prompt
+    assert runner.cfg["sensor"] == "A/B:C*?"            # shown as typed, NULs dropped
+    names = {runner.files[k] for k in ("calibration_csv", "calibration_inc", "calibration_free_csv",
+                                       "calibration_free_inc")}
+    assert runner.files["calibration_csv"] == "tsf_calibration_A_B_C_K6.csv"
+    assert all((runner.out_dir / n).is_file() for n in names)
+    assert '"A/B:C*?"' in (runner.out_dir / runner.files["calibration_inc"]).read_text()
+    files = rebuild(runner.out_dir)
+    assert files["calibration_csv"] == "tsf_calibration_A_B_C_K6.csv"
+
+
+def test_names_are_safe_in_files():
+    assert an.file_part("TSF140-22011") == "TSF140-22011"
+    assert an.file_part("A/B:C*?") == "A_B_C"
+    assert an.file_part("../..") == "TSF"
+    assert an.clean_name(" TH1\x00\x00 ") == "TH1"
+
+
+def _line_runner(tmp_path):
+    clock = Clock(60.0)
+    rig = _sim_rig(clock, FORCE)
+    rig.open()
+    runner = Runner(clock, rig, rig, FORCE, tmp_path)
+    threading.Thread(target=runner.run, daemon=True).start()
+    runner.command("activate")
+    wait_for(lambda: rig.activated)
+    runner.command("start", socks="line", repeats=1, sensor="SIM")
+    wait_for(lambda: runner.phase == "waiting")
+    runner.command("continue")                       # line 0
+    return runner, rig
+
+
+def test_stop_ends_the_session_during_a_grip(tmp_path):
+    runner, rig = _line_runner(tmp_path)
+    wait_for(lambda: len(runner.records) >= 2 and runner.grip_phase == "hold")
+    n = len(runner.records)
+    runner.command("stop")
+    wait_for(lambda: runner.phase in ("stopped", "error"))
+    assert runner.phase == "stopped", runner.prompt
+    assert len(runner.records) == n                  # the grip in progress is not finished
+    assert rig.target == 0                           # the gripper was told to open
+
+
+def test_lost_activation_asks_for_empty_jaws_and_offers_to_redo_the_line(tmp_path):
+    runner, rig = _line_runner(tmp_path)
+    wait_for(lambda: len(runner.records) >= 2)
+    rig.gsta = 0                                     # the gripper loses its activation
+    wait_for(lambda: runner.phase == "paused" and runner.prompt.get("kind") == "fault")
+    assert "jaws are empty" in runner.prompt["text"] and runner.prompt["redo"] == "L0"
+    runner.command("activate")
+    wait_for(lambda: rig.activated)
+    runner.command("redo_line")
+    wait_for(lambda: runner.prompt and runner.prompt.get("kind") == "paused")
+    runner.command("resume")
+    wait_for(lambda: runner.phase == "waiting" and runner.pos_index == 1)
+    line0 = [r for r in runner.records if r.position == 0]
+    assert sum(1 for r in line0 if r.discarded) >= 2
+    assert sum(1 for r in line0 if not r.discarded) == 11
+    runner.command("stop")
+    wait_for(lambda: runner.phase in ("stopped", "error"))
+
+
+def test_an_error_stays_an_error_and_the_data_is_saved(tmp_path):
+    runner, rig = _line_runner(tmp_path)
+    wait_for(lambda: len(runner.records) >= 2)
+    move = rig.move
+
+    def broken(position, speed, force):
+        if position == 255:
+            raise RuntimeError("cable pulled")
+        return move(position, speed, force)
+    rig.move = broken
+    wait_for(lambda: runner.phase == "error" and runner.files)
+    assert "cable pulled" in runner.error
+    assert runner.prompt["text"].startswith("Unexpected error") and "_partial" in runner.prompt["text"]
+    assert (runner.out_dir / runner.files["report"]).is_file()          # analysed and saved
+    assert json.loads((runner.out_dir / "session.json").read_text())["outcome"] == "error"
+
+
+def test_a_failed_finish_is_an_error_not_a_hang(tmp_path, monkeypatch):
+    import runner as runner_module
+
+    def fails(*args, **kwargs):
+        raise OSError("disk full")
+    monkeypatch.setattr(runner_module, "write_outputs", fails)
+    runner, rig = _line_runner(tmp_path)
+    wait_for(lambda: len(runner.records) >= 2)
+    runner.command("stop")
+    wait_for(lambda: runner.phase == "error")
+    assert "could not be written" in runner.prompt["text"] and "--rebuild" in runner.prompt["text"]
+
+
+def test_a_failed_activation_stays_shown(tmp_path):
+    clock = Clock(60.0)
+    rig = _sim_rig(clock, FORCE)
+    rig.open()
+
+    def fails():
+        raise RuntimeError("no answer")
+    rig.activate = fails
+    runner = Runner(clock, rig, rig, FORCE, tmp_path)
+    threading.Thread(target=runner.run, daemon=True).start()
+    runner.command("activate")
+    wait_for(lambda: runner.activate_error)
+    time.sleep(0.3)                                  # several polls later
+    assert "no answer" in runner.snapshot()["conn"]["gripper"]["error"]
+
+
+def test_old_grips_csv_without_settled_still_reads(tmp_path):
+    path = tmp_path / "grips.csv"
+    rec = an.GripRecord(index=0, position=0, rep=0, speed=0, t_close=1.0, t_open=2.0, t_end=3.0)
+    an.write_grips_csv(path, [rec], {})
+    text = path.read_text().splitlines()
+    path.write_text("\n".join(",".join(line.split(",")[:-1]) for line in text) + "\n")   # drop the column
+    assert an.read_grips_csv(path)[0].settled is None
+    rec.settled = False
+    an.write_grips_csv(path, [rec], {})
+    assert an.read_grips_csv(path)[0].settled is False

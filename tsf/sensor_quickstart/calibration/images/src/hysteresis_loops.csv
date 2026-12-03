@@ -1,4 +1,4 @@
-# Mark-10 force gauge pressing one taxel of TSF pad D0 (4 x 4 mm tip), one load/unload cycle to about 60 N. 'pad survey': the 28 taxels, hand-driven at 1-8 N/s; 'speed': taxel T18 cycled at a set rate. Written by extract_data.py, see its docstring.
+# Force gauge pressing one taxel of a TSF-85 pad (4 x 4 mm tip), one load/unload cycle to about 60 N. 'pad survey': the 28 taxels, hand-driven at 1-8 N/s; 'speed': taxel T18 cycled at a set rate.
 test,taxel,rate_target_Nps,rate_Nps,branch,force_N,count
 pad survey,D0_T00,,1.18,load,0.045,19.2
 pad survey,D0_T00,,1.18,load,0.022,16.6

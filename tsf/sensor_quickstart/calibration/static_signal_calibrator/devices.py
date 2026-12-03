@@ -26,7 +26,6 @@ if str(QUICKSTART) not in sys.path:
 
 from analysis import PADS, TAXELS, loaded_taxels  # noqa: E402
 
-GRIPPER_ID = 9          # always 9 on the test bench
 GSTA_ACTIVATED = 3
 
 
@@ -53,7 +52,7 @@ class TsfStream:
         self.monitor = None
         self.port = None
         self.firmware = ""
-        self.sensor = ""            # hub label, e.g. TSF140-22011
+        self.sensor = ""            # hub label, e.g. TSF140-XXXXX
         self.fingers = ["", ""]     # finger labels
         self.error = None
         self.last_frame = None

@@ -50,9 +50,9 @@
     <div class="panel">
       <h2>Test plan</h2>
       <div class="form">
-        <label for="s-sensor">Sensor name</label><input id="s-sensor" placeholder="TSF140-22011">
+        <label for="s-sensor">Sensor name</label><input id="s-sensor" placeholder="TSF-XXXXX">
         <span class="hint">Names the session folder and the calibration files. Read from the hub when it reports one.</span>
-        <label for="s-gser">Gripper serial</label><input id="s-gser" placeholder="C-61811 (optional)">
+        <label for="s-gser">Gripper serial</label><input id="s-gser" placeholder="C-XXXXX (optional)">
         <label for="s-socks">Indenter</label><select id="s-socks"><option value="line">Line indenter (7 lines)</option><option value="full">Full-pad socks (1 position)</option></select>
         <label>Lines</label><span class="val" id="s-lines">All 7 · L0–L6</span>
         <span class="hint">Set by the socks: every position they need is run.</span>
@@ -210,7 +210,7 @@
         <div><div class="cap f0" style="margin-bottom:4px">Finger 0</div><div class="fitmap" id="map0"></div></div>
         <div><div class="cap f1" style="margin-bottom:4px">Finger 1</div><div class="fitmap" id="map1"></div></div>
       </div>
-      <p class="note">Row 0 at the top, 4 columns × 7 rows, taxel = row × 4 + column, as in the controller table. Dashed: no fit, the pad median is used.</p>
+      <p class="note">Row 0 at the top, 4 columns × 7 rows, taxel = row × 4 + column, as in the calibration table. Dashed: no fit, the pad median is used.</p>
     </div>
 
     <div class="panel">

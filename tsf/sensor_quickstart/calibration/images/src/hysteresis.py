@@ -1,7 +1,7 @@
 """Hysteresis figures (calibration.md 2.1), from one load/unload cycle per
 taxel pressed with a force gauge.
 
-- hysteresis-median-v2.png: median loading and unloading over the 28 taxels of
+- hysteresis-median.png: median loading and unloading over the 28 taxels of
   one pad, smoothed with the loading and unloading models.
 - hysteresis-loading-fit.png, hysteresis-unloading-fit.png: one cycle of
   taxel T18 (the median hysteresis of the pad) with the fitted loading model,
@@ -90,7 +90,7 @@ h1, l1 = ax.get_legend_handles_labels()
 h2, l2 = ax2.get_legend_handles_labels()
 ax.legend(h1 + h2, l1 + l2, frameon=False, loc="center right", fontsize=8)
 fig.tight_layout()
-save(fig, "hysteresis-median-v2.png")
+save(fig, "hysteresis-median.png")
 
 # example: taxel T18, the median hysteresis of the pad
 Fl, cl = branch("pad survey", "load", "D0_T18")
