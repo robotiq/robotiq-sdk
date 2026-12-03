@@ -205,3 +205,6 @@ uv run --directory grippers/mcp pytest
 ```
 
 They run without hardware, on the simulated gripper of the SDK and on a test double.
+
+To start the server from any command and check that it answers with a simulated gripper, run
+`python3 grippers/mcp/tools/smoke_launch.py -- COMMAND [ARGUMENT...]`, for example a `uvx` command line.
