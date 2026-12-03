@@ -25,7 +25,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from robotiq_mcp import __version__, server
 from robotiq_mcp.backend import BackendState
-from robotiq_mcp.defaults import DEFAULT_EFFORT, GRIPPER_NAME, REAL_BACKEND
+from robotiq_mcp.defaults import DEFAULT_EFFORT, GRIPPER_NAME, REAL_BACKEND, SIMULATED_BACKEND
 from robotiq_mcp.discovery import discover_grippers
 from robotiq_mcp.errors import DiscoveryError
 from robotiq_mcp.models import GripperConfiguration, GripperMotionResult
@@ -339,6 +339,20 @@ def test_the_server_runs_over_stdio_without_the_banner_that_looks_for_updates(mo
     assert runs == [{"transport": "stdio", "show_banner": False}]
 
 
+@pytest.mark.parametrize(
+    ("value", "simulated"),
+    [("1", True), ("0", False), ("", False), ("yes", False)],
+)
+def test_the_mode_is_read_once_at_start_and_a_mistyped_value_never_stops_the_server(monkeypatch, value, simulated):
+    names = []
+    monkeypatch.setenv("ROBOTIQ_GRIPPER_SIMULATED", value)
+    monkeypatch.setattr(FastMCP, "run", lambda self, **options: names.append(self.name))
+
+    main()
+
+    assert names == [build_mcp(service_of(MockGripperBackend()), simulated=simulated).name]
+
+
 def test_the_values_are_called_nominal_to_a_millimetre_or_two():
     assert "millimetre or two" in INSTRUCTIONS
 
@@ -360,6 +374,38 @@ def test_the_instructions_tell_the_caller_to_ask_before_activating_a_gripper():
     assert "gripper_activate" in INSTRUCTIONS
     assert "sweeps the fingers through their full range" in INSTRUCTIONS
     assert "ask before calling it" in INSTRUCTIONS
+
+
+def simulated_instructions():
+    async def run():
+        async with Client(build_mcp(service_of(MockGripperBackend()), simulated=True)) as client:
+            return client.instructions
+
+    return asyncio.run(run())
+
+
+def test_only_a_simulated_server_tells_the_caller_that_nothing_real_moves():
+    simulated = simulated_instructions()
+
+    assert simulated.startswith(INSTRUCTIONS)
+    assert f'backend="{SIMULATED_BACKEND}"' in simulated
+    assert "simulated" not in INSTRUCTIONS
+
+
+def test_the_instructions_of_both_servers_fit_the_limit_of_older_clients():
+    assert len(INSTRUCTIONS) <= 2048
+    assert len(simulated_instructions()) <= 2048
+
+
+def test_a_simulated_server_has_a_name_of_its_own():
+    assert mcp_of(MockGripperBackend()).name != build_mcp(service_of(MockGripperBackend()), simulated=True).name
+
+
+def test_the_listing_says_what_each_backend_means(tools):
+    description = " ".join(tools["gripper_list_grippers"].description.split())
+
+    assert f'"{REAL_BACKEND}"' in description
+    assert f'"{SIMULATED_BACKEND}"' in description
 
 
 def test_the_instructions_say_openings_assume_the_parallel_finger_mode():
@@ -609,7 +655,7 @@ def test_every_tool_name_the_texts_mention_is_a_tool_of_the_server(tools):
     sources = Path(__file__).parents[1].joinpath("robotiq_mcp").glob("*.py")
     mentioned = {name for source in sources for name in re.findall(r"gripper_[a-z_]+", source.read_text())}
 
-    assert mentioned - {"gripper_name", "gripper_fault", "gripper_mcp"} <= set(tools)
+    assert mentioned - {"gripper_name", "gripper_fault", "gripper_mcp", "gripper_mcp_simulated"} <= set(tools)
 
 
 def test_the_state_description_says_the_opening_is_null_until_the_gripper_is_activated(tools):

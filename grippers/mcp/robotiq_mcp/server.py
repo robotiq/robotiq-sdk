@@ -9,9 +9,10 @@ from fastmcp import FastMCP
 from pydantic import Field
 
 from robotiq_mcp import __version__
-from robotiq_mcp.connection import TESTED_MODELS, UNTESTED_MODELS, configure
-from robotiq_mcp.defaults import DEFAULT_EFFORT
+from robotiq_mcp.connection import TESTED_MODELS, UNTESTED_MODELS, configure, simulation_requested
+from robotiq_mcp.defaults import DEFAULT_EFFORT, REAL_BACKEND, SIMULATED_BACKEND
 from robotiq_mcp.discovery import discover_grippers
+from robotiq_mcp.errors import DiscoveryError
 from robotiq_mcp.models import (
     GripperActivationResult,
     GripperConfiguration,
@@ -69,6 +70,15 @@ INSTRUCTIONS = (
     "them are clear, tell them and ask before calling it."
 )
 
+SIMULATED_NOTE = (
+    " This server drives a simulated gripper: nothing real moves. Say the results are simulated, and skip the "
+    "warnings about the fingers and the question before gripper_activate; finger wording in details and "
+    "descriptions is written for a real gripper and does not describe this one. Only while results say "
+    f'backend="{SIMULATED_BACKEND}": any other value, such as "{REAL_BACKEND}", is real and every warning stands.'
+)
+SERVER_NAME = "robotiq_gripper_mcp"
+SIMULATED_SERVER_NAME = "robotiq_gripper_mcp_simulated"
+
 READ_ONLY = {
     "read_only_hint": True,
     "destructive_hint": False,
@@ -88,8 +98,12 @@ def describe(text: str) -> str:
     return cleandoc(text).strip()
 
 
-def build_mcp(service: GripperService) -> FastMCP:
-    mcp = FastMCP("robotiq_gripper_mcp", instructions=INSTRUCTIONS, version=__version__)
+def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
+    mcp = FastMCP(
+        SIMULATED_SERVER_NAME if simulated else SERVER_NAME,
+        instructions=INSTRUCTIONS + SIMULATED_NOTE if simulated else INSTRUCTIONS,
+        version=__version__,
+    )
     command_locks: dict[str, asyncio.Lock] = {}
 
     async def run_command[T](call: Callable[..., T], gripper_name: str, *arguments: Any) -> T:
@@ -101,13 +115,16 @@ def build_mcp(service: GripperService) -> FastMCP:
         name="gripper_list_grippers",
         annotations={**READ_ONLY, "open_world_hint": False, "title": "List grippers"},
         description=describe(
-            """
-            List the configured grippers. Call it before any other tool, and again when the model
-            or the fully-open width is needed.
+            f"""
+            List the configured grippers. Call it before any other tool, and again after any
+            reconnect or when the model or the fully-open width is needed.
 
             Returns each gripper's name, model, backend, fully-open width in millimetres and finger
-            speed range in mm/s. Use the returned name as the gripper_name argument of every other
-            tool. Does not contact the gripper.
+            speed range in mm/s. The backend is "{REAL_BACKEND}" for a real gripper and
+            "{SIMULATED_BACKEND}" for a simulation: then no real gripper is driven and nothing moves,
+            whether or not one is plugged in. Use the returned name as the gripper_name argument of
+            every other tool.
+            Does not contact the gripper.
             """
         ),
     )
@@ -287,8 +304,12 @@ def build_mcp(service: GripperService) -> FastMCP:
 
 def main() -> None:
     environment = dict(os.environ)
+    try:
+        simulated = simulation_requested(environment)
+    except DiscoveryError:
+        simulated = False
     service = GripperService(
         lambda: discover_grippers(environment),
         lambda model, port: configure(environment, model, port),
     )
-    build_mcp(service).run(transport="stdio", show_banner=False)
+    build_mcp(service, simulated).run(transport="stdio", show_banner=False)

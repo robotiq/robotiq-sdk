@@ -72,6 +72,8 @@ Claude asks again unless the variables are set.
   `gripper_activate` has run its calibration, which moves the fingers through their
   full range. The server's instructions tell Claude to say so and ask before calling
   it, unless the user has already said the fingers and what is near them are clear.
+  A server run with `ROBOTIQ_GRIPPER_SIMULATED=1` drops that question and the warnings
+  about the fingers from its instructions, since nothing real moves.
 - Opening, speed and effort are limited by the server whatever the model asks for:
   the opening to the model's range, the speed to the model's speed range (full
   speed when omitted), the effort to 0.0 to 1.0 (0.2 when omitted). Every clamp is
