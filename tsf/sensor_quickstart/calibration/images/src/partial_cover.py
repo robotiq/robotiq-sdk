@@ -101,27 +101,33 @@ Fr = 20
 cmap = plt.get_cmap("viridis")
 for K in (3, 4.5, 9, 12):
     r = std(K * u * Fr / (Fr + K) / (1 - u * Fr / (Fr + K))) / std(Fr) / u
-    a1.plot(u, r, color=cmap((np.log(K) - np.log(3)) / (np.log(12) - np.log(3))), lw=2, label=f"Count → N → standard, K = {K:g} N")
-a1.plot(u, np.ones_like(u), color="black", lw=2, ls="--", label="K = 6 N (gain only): exact")
+    a1.plot(u, r, color=cmap((np.log(K) - np.log(3)) / (np.log(12) - np.log(3))), lw=2, label=f"M3, taxel fitted K = {K:g} N")
+a1.plot(u, np.ones_like(u), color="black", lw=2, ls="--", label="M4 (K fixed at 6 N, one gain): exact")
 a1.set_xlim(0, 1); a1.set_ylim(0.6, 1.6)
 a1.set_xlabel("Share of the taxel covered")
-a1.set_ylabel("Share after calibration ÷ real share")
+a1.set_ylabel("Share after calibration (M3 or M4) ÷ real share")
 a1.set_title(f"Model, {Fr} N on the covered part", loc="left", fontsize=10)
 a1.legend(frameon=False, fontsize=8, loc="upper right")
 a1.grid(alpha=.25)
 
 sc = a2.scatter(P[:, 0], P[:, 1], s=10, c=np.log(P[:, 3]), cmap=cmap, vmin=np.log(3), vmax=np.log(12), lw=0, alpha=.8,
-                label="M3: count → N → standard (colour: K)")
-a2.scatter(P[:, 0], P[:, 2], s=10, color="black", marker="x", lw=.7, alpha=.5, label="M4: K fixed at 6 N, gain only")
-a2.plot([0, 1], [0, 1], color=GREY, lw=1, ls=":")
+                label="M3: count → N → standard (colour: fitted K)")
+# M4 is a gain, so every M4 point lies on the diagonal: draw it as a highlighted band
+lo, hi = P[:, 0].min(), P[:, 0].max()
+a2.plot([lo, hi], [lo, hi], color="black", lw=7, alpha=.18, solid_capstyle="round", zorder=4)
+a2.plot([lo, hi], [lo, hi], color="black", lw=1.6, zorder=5,
+        label="M4: K fixed at 6 N, one gain")
+a2.annotate("M4: every read\non the diagonal", xy=(0.44, 0.44), xytext=(0.56, 0.27), fontsize=8.5, fontweight="bold",
+            bbox=dict(fc="white", ec="none", pad=1),
+            arrowprops=dict(arrowstyle="-|>", color="black", lw=1.2), zorder=6)
 a2.set_xlim(0.2, 0.8); a2.set_ylim(0.2, 0.8)
 a2.set_xlabel("Share in raw counts (between ÷ on its line)")
-a2.set_ylabel("Share after calibration")
+a2.set_ylabel("Share after calibration (M3 or M4)")
 a2.set_title(f"Indenter halfway between two lines, {len(P)} taxel reads", loc="left", fontsize=10)
 a2.legend(frameon=False, fontsize=8, loc="upper left")
 a2.grid(alpha=.25)
 cb = fig.colorbar(sc, ax=a2, fraction=.05, pad=.02)
 cb.set_ticks(np.log([3, 4.5, 6, 9, 12]), labels=["3", "4.5", "6", "9", "12"])
-cb.set_label("K of the taxel (N)", fontsize=8.5)
+cb.set_label("Fitted K of the taxel (N), standard: 6 N", fontsize=8.5)
 fig.tight_layout(w_pad=2.5)
 save(fig, "partial-cover.png")

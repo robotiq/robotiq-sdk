@@ -29,8 +29,9 @@ The page has four tabs:
 
 1. **Setup**: the TSF and the gripper are detected (gripper slave ID 9).
    Activate the gripper, check the sensor name, choose the line indenter
-   (7 lines) or the full-pad socks (1 position) and the
-   [force profile](#force-profile) of your gripper, press
+   (7 lines) or the full-pad socks (1 position), the
+   [force profile](#force-profile) of your gripper and the
+   [fit method](#fit-method), press
    **Start collection**.
 2. **Collection**: place the indenter where the page shows, press **Start**.
    Each position runs the sweep rSP 0, 25, …, 250 at rFR 1, repeated 10 times
@@ -108,28 +109,56 @@ the profile selected when the page opens.
 | File | |
 | --- | --- |
 | `report.html` | Raw data report, one file, opens offline |
-| `tsf_calibration_<sensor>.csv` | Controller calibration, see below |
-| `tactile_calibration_<sensor>.inc` | The same table as a C++ `SensorCalibration` initialiser, see below |
+| `tsf_calibration_<sensor>_K6.csv` | Controller calibration, K fixed at 6 N (recommended), see below |
+| `tactile_calibration_<sensor>_K6.inc` | The same table as a C++ `SensorCalibration` initialiser, see below |
+| `tsf_calibration_<sensor>_free_k.csv`, `.inc` | The same with Cmax and K free per taxel (see [Fit method](#fit-method)) |
 | `points.csv`, `grips.csv` | Points and grips, written as the test runs |
+| `fits.csv` | Fit of every taxel, with its free-fit K (see [Fit method](#fit-method)) |
 | `raw/` | Every TSF frame (60 Hz) and gripper status of every grip |
 | `session.json` | Setup, serials, plan, timing, force profile |
 
-A stopped session names its calibration files `…_partial.csv` and
-`…_partial.inc`: the taxels of the positions not run use their pad's median
+A stopped session names its calibration files `…_partial_K6.csv`,
+`…_partial_free_k.csv` and so on: the taxels of the positions not run use their pad's median
 parameters, so they are not a full calibration.
 
 Left out of the fit: grips without contact, grips that started while the
 previous grip's counts were not back (after a time out), and, per taxel,
-points further than 4 robust standard deviations from a first fit
+points further than 4 robust standard deviations from a first free fit
+($C_{max}$ and $K$), whatever the fit method
 ([calibration.md](../calibration.md), section 2.8).
 
 To analyse a session again from its raw files:
 `static_signal_calibrator.py --rebuild data/calib_<sensor>_<date>`.
 
+## Fit method
+
+Every session writes two sets of calibration files, from the same points
+and the same outliers:
+
+- `tsf_calibration_<sensor>_K6.csv` and `.inc`: K fixed at the standard 6 N,
+  only Cmax fitted (M4 in [calibration.md](../calibration.md), section 2.11,
+  recommended). The conversion to the standard count of section 2.9 is then
+  one gain per taxel, 1200 / Cmax, which keeps the share of a taxel that a
+  contact covers.
+- `tsf_calibration_<sensor>_free_k.csv` and `.inc`: Cmax and K fitted (M3),
+  more precise when contacts always cover whole taxels.
+
+The report, `fits.csv` and the maps show the K = 6 N fit; `fits.csv` also
+holds each taxel's free-fit Cmax and K.
+
+The calibrator also checks the median of the free-fit K against the standard 6 N. A median outside 4.5 to 8 N means
+the sensor does not follow the standard shape well: with K fixed at 6 N its
+standard counts drift from the force the standard curve gives, mostly at low
+force. The report, the Results and Data tabs and the `.inc` header then show
+a warning. K can only be measured on points that reach 12 N per taxel, so the
+check needs the line test: a full-pad session shows "not checked".
+
 ## Calibration file
 
-`tsf_calibration_<sensor>.csv` holds the fitted response formula of each of
-the 56 taxels ([calibration.md](../calibration.md), section 2.1):
+`tsf_calibration_<sensor>_K6.csv` holds the fitted response formula of each of
+the 56 taxels ([calibration.md](../calibration.md), section 2.1), with K = 6
+in every row. `tsf_calibration_<sensor>_free_k.csv` has the same format, with
+each taxel's own K:
 
 $$c(F) = C_{max}\,\frac{F}{F + K}$$
 
@@ -140,10 +169,9 @@ taxel, pad 0 first:
 ```text
 # serial: TH100054
 pad,taxel,A,Cmax,K,f_min,f_max
-0,0,0.0000,957.4296,7.686988,4.1500,31.0500
-0,1,0.0000,984.0954,5.396198,4.1500,31.0500
+0,0,0.0000,887.1225,6.000000,4.1500,31.0500
+0,1,0.0000,1013.4357,6.000000,4.1500,31.0500
 ...
-1,27,0.0000,1425.9807,11.772955,4.1500,31.0500
 ```
 
 | Column | Meaning |
@@ -152,7 +180,7 @@ pad,taxel,A,Cmax,K,f_min,f_max
 | `taxel` | 0 to 27, = row × 4 + column (7 rows of 4 columns, the rows are the lines L0 to L6) |
 | `A` | Always 0. Kept for the controller, whose model has a contact term |
 | `Cmax` | Ceiling of the response, in counts: the highest count the taxel can give |
-| `K` | Force at which the response reaches half of Cmax, in N |
+| `K` | Force at which the response reaches half of Cmax, in N: 6 in the `_K6` file |
 | `f_min`, `f_max` | Lowest and highest force per taxel among the points used in the fit, in N: the range where the formula is measured. Outside it, the formula is extrapolated |
 
 A taxel with fewer than 6 points left after the fit gets the median Cmax,
@@ -161,15 +189,19 @@ The report and the Results tab list these taxels.
 
 To turn a count into a force, invert the formula:
 F = K · c / (Cmax − c). Section 2.9 of [calibration.md](../calibration.md)
-then maps the force to the standard count, the same for every taxel.
+then maps the force to the standard count, the same for every taxel. With
+K = 6 both steps together are the gain 1200 / Cmax, so the file format and
+the code that reads it do not change with the fit method.
 
-`tactile_calibration_<sensor>.inc` holds the same values, rounded, as a C++
+`tactile_calibration_<sensor>_K6.inc` holds the same values, rounded, as a C++
 initialiser to compile into the controller: the sensor name, then two pads of
 28 `{A, Cmax, K, f_min, f_max}` rows in the same order as the CSV. Its header
-comment gives the fingers of pad 0 and pad 1 and the session it comes from.
+comment gives the fingers of pad 0 and pad 1, the session it comes from,
+the fit method and the median free-fit K.
 
 ## Tests
 
 `python -m pytest calibration/static_signal_calibrator/tests` from
-`sensor_quickstart`: the fit, the extraction, the files, the session list of
-the Data tab, and whole sessions on the simulator.
+`sensor_quickstart`: the fit (both methods and the K check), the extraction,
+the files, the session list of the Data tab, and whole sessions on the
+simulator.

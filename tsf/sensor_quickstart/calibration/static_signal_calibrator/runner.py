@@ -286,6 +286,7 @@ class Runner:
             "force_profile": getattr(self.force_table, "name", None),
             "force_table": [[s, f] for s, f in self.force_table.rows],
             "clock_scale": self.clock.scale,
+            "fit_method": an.DEFAULT_FIT,
         }
 
     def _write_session(self, extra=None):
@@ -557,6 +558,7 @@ class Runner:
         self.files = write_outputs(self.out_dir, {**self._session_info(), **end}, self.records, self.results,
                                    self.force_of, {k: self.cfg[k] for k in an.DEFAULT_TIMING})
         self.fits = self.files.pop("_fits")
+        end["k_check"] = self.files["summary"]["k_check"]
         self._write_session(end)
         self.phase = phase
         done = sum(1 for r in self.records if not r.discarded)
@@ -568,45 +570,58 @@ class Runner:
         self._event("results", fits=self.fits, files=self.files)
 
 
+CALIB_SUFFIX = {"k6": "_K6", "free": "_free_k"}   # calibration file name of each fit
+
+
 def write_outputs(out_dir: Path, session: dict, records, results, force_of, timing) -> dict:
-    """Fit, then write the calibration files and the report. Returns the
-    file list for the page, plus the fits under "_fits"."""
+    """Fit, then write the calibration files and the report. Both fits are
+    always written: K fixed at 6 N under the _K6 names (recommended), Cmax
+    and K free under the _free_k names. The report, fits.csv and the page
+    show the K = 6 N fit. Returns the file list for the page, plus these fits
+    under "_fits"."""
     from report import write_report
     an.mark_early_starts(records, results)
     res = [results[r.index] for r in records if r.index in results and not r.discarded]
-    fits, outliers = an.fit_all(res)
+    by_method = {m: an.fit_all(res, m) for m in an.FIT_METHODS}   # same outliers: both use the free fit
+    fit_method = an.DEFAULT_FIT
+    fits, outliers = by_method[fit_method]
     full, filled = an.complete_fits(fits)
+    kc = an.k_check(fits)
     files = {}
     sensor = session["sensor"]
     an.write_grips_csv(out_dir / "grips.csv", records, results)
     an.write_points_csv(out_dir / "points.csv", res, outliers)
+    an.write_fits_csv(out_dir / "fits.csv", full)
     n_fit = sum(1 for pad in fits for f in pad if f)
     if all(all(f is not None for f in pad) for pad in full):
         # a stopped session did not run every position: its files are named
         # _partial so they are not taken for a full calibration
         partial = session.get("outcome") != "done"
-        suffix = "_partial" if partial else ""
-        csv_name = f"tsf_calibration_{sensor}{suffix}.csv"
-        an.write_calibration_csv(out_dir / csv_name, sensor, full)
-        inc_name = f"tactile_calibration_{an.slug(sensor)}{suffix}.inc"
         note = session.get("calibration_note") or (
             f"{'One-line' if session['socks'] == 'line' else 'Full-pad'} socks, "
             f"{session['started'][:10]}, gripper 2F-85 {session.get('gripper_serial') or ''}".rstrip())
         if partial:
             note = (f"PARTIAL: session stopped, {len(filled)} of {an.PADS * an.TAXELS} taxels "
                     f"use their pad's median parameters. {note}")
-        an.write_inc(out_dir / inc_name, sensor, session["fingers"], full, note)
-        files["calibration_csv"] = csv_name
-        files["calibration_inc"] = inc_name
+        for m in an.FIT_METHODS:
+            m_full = full if m == fit_method else an.complete_fits(by_method[m][0])[0]
+            suffix = ("_partial" if partial else "") + CALIB_SUFFIX[m]
+            csv_name = f"tsf_calibration_{sensor}{suffix}.csv"
+            inc_name = f"tactile_calibration_{an.slug(sensor)}{suffix}.inc"
+            an.write_calibration_csv(out_dir / csv_name, sensor, m_full)
+            an.write_inc(out_dir / inc_name, sensor, session["fingers"], m_full, note)
+            key = "calibration" + ("_free" if m == "free" else "")
+            files[key + "_csv"], files[key + "_inc"] = csv_name, inc_name
     data = an.report_data(session, res, full, filled, force_of, timing, outliers)
+    data["k_check"] = kc                    # from the fitted taxels only, not the filled ones
     write_report(out_dir / "report.html", data)
-    files.update({"report": "report.html", "points": "points.csv", "grips": "grips.csv",
+    files.update({"report": "report.html", "points": "points.csv", "fits": "fits.csv", "grips": "grips.csv",
                   "raw": "raw/", "session": "session.json"})
     files["summary"] = {"fitted": n_fit, "filled": [f"{p}/{t}" for p, t in filled],
                         "grips": sum(1 for r in res if r.ok), "recorded": len(res),
                         "flagged": sum(1 for r in res if r.flags),
                         "early": sum(1 for r in res if an.FLAG_EARLY in r.flags),
-                        "outliers": len(outliers)}
+                        "outliers": len(outliers), "fit_method": fit_method, "k_check": kc}
     files["_fits"] = [[f and {k: v for k, v in f.items()} for f in pad] for pad in full]
     return files
 
@@ -633,6 +648,8 @@ def rebuild(out_dir: Path, force_of=None):
         rec.tsf_t, rec.tsf_c, rec.grip = [], [], []
     files = write_outputs(out_dir, session, records, results, force_of, timing)
     files.pop("_fits")
+    session["fit_method"], session["k_check"] = an.DEFAULT_FIT, files["summary"]["k_check"]
+    (out_dir / "session.json").write_text(json.dumps(session, indent=2))
     return files
 
 

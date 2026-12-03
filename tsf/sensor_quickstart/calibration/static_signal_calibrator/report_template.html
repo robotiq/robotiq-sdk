@@ -109,7 +109,7 @@ code { font-family: var(--f-mono); font-size: .92em; }
       <div class="chart"><canvas id="cf"></canvas></div>
       <div class="legend" id="cfLeg"></div>
       <div class="tbl"><table>
-        <thead><tr><th class="n">Cmax</th><th class="n">K (N)</th><th class="n">f_min (N)</th><th class="n">f_max (N)</th><th class="n">rms (counts)</th><th class="n">Points</th></tr></thead>
+        <thead><tr><th class="n">Cmax</th><th class="n">K (N)</th><th class="n">Free-fit K (N)</th><th class="n">f_min (N)</th><th class="n">f_max (N)</th><th class="n">rms (counts)</th><th class="n">Points</th></tr></thead>
         <tbody id="fitRow"></tbody>
       </table></div>
 
@@ -156,6 +156,7 @@ code { font-family: var(--f-mono); font-size: .92em; }
 const D = /*__REPORT_DATA__*/null;
 const $ = id => document.getElementById(id), css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const model = (f, F) => F <= 0 ? 0 : f.Cmax * F / (F + f.K);
+const FIT_NAME = { k6: "K fixed at 6 N (one gain per taxel)", free: "Cmax and K free" };
 const S = { pad: 0, t: 0, cell: "force" };
 const ses = D.session, tm = D.timing, speeds = D.force_table.map(r => r[0]);
 const fOf = s => { const r = D.force_table.find(x => x[0] === s); return r ? r[1] : NaN; };
@@ -203,7 +204,8 @@ function header() {
     <div>Sensor<b>${name}</b>${ses.fingers.map(f => f || "?").join(" · ")}</div>
     <div>Gripper<b>2F-85 ${ses.gripper_serial || ""}</b>slave ID ${ses.gripper_id} · rFR ${ses.force}</div>
     <div>Collected<b>${(ses.started || "").replace("T", " ")}</b>${dur != null ? dur + " min · " : ""}${D.grips.used} grips used of ${D.grips.total}</div>
-    <div>Firmware<b>${ses.firmware || "?"}</b>TSF on ${ses.tsf_port || "?"}, gripper on ${ses.gripper_port || "?"}</div>`;
+    <div>Firmware<b>${ses.firmware || "?"}</b>TSF on ${ses.tsf_port || "?"}, gripper on ${ses.gripper_port || "?"}</div>
+    <div>Fit<b>${FIT_NAME[D.fit_method] || "?"}</b>${D.k_check && D.k_check.median != null ? `median free-fit K ${D.k_check.median.toFixed(1)} N` : "K not checked"}</div>`;
   const filled = [];
   D.taxels.forEach((pad, p) => pad.forEach((tx, t) => { if (tx.filled) filled.push(`${p}/${t}`); }));
   const msgs = [];
@@ -212,11 +214,13 @@ function header() {
   if (D.grips.early) msgs.push(`${D.grips.early} grip(s) left out of the fit: they started while the previous grip's counts were not back, so they read low.`);
   if (D.grips.outliers) msgs.push(`${D.grips.outliers} point(s) left out of the fit as outliers (hollow red rings on the taxel charts).`);
   if (ses.outcome === "stopped") msgs.push("The collection was stopped before the end of the plan.");
+  if (D.k_check && D.k_check.ok === false) msgs.push(D.k_check.text + " See calibration.md 2.11.2.");
   if (msgs.length) { $("warn").hidden = false; $("warn").innerHTML = msgs.join("<br>"); }
   $("envCap0").textContent = `Finger 0 · ${ses.fingers[0] || ""}`; $("envCap1").textContent = `Finger 1 · ${ses.fingers[1] || ""}`;
   $("notes").innerHTML = `
     <li>Force per taxel = grip force ÷ ${nLoaded} loaded taxels on the pad. Grip force from the speed → force table: ${D.force_table.map(r => `${r[0]} → ${r[1].toFixed(1)} N`).join(", ")}.</li>
-    <li>Fit by least squares on every point of the taxel, Cmax ≥ 0, 0.01 ≤ K ≤ 10 000 N. Same values as the calibration .csv and .inc files.</li>
+    <li>${D.fit_method === "free" ? "Fit by least squares on every point of the taxel, Cmax ≥ 0, 0.01 ≤ K ≤ 10 000 N." : `Fit by least squares with K fixed at the standard ${D.std ? D.std.K : 6} N, Cmax only: the standard count is then one gain per taxel, ${D.std ? D.std.Cmax : 1200} / Cmax, which keeps the share of a taxel that a contact covers (calibration.md 2.11).`} Same values as the calibration .csv and .inc files.</li>
+    <li>Free-fit K: K of the same points fitted with Cmax and K both free. ${D.k_check ? D.k_check.text : ""}</li>
     <li>After opening, each grip waits at least ${tm.wait_min_s ?? 2} s, then until every loaded taxel is back within 30 counts of its baseline and falling less than 15 counts/s, at most ${tm.wait_max_s ?? 5} s.</li>
     <li>Left out of the fit: grips without contact, and grips that started while the previous grip's counts were not back. Then, per taxel, points further than 4 robust standard deviations from a first fit; the taxel is fitted again without them. All are listed in <code>grips.csv</code> and <code>points.csv</code>.</li>
     <li>Rebuild this report from the raw files with <code>static_signal_calibrator.py --rebuild &lt;folder&gt;</code>.</li>`;
@@ -262,7 +266,7 @@ function drawTaxel() {
     if (p[3]) { ctx.strokeStyle = "#d2463c"; ctx.lineWidth = 1.6; ctx.stroke(); }
     else { ctx.fillStyle = shade(css("--load"), p[2]); ctx.strokeStyle = css("--panel"); ctx.lineWidth = 1; ctx.fill(); ctx.stroke(); } }
   $("cfLeg").innerHTML = `<span><i class="dot" style="background:${shade(css("--load"), 0)}"></i><i class="dot" style="background:${shade(css("--load"), 255)}"></i>Grips, light = rSP ${speeds[0]}, dark = rSP ${speeds[speeds.length - 1]}</span><span><i style="background:var(--fit)"></i>Fitted formula</span><span><i class="band" style="background:var(--grid)"></i>Below f_min, extrapolated</span>` + (tx.points.some(p => p[3]) ? `<span><i class="dot" style="background:transparent;border:1.6px solid #d2463c"></i>Outlier, left out of the fit</span>` : "");
-  $("fitRow").innerHTML = f ? `<tr><td class="n">${fmt(f.Cmax)}</td><td class="n">${fmt(f.K, 3)}</td><td class="n">${fmt(f.f_min, 2)}</td><td class="n">${fmt(f.f_max, 2)}</td><td class="n">${fmt(f.rms)}</td><td class="n">${tx.points.length}${f.n_out ? ` (${f.n_out} left out)` : ""}</td></tr>` : `<tr><td colspan="6">No fit</td></tr>`;
+  $("fitRow").innerHTML = f ? `<tr><td class="n">${fmt(f.Cmax)}</td><td class="n">${fmt(f.K, 3)}</td><td class="n">${f.K_free == null ? "–" : fmt(f.K_free, 2)}</td><td class="n">${fmt(f.f_min, 2)}</td><td class="n">${fmt(f.f_max, 2)}</td><td class="n">${fmt(f.rms)}</td><td class="n">${tx.points.length}${f.n_out ? ` (${f.n_out} left out)` : ""}</td></tr>` : `<tr><td colspan="7">No fit</td></tr>`;
 
   ({ ctx, w, h } = fitCanvas($("ct"))); b = { L: 56, T: 10, W: w - 70, H: h - 50 };
   let ymax = 0; for (const s in tx.speeds) for (const v of tx.speeds[s].curve) ymax = Math.max(ymax, v);

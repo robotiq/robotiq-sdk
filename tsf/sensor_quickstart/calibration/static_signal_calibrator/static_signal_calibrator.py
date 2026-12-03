@@ -203,7 +203,9 @@ def list_sessions(out_root):
             s = json.loads((d / "session.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             s = {}
-        calib = sorted(d.glob("tsf_calibration_*.csv"))
+        # both fits are written (_K6 and _free_k): the tab shows K = 6 N (older
+        # sessions have a single file without suffix)
+        calib = sorted(p for p in d.glob("tsf_calibration_*.csv") if not p.stem.endswith("_free_k"))
         out.append({
             "name": d.name,
             "sensor": str(s.get("sensor", "")).strip("\x00"),
@@ -214,6 +216,9 @@ def list_sessions(out_root):
             "grips": s.get("grips_done"),
             "outcome": s.get("outcome", ""),
             "calibration": calib[0].name if calib else None,
+            "fits": "fits.csv" if (d / "fits.csv").is_file() else None,
+            "fit_method": s.get("fit_method"),
+            "k_check": s.get("k_check"),
             "report": "report.html" if (d / "report.html").is_file() else None,
             "mtime": points.stat().st_mtime,
         })

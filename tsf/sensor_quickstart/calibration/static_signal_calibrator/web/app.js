@@ -371,14 +371,18 @@ function renderResults() {
     + `<span>Grips used <b>${sum.grips}</b> of ${sum.recorded ?? sum.grips}</span>`
     + (sum.early ? `<span class="warn">Started before the baseline settled <b>${sum.early}</b> (left out)</span>` : "")
     + (sum.outliers ? `<span>Outlier points left out <b>${sum.outliers}</b></span>` : "")
-    + `<span>Flagged <b>${sum.flagged}</b></span>`;
+    + `<span>Flagged <b>${sum.flagged}</b></span>`
+    + (sum.fit_method ? `<span>Fit <b>${sum.fit_method === "k6" ? "K fixed at 6 N" : "Cmax and K free"}</b></span>` : "")
+    + kSpan(sum.k_check);
   const fl = S.fits.flat().filter(Boolean), rms = fl.map(f => f.rms).filter(v => v != null).sort((a, b) => a - b);
   if (rms.length) $("kpis").innerHTML += `<span>rms median <b>${rms[rms.length >> 1].toFixed(0)}</b> counts</span>`;
   const fingers = st.cfg ? st.cfg.fingers : ["", ""];
   $("envT0").textContent = `Finger 0 · ${fingers[0] || ""}`; $("envT1").textContent = `Finger 1 · ${fingers[1] || ""}`;
   const desc = {
     report: "Raw data report: pad map, count vs force per taxel with its fit, load and unload per speed, envelopes, residual map",
-    calibration_csv: "Controller calibration, read by loadSensorCalibration()", calibration_inc: "Same table as a SensorCalibration C++ initialiser",
+    calibration_csv: "Controller calibration, K fixed at 6 N (recommended), read by loadSensorCalibration()", calibration_inc: "Same table as a SensorCalibration C++ initialiser",
+    calibration_free_csv: "Controller calibration, Cmax and K free per taxel", calibration_free_inc: "Same table as a SensorCalibration C++ initialiser",
+    fits: "Fit of every taxel, with its free-fit K",
     points: "Extracted count-to-force points, one row per taxel and grip", grips: "One row per grip: times, contact, flags",
     raw: "Every TSF frame and gripper status of every grip", session: "Setup, serials, plan, timing",
   };
@@ -422,8 +426,16 @@ function drawMaps() {
   for (const pad of [0, 1]) $("map" + pad).innerHTML = S.fits[pad].map((f, t) => {
     if (!f) return `<div style="background:#333">T${t}<b>–</b></div>`;
     const v = f[key], u = v == null || hi === lo ? 0 : (v - lo) / (hi - lo);
-    return `<div class="${f.filled ? "filled" : ""}" style="background:hsl(${210 - u * 170} 65% ${62 + u * 6}%)" title="Taxel ${t}: Cmax ${f.Cmax.toFixed(0)}, K ${f.K.toFixed(2)} N, rms ${f.rms == null ? "–" : f.rms.toFixed(1)}${f.filled ? " · no fit, pad median" : ""}">T${t}<b>${v == null ? "–" : key === "K" ? v.toFixed(1) : Math.round(v)}</b></div>`;
+    return `<div class="${f.filled ? "filled" : ""}" style="background:hsl(${210 - u * 170} 65% ${62 + u * 6}%)" title="Taxel ${t}: Cmax ${f.Cmax.toFixed(0)}, K ${f.K.toFixed(2)} N${f.K_free == null ? "" : `, free-fit K ${f.K_free.toFixed(2)} N`}, rms ${f.rms == null ? "–" : f.rms.toFixed(1)}${f.filled ? " · no fit, pad median" : ""}">T${t}<b>${v == null ? "–" : key.startsWith("K") ? v.toFixed(1) : Math.round(v)}</b></div>`;
   }).join("");
+}
+
+/* The median free-fit K of a session, flagged when it is far from the
+   standard 6 N (analysis.k_check). */
+function kSpan(kc) {
+  if (!kc) return "";
+  if (kc.median == null) return `<span title="${kc.text}">Free-fit K <b>not checked</b> (forces too low)</span>`;
+  return `<span${kc.ok ? "" : ' class="warn"'} title="${kc.text}">Median free-fit K <b>${kc.median.toFixed(1)} N</b>${kc.ok ? "" : ` · far from 6 N`}</span>`;
 }
 
 /* --------------------------------------------------------------- data --- */
@@ -457,11 +469,21 @@ async function loadSession(name, fresh = true) {
       grip: +r.grip, position: r.position, speed: +r.speed, pad: +r.pad, taxel: +r.taxel, F: +r.force_per_taxel_N, c: +r.count, out: r.outlier === "1" }));
   } catch (e) { D.pts = []; }
   D.fits = null;
+  if (s.fits) {
+    try {
+      const fits = [Array(28).fill(null), Array(28).fill(null)];
+      for (const r of parseCsv(await (await fetch(base + "fits.csv", { cache: "no-store" })).text()))
+        if (r.Cmax !== "") fits[+r.pad][+r.taxel] = { Cmax: +r.Cmax, K: +r.K, K_free: r.K_free === "" ? null : +r.K_free, f_min: 0, f_max: 0 };
+      D.fits = fits;
+    } catch (e) { D.fits = null; }
+  }
   if (s.calibration) {
     try {
       const fits = [Array(28).fill(null), Array(28).fill(null)];
-      for (const r of parseCsv(await (await fetch(base + encodeURIComponent(s.calibration), { cache: "no-store" })).text()))
-        fits[+r.pad][+r.taxel] = { Cmax: +r.Cmax, K: +r.K, f_min: +r.f_min, f_max: +r.f_max };
+      for (const r of parseCsv(await (await fetch(base + encodeURIComponent(s.calibration), { cache: "no-store" })).text())) {
+        const old = D.fits && D.fits[+r.pad][+r.taxel];
+        fits[+r.pad][+r.taxel] = { Cmax: +r.Cmax, K: +r.K, K_free: old ? old.K_free : null, f_min: +r.f_min, f_max: +r.f_max };
+      }
       D.fits = fits;
     } catch (e) { D.fits = null; }
   }
@@ -478,7 +500,9 @@ async function loadSession(name, fresh = true) {
   $("dKpis").innerHTML = `<span>Sensor <b>${s.sensor || "–"}</b></span><span>Fingers <b>${(s.fingers || []).map(f => f || "?").join(", ")}</b></span>`
     + `<span>Started <b>${(s.started || "–").replace("T", " ")}</b></span><span>Socks <b>${socksName(s.socks)}</b></span>`
     + `<span>Grips used <b>${grips}</b></span><span>Points <b>${D.pts.length}</b></span><span>Left out <b>${nOut}</b></span>`
-    + `<span${D.fits ? "" : ' class="warn"'}>Taxels fitted <b>${D.fits ? fitted + " / 56" : "no calibration file"}</b></span>`;
+    + `<span${D.fits ? "" : ' class="warn"'}>Taxels fitted <b>${D.fits ? fitted + " / 56" : "no calibration file"}</b></span>`
+    + (s.fit_method ? `<span>Fit <b>${s.fit_method === "k6" ? "K fixed at 6 N" : "Cmax and K free"}</b></span>` : "")
+    + kSpan(s.k_check);
   $("dT0").textContent = `Finger 0 · ${(s.fingers || [])[0] || ""}`; $("dT1").textContent = `Finger 1 · ${(s.fingers || [])[1] || ""}`;
   $("dBody").hidden = false;
   renderData();
@@ -533,7 +557,7 @@ function drawDataMaps() {
       const f = D.fits && D.fits[pad][t], v = val(pad, t), u = v == null || hi === lo ? 0 : Math.min(1, Math.max(0, (v - lo) / (hi - lo)));
       const cls = [f && f.filled ? "filled" : "", D.sel.pad === pad && D.sel.taxel === t ? "sel" : ""].join(" ").trim();
       const bg = v == null ? "#333" : key === "out" ? (v ? `hsl(4 75% ${78 - u * 22}%)` : "hsl(220 15% 70%)") : `hsl(${210 - u * 170} 65% ${62 + u * 6}%)`;
-      const txt = v == null ? "–" : key === "K" ? (v >= 100 ? short(v) : v.toFixed(1)) : short(v);
+      const txt = v == null ? "–" : key.startsWith("K") ? (v >= 100 ? short(v) : v.toFixed(1)) : short(v);
       return `<div class="${cls}" data-t="${t}" style="background:${bg}" title="Finger ${pad}, taxel ${t}">T${t}<b>${txt}</b></div>`;
     }).join("");
     el.querySelectorAll("div[data-t]").forEach(d => d.onclick = () => { D.sel = { pad, taxel: +d.dataset.t }; drawDataMaps(); drawDataTaxel(); });
@@ -556,7 +580,7 @@ function drawDataTaxel() {
   const rms = f && kept.length ? Math.sqrt(kept.reduce((a, p) => a + (p.c - model(f, p.F)) ** 2, 0) / kept.length) : null;
   $("dTaxT").textContent = `Finger ${pad}, taxel ${taxel} (row ${taxel >> 2}, column ${taxel & 3})`;
   $("dTaxP").textContent = !f ? "no fit" : f.filled ? "no points: pad median used"
-    : `Cmax ${f.Cmax.toFixed(0)} · K ${f.K.toFixed(2)} N · rms ${rms == null ? "–" : rms.toFixed(0)} · ${kept.length} kept, ${out.length} left out`;
+    : `Cmax ${f.Cmax.toFixed(0)} · K ${f.K.toFixed(2)} N${f.K_free == null ? "" : ` (free fit ${f.K_free.toFixed(2)} N)`} · rms ${rms == null ? "–" : rms.toFixed(0)} · ${kept.length} kept, ${out.length} left out`;
 }
 $("dSession").onchange = e => loadSession(e.target.value);
 $("dRefresh").onclick = () => loadSessions();

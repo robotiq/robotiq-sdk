@@ -67,6 +67,65 @@ def test_fit_recovers_parameters(Cmax, K, divisor):
 
 def test_fit_needs_enough_points():
     assert an.fit_taxel([1, 2, 3], [10, 20, 30]) is None
+    assert an.fit_taxel([1, 2, 3], [10, 20, 30], K=6) is None
+
+
+def test_fit_with_k_fixed():
+    F = np.repeat([FORCE(s) / 4 for s in an.SPEEDS], 10)
+    y = an.model(1000, 6.0, F) * (1 + np.random.default_rng(2).normal(0, .01, len(F)))
+    f = an.fit_taxel(F, y, K=6)
+    assert f["K"] == 6.0 and f["Cmax"] == pytest.approx(1000, rel=.01)
+
+
+def _points_results(F, y, pad=0, taxel=5):
+    res = []
+    for i, (f, c) in enumerate(zip(F, y)):
+        r = _result(i, [])
+        r.points = [{"pad": pad, "taxel": taxel, "F": float(f), "c": float(c)}]
+        res.append(r)
+    return res
+
+
+def test_fit_all_k6_is_the_default_and_keeps_the_free_k():
+    F = np.repeat([FORCE(s) / 4 for s in an.SPEEDS], 10)
+    y = an.model(1100, 9.0, F) + np.random.default_rng(4).normal(0, 4, len(F))
+    res = _points_results(F, y)
+    f = an.fit_all(res)[0][0][5]
+    assert f["method"] == "k6" and f["K"] == an.STD_K
+    assert f["K_free"] == pytest.approx(9.0, rel=.1) and f["Cmax_free"] == pytest.approx(1100, rel=.05)
+    g = an.fit_all(res, "free")[0][0][5]
+    assert g["method"] == "free" and g["K"] == g["K_free"] == pytest.approx(9.0, rel=.1)
+    with pytest.raises(ValueError):
+        an.fit_all(res, "m5")
+
+
+def _fits_with_k_free(k_free):
+    return [[{"Cmax": 1000.0, "K": 6.0, "K_free": k_free + .01 * t, "f_min": 3.75, "f_max": 34.4, "rms": 5.0,
+              "n": 110, "method": "k6"} for t in range(28)] for _ in range(2)]
+
+
+def test_k_check_flags_a_median_far_from_6():
+    near, far = an.k_check(_fits_with_k_free(5.7)), an.k_check(_fits_with_k_free(9.5))
+    assert near["ok"] and near["median"] == pytest.approx(5.835, abs=.01)
+    assert not far["ok"] and "outside 4.5 to 8 N" in far["text"]
+    assert an.k_check([[None] * 28, [None] * 28]) is None
+    low = _fits_with_k_free(9.5)
+    for pad in low:
+        for f in pad:
+            f["f_max"] = 4.4                            # full-pad socks: K cannot be measured
+    kc = an.k_check(low)
+    assert kc["ok"] is None and kc["median"] is None and "not checked" in kc["text"]
+
+
+def test_inc_says_the_fit_method_and_warns_on_k(tmp_path):
+    an.write_inc(tmp_path / "a.inc", "TSF140-X", ["A", "B"], _fits_with_k_free(5.7), "note")
+    a = (tmp_path / "a.inc").read_text()
+    assert "K fixed at 6 N" in a and "Median free-fit K" in a and "WARNING" not in a
+    an.write_inc(tmp_path / "b.inc", "TSF140-X", ["A", "B"], _fits_with_k_free(9.5), "note")
+    assert "// WARNING: Median free-fit K" in (tmp_path / "b.inc").read_text()
+    an.write_fits_csv(tmp_path / "fits.csv", _fits_with_k_free(9.5))
+    rows = list(csv.DictReader(open(tmp_path / "fits.csv")))
+    assert len(rows) == 56 and rows[0]["method"] == "k6" and float(rows[0]["K_free"]) == pytest.approx(9.5)
 
 
 def _synthetic_grip(position=2, speed=125, level=800.0):
@@ -166,15 +225,25 @@ def test_outlier_points_are_left_out():
     F = np.repeat([FORCE(s) / 4 for s in an.SPEEDS], 10)
     y = an.model(1100, 8.0, F) + np.random.default_rng(3).normal(0, 6, len(F))
     y[17] -= 300                                       # one bad point
-    res = []
-    for i, (f, c) in enumerate(zip(F, y)):
-        r = _result(i, [])
-        r.points = [{"pad": 0, "taxel": 5, "F": float(f), "c": float(c)}]
-        res.append(r)
-    fits, outliers = an.fit_all(res)
+    fits, outliers = an.fit_all(_points_results(F, y), "free")
     f = fits[0][5]
     assert outliers == {(17, 0, 5)} and f["n_out"] == 1 and f["n"] == len(F) - 1
     assert f["Cmax"] == pytest.approx(1100, rel=.03) and f["rms"] < 10
+
+
+def test_outliers_come_from_the_free_fit_whatever_the_method():
+    # a taxel far from the standard K: a K = 6 N first fit would leave its
+    # low-force points out for the shape error, not for being bad grips
+    F = np.repeat([FORCE(s) / 4 for s in an.SPEEDS], 10)
+    y = an.model(1300, 11.0, F) + np.random.default_rng(5).normal(0, 5, len(F))
+    y[17] -= 300
+    res = _points_results(F, y)
+    free_fits, free_out = an.fit_all(res, "free")
+    k6_fits, k6_out = an.fit_all(res, "k6")
+    assert free_out == k6_out == {(17, 0, 5)}
+    f = k6_fits[0][5]
+    assert f["K"] == an.STD_K and f["n_out"] == 1 and f["n"] == len(F) - 1
+    assert f["K_free"] == pytest.approx(free_fits[0][5]["K"]) == pytest.approx(11.0, rel=.1)
 
 
 def _run_session(tmp_path, socks, repeats, scale=60.0, slow_taxel=None, profiles_dir=None, **cfg):
@@ -220,21 +289,44 @@ def test_full_pad_session_on_the_simulator(tmp_path):
     assert runner.files["summary"]["fitted"] == 56
     cal = (out / runner.files["calibration_csv"]).read_text().splitlines()
     assert len(cal) == 58
+    # both fits are always written: K = 6 N under _K6, free K under _free_k
+    assert runner.files["calibration_csv"] == "tsf_calibration_TSF140-SIM01_K6.csv"
+    assert runner.files["calibration_inc"] == "tactile_calibration_tsf140_sim01_K6.inc"
+    assert runner.files["calibration_free_csv"] == "tsf_calibration_TSF140-SIM01_free_k.csv"
+    assert runner.files["calibration_free_inc"] == "tactile_calibration_tsf140_sim01_free_k.inc"
+    k6 = list(csv.DictReader(l for l in open(out / runner.files["calibration_csv"]) if not l.startswith("#")))
+    free = list(csv.DictReader(l for l in open(out / runner.files["calibration_free_csv"]) if not l.startswith("#")))
+    assert len(free) == 56 and all(float(r["K"]) == an.STD_K for r in k6)
+    assert any(float(r["K"]) != an.STD_K for r in free)
+    assert "Fit: K fixed at 6 N" in (out / runner.files["calibration_inc"]).read_text()
+    assert "Fit: K fixed at 6 N" not in (out / runner.files["calibration_free_inc"]).read_text()
     html = (out / "report.html").read_text(encoding="utf-8")
     assert "/*__REPORT_DATA__*/" not in html and '"taxels"' in html
     session = json.loads((out / "session.json").read_text())
     assert session["outcome"] == "done" and session["grips_done"] == 11
+    # full-pad forces stay below what K needs: not checked
+    assert session["fit_method"] == "k6" and session["k_check"]["ok"] is None
+    assert runner.files["fits"] == "fits.csv" and len(list(csv.DictReader(open(out / "fits.csv")))) == 56
+    assert all(f["K"] == an.STD_K for pad in runner.fits for f in pad)
     # every taxel's fit is close to the simulated sensor's own parameters, over the measured range
     F = np.linspace(4, 5, 5)
-    for pad in range(2):
-        for t in range(28):
-            f, p = runner.fits[pad][t], runner.tsf.params[pad][t]
-            fitted = an.model(f["Cmax"], f["K"], F)
-            true = an.model(p["Cmax"], p["K"], F)
-            assert np.all(np.abs(fitted - true) < .12 * true + 25)
+
+    def close(fits):
+        for pad in range(2):
+            for t in range(28):
+                f, p = fits[pad][t], runner.tsf.params[pad][t]
+                fitted = an.model(f["Cmax"], f["K"], F)
+                true = an.model(p["Cmax"], p["K"], F)
+                assert np.all(np.abs(fitted - true) < .12 * true + 25)
+    close(runner.fits)
     # the session can be analysed again from the raw files alone
     files = rebuild(out)
-    assert files["summary"]["fitted"] == 56
+    assert files["summary"]["fitted"] == 56 and files["summary"]["fit_method"] == "k6"
+    assert files["calibration_csv"] == "tsf_calibration_TSF140-SIM01_K6.csv"
+    free = [[None] * 28, [None] * 28]
+    for r in csv.DictReader(open(out / "fits.csv")):
+        free[int(r["pad"])][int(r["taxel"])] = {"Cmax": float(r["Cmax_free"]), "K": float(r["K_free"])}
+    close(free)
 
 
 def test_slow_taxel_times_out_and_the_next_grip_is_left_out(tmp_path):
@@ -284,9 +376,11 @@ def test_line_session_redo_and_stop(tmp_path):
     # line 0 only: its 4 taxels per pad are fitted, the others have no points
     assert runner.files["summary"]["fitted"] == 8
     # completed with pad medians, and named so it is not taken for a full calibration
-    assert runner.files["calibration_csv"] == "tsf_calibration_SIM_partial.csv"
-    assert runner.files["calibration_inc"] == "tactile_calibration_sim_partial.inc"
+    assert runner.files["calibration_csv"] == "tsf_calibration_SIM_partial_K6.csv"
+    assert runner.files["calibration_inc"] == "tactile_calibration_sim_partial_K6.inc"
     assert "PARTIAL: session stopped, 48 of 56" in (runner.out_dir / runner.files["calibration_inc"]).read_text()
+    assert runner.files["calibration_free_csv"] == "tsf_calibration_SIM_partial_free_k.csv"
+    assert "PARTIAL: session stopped" in (runner.out_dir / runner.files["calibration_free_inc"]).read_text()
     assert len(runner.files["summary"]["filled"]) == 48
 
 
@@ -322,12 +416,13 @@ def test_list_sessions_for_the_data_tab(tmp_path):
         d.mkdir()
         (d / "points.csv").write_text("grip,position,rep,speed,pad,taxel,force_per_taxel_N,count,outlier\n")
         (d / "session.json").write_text(json.dumps({"sensor": "TH1\u0000", "started": started, "socks": "line"}))
-    (new / "tsf_calibration_TH1.csv").write_text("pad,taxel,A,Cmax,K,f_min,f_max\n")
+    (new / "tsf_calibration_TH1_free_k.csv").write_text("pad,taxel,A,Cmax,K,f_min,f_max\n")  # not listed
+    (new / "tsf_calibration_TH1_K6.csv").write_text("pad,taxel,A,Cmax,K,f_min,f_max\n")
     (new / "report.html").write_text("")
     empty.mkdir()                                   # no points.csv: not listed
     s = list_sessions(tmp_path)
     assert [x["name"] for x in s] == ["calib_a_2", "calib_a_1"]     # newest first
-    assert s[0]["sensor"] == "TH1" and s[0]["calibration"] == "tsf_calibration_TH1.csv" and s[0]["report"] == "report.html"
+    assert s[0]["sensor"] == "TH1" and s[0]["calibration"] == "tsf_calibration_TH1_K6.csv" and s[0]["report"] == "report.html"
     assert s[1]["calibration"] is None and s[1]["report"] is None
 
 

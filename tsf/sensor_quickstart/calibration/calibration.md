@@ -87,7 +87,7 @@ Where:
 | $F$ | Force on the taxel, in N |
 | $c(F)$ | Taxel reading minus its at-rest baseline, in counts |
 | $C_{max}$ | Ceiling of the response, in counts (fitted per taxel): the highest reading the taxel can give |
-| $K$ | Half-force, in N (fitted per taxel); a small $K$ rises fast and saturates early |
+| $K$ | Half-force, in N (fitted per taxel); a small $K$ rises fast and saturates early. Roughly 6 N, observed on one sensor only: to be confirmed on others |
 
 Example of the loading model fitted on one taxel:
 
@@ -105,20 +105,23 @@ $$
 c_u(F) = C_p\,\frac{h(F; K_u)}{h(F_p; K_u)}, \qquad h(F; K) = \frac{F}{F + K}
 $$
 
+Where:
+
+| Symbol | Meaning |
+| --- | --- |
+| $F$ | Force on the taxel while it decreases, in N |
+| $c_u(F)$ | Taxel reading minus its at-rest baseline while the force decreases, in counts |
+| $F_p$ | Peak force, where unloading starts, in N |
+| $C_p$ | Count at the peak force, in counts |
+| $K_u$ | Half-force of the unloading curve, in N (fitted per taxel); smaller than the loading $K$. Roughly 2 N, observed on one sensor only: to be confirmed on others |
+| $h(F; K)$ | Shape of the hyperbola with half-force $K$, from 0 to 1 |
+
 The same taxel as in section 2.1.1, with its unloading and the fitted
 unloading model:
 
 <p align="center">
   <img src="images/hysteresis-unloading-fit.png" width="560" alt="Measured loading and unloading of one taxel with its fitted loading hyperbola and unloading model anchored at the peak">
 </p>
-
-> [!WARNING]
-> The half-forces were observed on one sensor only: $K$ ≈ 6 N while loading
-> (median of the taxels, line test, loaded fast by the gripper) and $K_u$ ≈ 2 N
-> while unloading (median of one pad, force gauge test, loaded slowly; $K$ was
-> about 8 N on that test). Whether other sensors share these values is still to
-> be confirmed. $K$ depends mostly on the dielectric, so a different dielectric
-> or taxel layout needs new values.
 
 #### 2.1.3 Limits of the models
 
@@ -402,8 +405,11 @@ socks.
 
 The [TSF static signal calibrator](static_signal_calibrator/) runs both plans
 for you from a web page. It drives the gripper, records each grip with the timing of
-section 2.4, fits each taxel as in section 2.8, and writes a report and the
-calibration files. Its **Data** tab shows the points and fits of every saved
+section 2.4, fits each taxel, and writes a report and two sets of
+calibration files: one with the recommended method, $K$ fixed at 6 N
+([section 2.11.2](#2112-fix-k-at-6-n-one-gain-per-taxel-recommended)), one
+with $C_{max}$ and $K$ free. It warns when the sensor's median
+$K$ is far from 6 N. Its **Data** tab shows the points and fits of every saved
 session. See its [README](static_signal_calibrator/README.md) to run it.
 
 ### 2.8 Fit the response curve to each taxel using the calibration points
@@ -416,7 +422,9 @@ Each grip gives one calibration point per loaded taxel:
 
 Fit the static response model to the points of each taxel by least squares
 (bounds: $C_{max} \ge 0$, $0.01\ \text{N} \le K \le 10\,000\ \text{N}$). Each
-taxel gets its own $C_{max}$ and $K$.
+taxel gets its own $C_{max}$ and $K$. The recommended method fixes $K$ at 6 N
+and fits only $C_{max}$, on the points this free fit keeps
+([section 2.11.2](#2112-fix-k-at-6-n-one-gain-per-taxel-recommended)).
 
 A few grips can read far from the others at the same force, and they pull the
 curve towards them. Leave them out in three steps:
@@ -475,12 +483,18 @@ baseline:
 
    $$c_{std} = 1200\,\frac{F}{F + 6}$$
 
-   The 6 N is the median $K$ of one sensor (see the warning in
-   [section 2.1.2](#212-unloading-model)).
+   The 6 N is the median $K$ of one sensor (see
+   [section 2.1.1](#211-loading-model)).
 
 After this conversion, every taxel of every sensor reports the same count for
 the same force, within the fit error, and a single threshold means the same
 force everywhere.
+
+With $K$ fitted per taxel (M3), the conversion is exact only for contacts that
+cover whole taxels. The recommended method fixes $K$ at 6 N (M4): the two
+steps then reduce to one gain per taxel, $1200 / C_{max}$, which also keeps the
+share of a partly covered taxel
+([section 2.11](#211-contacts-that-cover-part-of-a-taxel)).
 
 The two steps on a graph, for two taxels under the same force:
 
@@ -502,9 +516,6 @@ of the count.
 > the standard count stays moderate, but forces read above the calibrated
 > range (or above about 50 N per taxel) should not be trusted.
 
-This conversion is exact for a contact that covers the whole taxel. For a
-contact that covers only part of it, see
-[section 2.11](#211-contacts-that-cover-part-of-a-taxel).
 
 ### 2.10 Comparison of calibration methods
 
@@ -516,7 +527,7 @@ line measurements (4–39 N per taxel) of the same 56 taxels:
 - **M2:** fit on full-pad data, then count → newtons → standard count;
 - **M3:** fit on line data, then count → newtons → standard count;
 - **M4:** fit on line data with $K$ fixed at 6 N, then one gain per taxel,
-  $1200 / C_{max}$ (see [section 2.11.2](#2112-fix-k-at-6-n-one-gain-per-taxel)).
+  $1200 / C_{max}$ (see [section 2.11.2](#2112-fix-k-at-6-n-one-gain-per-taxel-recommended)).
 
 <p align="center">
   <img src="images/calibration-methods-comparison-v12.png" width="900" alt="Full-pad and line measurements before calibration with the envelope of the fitted curves, and after each of the four calibration methods">
@@ -532,7 +543,9 @@ Spread $\sigma$ between taxels, before → after calibration:
 | M4 | 30 % → 24 %: reduced a little | 13 % → 2 %: reduced well |
 
 Each method reduces the spread for the loading it was calibrated with, and only
-M3 and M4 cover most of the measurement range of the TSF.
+M3 and M4 cover most of the measurement range of the TSF. M4 is the recommended
+method: it also handles contacts that cover part of a taxel
+([section 2.11](#211-contacts-that-cover-part-of-a-taxel)).
 
 #### 2.10.1 Why full-pad and line data do not match
 
@@ -593,12 +606,12 @@ The smaller the loaded share, the larger the error.
 
 The two steps cancel only if the taxel curve has the same shape as the
 standard one, $K$ = 6 N: with $K$ fixed at 6 N (M4), the same example gives
-exactly 375 and 188 counts ([section 2.11.2](#2112-fix-k-at-6-n-one-gain-per-taxel)). A taxel with a larger $K$ overstates the covered
+exactly 375 and 188 counts ([section 2.11.2](#2112-fix-k-at-6-n-one-gain-per-taxel-recommended)). A taxel with a larger $K$ overstates the covered
 share, and one with a smaller $K$ understates it
 ([section 2.11.3](#2113-comparison-on-contacts-between-two-lines), figure,
 left).
 
-#### 2.11.2 Fix K at 6 N, one gain per taxel
+#### 2.11.2 Fix K at 6 N, one gain per taxel (recommended)
 
 Fit each taxel with $K$ fixed at the standard 6 N and only $C_{max}$ free (M4
 in [section 2.10](#210-comparison-of-calibration-methods)). The two steps of
@@ -632,7 +645,9 @@ $$
 
 A gain keeps proportions: a taxel covered by half reads half the standard
 count, as a standard taxel would. With $K$ fixed, $C_{max}$ has a closed form.
-Use the same outlier step as in section 2.8:
+Find the outliers with the free fit of section 2.8, then fit $K$ = 6 N on the
+points it keeps: a curve that cannot bend to the taxel would flag the points
+where the taxel's own shape differs, not the bad grips.
 
 ```python
 def fit_k6(F, c):
@@ -641,6 +656,18 @@ def fit_k6(F, c):
 
 c_std = 1200 / fit_k6(F, c) * c_raw
 ```
+
+The [TSF static signal calibrator](static_signal_calibrator/README.md#fit-method)
+writes the calibration files of both M4 (`_K6`) and M3 (`_free_k`).
+They have the same format, with $K$ = 6 in every row of M4, so the code that
+reads them does not change.
+
+M4 does not remove the spread of $K$ between taxels: a taxel whose real $K$
+is far from 6 N still bends differently from the standard curve. The error
+moves to the full-cover readings, mostly at low force, where M3 had none. The
+calibrator therefore also fits each taxel with $K$ free and warns when the
+median of these $K$ is outside 4.5 to 8 N (the line test is needed: below
+about 12 N per taxel, $K$ cannot be measured).
 
 #### 2.11.3 Comparison on contacts between two lines
 
@@ -671,7 +698,8 @@ up to 1.26× the share (median) on those with $K$ above 12 N.
 
 - **M3** is the most precise when contacts cover whole taxels.
 - **M4** costs about 2 % on whole taxels and keeps the covered share exact,
-  so it suits objects smaller than a taxel or off the taxel grid.
+  so it suits objects smaller than a taxel or off the taxel grid. Most real
+  objects are, so M4 is the recommended method.
 
 With either method, one standard count still mixes force and covered share:
 a small contact pressing hard and a large one pressing lightly can give the

@@ -10,6 +10,17 @@ Model, per taxel (calibration.md, section 2.1):
 
     counts = Cmax * F / (F + K)
 
+Fit methods (calibration.md 2.10 and 2.11):
+
+- "k6" (M4, default): K fixed at the standard K, 6 N, only Cmax fitted. The
+  conversion count -> N -> standard count is then one gain per taxel,
+  1200 / Cmax, and keeps the share of a taxel that a contact covers.
+- "free" (M3): Cmax and K fitted. Most precise when contacts cover whole
+  taxels.
+
+Both methods also record the free-fit K of each taxel (K_free): its median
+over the sensor is checked against the standard K (k_check()).
+
 The controller's tactile_calibration.hpp also has a contact term A; the
 calibration files keep its column, always 0.
 
@@ -36,6 +47,18 @@ LINES = 7
 # Fit bounds, as in calibration.md 2.8
 K_MIN, K_MAX = 0.01, 10000.0
 MIN_POINTS = 6
+# Standard response, calibration.md 2.9: c_std = STD_CMAX * F / (F + STD_K)
+STD_CMAX, STD_K = 1200.0, 6.0
+FIT_METHODS = ("k6", "free")
+DEFAULT_FIT = "k6"
+# A sensor whose median free-fit K is outside this range does not follow the
+# standard shape well: with "k6" its standard counts drift from the force the
+# standard curve gives (calibration.md 2.11.2).
+K_OK_RANGE = (4.5, 8.0)
+# K is only measurable on points that reach well past it: below about 2 K the
+# response is nearly linear and the free fit cannot tell K from Cmax / K. The
+# full-pad socks (up to ~4 N per taxel) never reach this; the line test does.
+K_CHECK_MIN_FORCE = 12.0
 
 # Event timing (s), calibration.md 2.4. After the open command the next grip
 # waits at least wait_min_s, then until the counts are back (settled()), at
@@ -159,12 +182,13 @@ def model(Cmax, K, F):
     return Cmax * F / (F + K)
 
 
-def fit_taxel(F, y) -> Optional[dict]:
+def fit_taxel(F, y, K=None) -> Optional[dict]:
     """Least squares fit of the model, Cmax >= 0, K_MIN <= K <= K_MAX.
 
     For a given K the model is linear in Cmax, so each K has a closed-form
-    best Cmax. K is searched on a log grid, then refined by golden section
-    around the best grid point. None with fewer than MIN_POINTS.
+    best Cmax. With K given (method "k6"), that is the fit. Otherwise K is
+    searched on a log grid, then refined by golden section around the best
+    grid point. None with fewer than MIN_POINTS.
     """
     F = np.asarray(F, dtype=float)
     y = np.asarray(y, dtype=float)
@@ -177,6 +201,11 @@ def fit_taxel(F, y) -> Optional[dict]:
         C = max(0.0, (h @ y) / hh) if hh > 0 else 0.0
         r = C * h - y
         return C, K, float(r @ r)
+
+    if K is not None:
+        C, K, sse = solve(float(K))
+        return {"Cmax": C, "K": K, "rms": math.sqrt(sse / len(F)), "n": int(len(F)),
+                "f_min": float(F.min()), "f_max": float(F.max())}
 
     grid = np.logspace(math.log10(K_MIN), math.log10(K_MAX), 151)
     sols = [solve(K) for K in grid]
@@ -365,17 +394,26 @@ def mark_early_starts(records: List[GripRecord], results: Dict[int, GripResult])
     return marked
 
 
-def fit_all(results: List[GripResult]):
-    """Fit every taxel on the points of the grips used (GripResult.ok).
+def fit_all(results: List[GripResult], method: str = DEFAULT_FIT):
+    """Fit every taxel on the points of the grips used (GripResult.ok), with
+    the fit method ("k6": K fixed at STD_K, or "free").
 
-    After a first fit, points further than OUTLIER_SIGMAS robust standard
-    deviations (1.4826 x median absolute residual, at least OUTLIER_FLOOR) are
-    left out and the taxel is fitted again.
+    Outliers are found with the free fit, whatever the method, because it
+    follows the taxel's own shape: a K = 6 N curve on a taxel whose K is far
+    from 6 N leaves shape errors in the residuals, which widen sigma and push
+    good low-force points out. After a first free fit, points further than
+    OUTLIER_SIGMAS robust standard deviations (1.4826 x median absolute
+    residual, at least OUTLIER_FLOOR) are left out. The kept points are then
+    fitted with the method, and their free fit is recorded as K_free and
+    Cmax_free.
 
     Returns (fits, outliers): fits[pad][taxel] is the fit dict (n_out: points
     left out) or None with too few points; outliers is a set of
     (grip index, pad, taxel).
     """
+    if method not in FIT_METHODS:
+        raise ValueError(f"unknown fit method {method!r}, expected one of {FIT_METHODS}")
+    K = STD_K if method == "k6" else None
     pts = {}
     for r in results:
         if not r.ok:
@@ -386,17 +424,22 @@ def fit_all(results: List[GripResult]):
     outliers = set()
     for (pad, tx), v in pts.items():
         a = np.array(v)
-        f = fit_taxel(a[:, 0], a[:, 1])
-        if f is None:
+        first = fit_taxel(a[:, 0], a[:, 1])                  # free fit, for the outliers
+        if first is None:
             continue
-        res = a[:, 1] - model(f["Cmax"], f["K"], a[:, 0])
+        res = a[:, 1] - model(first["Cmax"], first["K"], a[:, 0])
         sigma = max(OUTLIER_FLOOR, 1.4826 * float(np.median(np.abs(res - np.median(res)))))
         keep = np.abs(res) <= OUTLIER_SIGMAS * sigma
         if not keep.all() and keep.sum() >= MIN_POINTS:
-            f = fit_taxel(a[keep, 0], a[keep, 1])
             for g in a[~keep, 2]:
                 outliers.add((int(g), pad, tx))
-        f["n_out"] = int((~keep).sum()) if keep.sum() >= MIN_POINTS else 0
+        else:
+            keep = np.ones(len(a), dtype=bool)
+        free = fit_taxel(a[keep, 0], a[keep, 1]) if not keep.all() else first
+        f = dict(free) if K is None else fit_taxel(a[keep, 0], a[keep, 1], K)
+        f["n_out"] = int((~keep).sum())
+        f["method"] = method
+        f["K_free"], f["Cmax_free"] = free["K"], free["Cmax"]
         fits[pad][tx] = f
     return fits, outliers
 
@@ -411,11 +454,42 @@ def complete_fits(fits):
         if not ok:
             continue
         med = {k: float(np.median([f[k] for f in ok])) for k in ("Cmax", "K", "f_min", "f_max")}
+        if all("K_free" in f for f in ok):
+            med["K_free"] = float(np.median([f["K_free"] for f in ok]))
         for tx in range(TAXELS):
             if out[pad][tx] is None:
-                out[pad][tx] = {**med, "rms": math.nan, "n": 0, "filled": True}
+                out[pad][tx] = {**med, "rms": math.nan, "n": 0, "filled": True, "method": ok[0].get("method")}
                 filled.append((pad, tx))
     return out, filled
+
+
+def fit_method_of(fits) -> Optional[str]:
+    return next((f.get("method") for pad in fits for f in pad if f and f.get("method")), None)
+
+
+def k_check(fits) -> Optional[dict]:
+    """Median and spread of the free-fit K of the fitted taxels measured up to
+    K_CHECK_MIN_FORCE at least, and whether the median is inside K_OK_RANGE.
+    None if no taxel has a K_free. With points only below that force, "ok" is
+    None: K cannot be measured, nothing is checked."""
+    fitted = [f for pad in fits for f in pad if f and not f.get("filled") and f.get("K_free") is not None]
+    if not fitted:
+        return None
+    ks = [f["K_free"] for f in fitted if f["f_max"] >= K_CHECK_MIN_FORCE]
+    if not ks:
+        top = max(f["f_max"] for f in fitted)
+        return {"median": None, "p10": None, "p90": None, "ok": None, "range": list(K_OK_RANGE),
+                "text": f"K not checked: the points stop at {top:.1f} N per taxel, too low to measure K "
+                        f"(needs {K_CHECK_MIN_FORCE:g} N, the line test reaches it)."}
+    med = float(np.median(ks))
+    p10, p90 = (float(v) for v in np.percentile(ks, [10, 90]))
+    ok = K_OK_RANGE[0] <= med <= K_OK_RANGE[1]
+    text = (f"Median free-fit K {med:.1f} N (10th to 90th percentile {p10:.1f} to {p90:.1f} N), "
+            + ("close to the standard K of 6 N." if ok else
+               f"outside {K_OK_RANGE[0]:g} to {K_OK_RANGE[1]:g} N: this sensor does not follow the standard shape "
+               "well. With K fixed at 6 N, its standard counts drift from the force the standard curve gives, "
+               "mostly at low force."))
+    return {"median": med, "p10": p10, "p90": p90, "ok": ok, "range": list(K_OK_RANGE), "text": text}
 
 
 # ---------------------------------------------------------------- files ---
@@ -440,6 +514,15 @@ def write_inc(path, sensor: str, fingers: List[str], fits, note: str):
     """The same table as a SensorCalibration initialiser, like
     tactile_calibration_tsf140_22011.inc in the controller."""
     name = "k" + "".join(part.capitalize() for part in slug(sensor).split("_"))
+    method, kc = fit_method_of(fits), k_check(fits)
+    about = []
+    if method == "k6":
+        about.append(f"// Fit: K fixed at {STD_K:g} N, so the standard count is one gain per taxel, "
+                     f"{STD_CMAX:.0f} / Cmax.")
+    elif method == "free":
+        about.append("// Fit: Cmax and K fitted per taxel.")
+    if kc:
+        about.append(("// WARNING: " if kc["ok"] is False else "// ") + kc["text"])
     lines = [
         "// Copyright (c) 2026 Robotiq, Inc.",
         "//",
@@ -447,6 +530,7 @@ def write_inc(path, sensor: str, fingers: List[str], fits, note: str):
         "",
         f"// {sensor} per-taxel formula calibration, written by the TSF static signal calibrator.",
         f"// {note}",
+        *about,
         f"// Pad 0 = finger {fingers[0] or '?'}, pad 1 = {fingers[1] or '?'}.",
         "// Taxel index = row * 4 + column. Columns: A, Cmax, K, f_min (N), f_max (N).",
         "//",
@@ -499,6 +583,24 @@ def read_grips_csv(path) -> List[GripRecord]:
                 t_open=float(row["t_open"]), t_end=float(row["t_end"]),
                 discarded=row["discarded"] == "1"))
     return out
+
+
+FIT_FIELDS = ["pad", "taxel", "method", "Cmax", "K", "K_free", "Cmax_free", "rms", "n", "n_out", "filled"]
+
+
+def write_fits_csv(path, fits):
+    """Every taxel's fit with its free-fit K, for the Data tab."""
+    def cell(v):
+        if v is None or (isinstance(v, float) and math.isnan(v)):
+            return ""
+        return f"{v:.4f}" if isinstance(v, float) else str(v)
+    with open(path, "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(FIT_FIELDS)
+        for pad in range(PADS):
+            for tx in range(TAXELS):
+                f = fits[pad][tx] or {}
+                w.writerow([pad, tx] + [cell(f.get(k)) for k in FIT_FIELDS[2:-1]] + [int(bool(f.get("filled")))])
 
 
 def write_points_csv(path, results: List[GripResult], outliers=frozenset()):
@@ -585,6 +687,7 @@ def report_data(session: dict, results: List[GripResult], fits, filled, force_of
                         "filled": (pad, tx) in filled, "points": pts, "speeds": per_speed})
         taxels.append(row)
     return {"session": session, "timing": timing, "hys_dt": HYS_DT, "hys_before": HYS_BEFORE,
+            "fit_method": fit_method_of(fits), "std": {"Cmax": STD_CMAX, "K": STD_K}, "k_check": k_check(fits),
             "force_table": [[s, force_of(s)] for s in SPEEDS], "taxels": taxels,
             "grips": {"total": len(results), "used": len(good),
                       "flagged": sum(1 for r in results if r.flags),
