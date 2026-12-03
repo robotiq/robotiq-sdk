@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 
 from robotiq_mcp.backend import REQUEST_STAYS, BackendActivation, BackendRecovery, GripperBackend
-from robotiq_mcp.config import (
+from robotiq_mcp.defaults import (
     DEFAULT_EFFORT,
     MAX_EFFORT,
     MIN_EFFORT,

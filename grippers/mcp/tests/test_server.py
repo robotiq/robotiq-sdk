@@ -25,7 +25,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from robotiq_mcp import __version__, server
 from robotiq_mcp.backend import BackendState
-from robotiq_mcp.config import DEFAULT_EFFORT, GRIPPER_NAME
+from robotiq_mcp.defaults import DEFAULT_EFFORT, GRIPPER_NAME
 from robotiq_mcp.discovery import discover_grippers
 from robotiq_mcp.errors import DiscoveryError
 from robotiq_mcp.models import GripperConfiguration, GripperMotionResult

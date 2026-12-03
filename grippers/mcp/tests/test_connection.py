@@ -7,11 +7,11 @@ import pytest
 import robotiq_grippers as sdk
 from fastmcp.exceptions import ToolError
 
-from robotiq_mcp import two_finger
-from robotiq_mcp.config import GRIPPER_NAME
+from robotiq_mcp import connection
+from robotiq_mcp.connection import MODELS, TESTED_MODELS, UNTESTED_MODELS, configure, discover, open_gripper
+from robotiq_mcp.defaults import GRIPPER_NAME
 from robotiq_mcp.discovery import discover_grippers
 from robotiq_mcp.errors import DiscoveryError
-from robotiq_mcp.two_finger import MODELS, TESTED_MODELS, UNTESTED_MODELS, configure, discover, open_gripper
 
 FTDI = SimpleNamespace(device="/dev/ttyUSB0", vid=0x0403)
 OTHER_FTDI = SimpleNamespace(device="/dev/ttyUSB1", vid=0x0403)
@@ -281,7 +281,7 @@ def test_a_port_the_user_cannot_open_is_reported_with_the_real_sdk_text(tmp_path
 
 def test_the_machine_port_list_is_what_the_discovery_reads_by_default(monkeypatch):
     opens = []
-    monkeypatch.setattr(two_finger, "comports", lambda: [FTDI])
+    monkeypatch.setattr(connection, "comports", lambda: [FTDI])
     backend = discover(MODEL, open_port=opened(opens))
 
     backend.health()
@@ -376,7 +376,7 @@ def test_an_empty_port_goes_back_to_detecting_the_port():
     result = configure(environment, "2f_85", "")
 
     assert result.port is None
-    assert two_finger.resolve_port(environment, ports(FTDI)) == "/dev/ttyUSB0"
+    assert connection.resolve_port(environment, ports(FTDI)) == "/dev/ttyUSB0"
 
 
 def test_configuring_an_unknown_model_changes_nothing_and_lists_the_known_names():

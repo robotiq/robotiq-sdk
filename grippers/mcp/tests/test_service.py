@@ -9,7 +9,7 @@ from fastmcp.exceptions import ToolError
 
 from robotiq_mcp import discovery
 from robotiq_mcp.backend import BackendHealth, BackendMotion, BackendState
-from robotiq_mcp.config import GRIPPER_NAME
+from robotiq_mcp.defaults import GRIPPER_NAME
 from robotiq_mcp.errors import ConfigurationError, DiscoveryError, UnknownGripperError
 from robotiq_mcp.models import GripperConfiguration
 from robotiq_mcp.sdk_backend import SdkBackend

@@ -5,7 +5,7 @@ from fakes.gripper import INACTIVE, LATCHED, LATCHED_BUT_UNREACHABLE, MockGrippe
 from fakes.locks import HANG_CAP_S
 
 from robotiq_mcp.backend import BackendHealth
-from robotiq_mcp.config import GRIPPER_NAME
+from robotiq_mcp.defaults import GRIPPER_NAME
 
 
 @pytest.fixture

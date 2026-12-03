@@ -1,10 +1,10 @@
 from collections.abc import Callable, Mapping
 
-from robotiq_mcp import two_finger
+from robotiq_mcp import connection
 from robotiq_mcp.backend import GripperBackend
-from robotiq_mcp.config import GRIPPER_NAME
+from robotiq_mcp.defaults import GRIPPER_NAME
 
-DISCOVERERS: list[Callable[[Mapping[str, str]], GripperBackend]] = [two_finger.discover]
+DISCOVERERS: list[Callable[[Mapping[str, str]], GripperBackend]] = [connection.discover]
 
 
 def discover_grippers(environment: Mapping[str, str]) -> dict[str, GripperBackend]:

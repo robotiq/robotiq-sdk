@@ -9,7 +9,8 @@ from fastmcp import FastMCP
 from pydantic import Field
 
 from robotiq_mcp import __version__
-from robotiq_mcp.config import DEFAULT_EFFORT
+from robotiq_mcp.connection import TESTED_MODELS, UNTESTED_MODELS, configure
+from robotiq_mcp.defaults import DEFAULT_EFFORT
 from robotiq_mcp.discovery import discover_grippers
 from robotiq_mcp.models import (
     GripperActivationResult,
@@ -21,7 +22,6 @@ from robotiq_mcp.models import (
     GripperState,
 )
 from robotiq_mcp.service import GripperService
-from robotiq_mcp.two_finger import TESTED_MODELS, UNTESTED_MODELS, configure
 
 Finite = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 GripperName = Annotated[str, Field(description="Name of the gripper, from gripper_list_grippers")]

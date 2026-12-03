@@ -3,7 +3,7 @@ import math
 import pytest
 
 from robotiq_mcp.backend import BackendMotion
-from robotiq_mcp.config import DEFAULT_EFFORT, GRIPPER_NAME, MOTION_TIMEOUT_S
+from robotiq_mcp.defaults import DEFAULT_EFFORT, GRIPPER_NAME, MOTION_TIMEOUT_S
 
 
 def test_open_goes_to_the_widest_opening_and_close_to_the_narrowest(service, gripper):

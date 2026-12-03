@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 
 from robotiq_mcp import __version__
-from robotiq_mcp.config import DEFAULT_EFFORT, MOTION_TIMEOUT_S
-from robotiq_mcp.two_finger import MODEL_VARIABLE, PORT_VARIABLE, TESTED_MODELS
+from robotiq_mcp.connection import MODEL_VARIABLE, PORT_VARIABLE, TESTED_MODELS
+from robotiq_mcp.defaults import DEFAULT_EFFORT, MOTION_TIMEOUT_S
 
 REPOSITORY_VERSION = (Path(__file__).parents[3] / "VERSION").read_text().strip()
 

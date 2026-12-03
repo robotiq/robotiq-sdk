@@ -10,7 +10,7 @@ from robotiq_mcp.backend import (
     BackendState,
     GripperBackend,
 )
-from robotiq_mcp.config import GRIPPER_NAME
+from robotiq_mcp.defaults import GRIPPER_NAME
 from robotiq_mcp.service import GripperService
 
 FINGERS = 2

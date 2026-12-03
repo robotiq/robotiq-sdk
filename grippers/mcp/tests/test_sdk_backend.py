@@ -8,7 +8,7 @@ from fakes.locks import HANG_CAP_S
 
 from robotiq_mcp import sdk_backend
 from robotiq_mcp.backend import GripperBackend
-from robotiq_mcp.config import GRIPPER_NAME
+from robotiq_mcp.defaults import GRIPPER_NAME
 from robotiq_mcp.errors import ConfigurationError
 from robotiq_mcp.sdk_backend import SdkBackend
 from robotiq_mcp.service import GripperService
