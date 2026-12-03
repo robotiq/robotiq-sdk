@@ -15,7 +15,8 @@ from robotiq_mcp.sdk_backend import SdkBackend
 MODEL_VARIABLE = "ROBOTIQ_GRIPPER_MODEL"
 PORT_VARIABLE = "ROBOTIQ_GRIPPER_PORT"
 TESTED_MODELS = ("2f_85", "2f_140")
-MODELS = TESTED_MODELS + ("hand_e", "hand_e_100", "hand_e_c10")
+MODELS = tuple(sdk.profile_names())
+UNTESTED_MODELS = tuple(name for name in MODELS if name not in TESTED_MODELS)
 FTDI_VENDOR_ID = 0x0403
 
 APPLIES_AFTER_RECONNECT = (
@@ -25,7 +26,7 @@ APPLIES_AFTER_RECONNECT = (
 MISSING_MODEL = (
     f"The gripper model is not set. Ask the user which Robotiq gripper model they have and never guess it, then "
     f"call gripper_configure with its name: {' or '.join(TESTED_MODELS)} (the Hand-E names "
-    f"{', '.join(MODELS[len(TESTED_MODELS) :])} are accepted but not tested yet). Whoever runs the server can "
+    f"{', '.join(UNTESTED_MODELS)} are accepted but not tested yet). Whoever runs the server can "
     f"instead set the {MODEL_VARIABLE} environment variable of this MCP server. {APPLIES_AFTER_RECONNECT}"
 )
 UNKNOWN_MODEL = (

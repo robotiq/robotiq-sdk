@@ -11,7 +11,7 @@ from robotiq_mcp import two_finger
 from robotiq_mcp.config import GRIPPER_NAME
 from robotiq_mcp.discovery import discover_grippers
 from robotiq_mcp.errors import DiscoveryError
-from robotiq_mcp.two_finger import MODELS, configure, discover, open_gripper
+from robotiq_mcp.two_finger import MODELS, TESTED_MODELS, UNTESTED_MODELS, configure, discover, open_gripper
 
 FTDI = SimpleNamespace(device="/dev/ttyUSB0", vid=0x0403)
 OTHER_FTDI = SimpleNamespace(device="/dev/ttyUSB1", vid=0x0403)
@@ -32,8 +32,10 @@ def opened(log):
     return open_port
 
 
-def test_every_model_name_is_one_the_sdk_knows():
-    assert all(sdk.profile_named(name) is not None for name in MODELS)
+def test_the_models_are_the_names_the_sdk_lists_and_the_tested_ones_are_among_them():
+    assert tuple(sdk.profile_names()) == MODELS
+    assert set(TESTED_MODELS) <= set(MODELS)
+    assert set(UNTESTED_MODELS) == set(MODELS) - set(TESTED_MODELS)
 
 
 @pytest.mark.parametrize("name", MODELS)
@@ -240,10 +242,6 @@ def test_the_grippers_found_are_named_for_the_tools():
 def test_a_failed_discovery_reaches_the_caller():
     with pytest.raises(DiscoveryError, match="Ask the user"):
         discover_grippers({})
-
-
-def test_the_models_are_the_five_the_sdk_ships():
-    assert set(MODELS) == {"2f_85", "2f_140", "hand_e", "hand_e_100", "hand_e_c10"}
 
 
 def test_the_missing_model_message_names_every_model():

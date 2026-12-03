@@ -21,7 +21,7 @@ from robotiq_mcp.models import (
     GripperState,
 )
 from robotiq_mcp.service import GripperService
-from robotiq_mcp.two_finger import MODELS, TESTED_MODELS, configure
+from robotiq_mcp.two_finger import TESTED_MODELS, UNTESTED_MODELS, configure
 
 Finite = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 GripperName = Annotated[str, Field(description="Name of the gripper, from gripper_list_grippers")]
@@ -143,7 +143,7 @@ def build_mcp(service: GripperService) -> FastMCP:
             Field(
                 description=(
                     f"Required each time. The model the user named: {' or '.join(TESTED_MODELS)} (the Hand-E "
-                    f"names {', '.join(MODELS[len(TESTED_MODELS) :])} are accepted and not tested)"
+                    f"names {', '.join(UNTESTED_MODELS)} are accepted and not tested)"
                 )
             ),
         ],
