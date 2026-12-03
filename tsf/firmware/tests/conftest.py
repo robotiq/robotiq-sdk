@@ -33,7 +33,7 @@ def cyacd_text(rows, silicon_id=bh.JTAG_ID, silicon_revision=bh.DEVICE_REV):
     return "\n".join(lines) + "\n"
 
 
-# No 2.x firmware is released in bin/ yet: the tests flash a generated 2.x image from a copy of bin/
+# The tests flash a small generated 2.x image, from a copy of bin/ that holds it in place of the released one
 BIN_DIR = Path(tempfile.mkdtemp(prefix="tsf-firmware-bin-"))
 atexit.register(shutil.rmtree, BIN_DIR, ignore_errors=True)
 shutil.copy(SHIPPED_BIN_DIR / "Master_hub_1.1.8.cyacd", BIN_DIR)

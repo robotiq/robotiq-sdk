@@ -79,7 +79,7 @@ HW_REV_HINT = ("On older units, the two digits after the dash of a finger label 
                "TSF140-21xxx is 2.1, TSF140-22xxx is 2.2, TSF85-23xxx is 2.3. Otherwise ask Robotiq support, "
                "with the hub serial number.")
 
-# The hub takes a while to reset after USB_COMMAND_ENTER_BOOTLOADER: 2 s to 22 s measured on hubs running 2.2.0
+# The bootloader enumerates in under a second on a port of the computer; up to more than 100 s was measured behind a USB hub
 BOOTLOADER_WAIT_TIMEOUT = 30
 
 

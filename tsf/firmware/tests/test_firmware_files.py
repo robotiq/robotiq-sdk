@@ -38,15 +38,16 @@ def test_find_latest_firmware_ranks_versions_as_numbers_within_a_family(monkeypa
     assert bh.find_latest_firmware(3) is None
 
 
-def test_bin_ships_1_1_8_and_no_2_x_firmware(monkeypatch):
+def test_bin_ships_the_latest_firmware_of_each_family(monkeypatch):
     monkeypatch.setattr(bh, "BIN_DIR", str(SHIPPED_BIN_DIR))
 
     assert bh.find_latest_firmware(1) == str(SHIPPED_BIN_DIR / "Master_hub_1.1.8.cyacd")
-    assert bh.find_latest_firmware(2) is None
+    assert bh.find_latest_firmware(2) == str(SHIPPED_BIN_DIR / "Master_hub_2.4.0.cyacd")
 
 
-@pytest.mark.parametrize("path", [SHIPPED_BIN_DIR / "Master_hub_1.1.8.cyacd", BIN_DIR / "Master_hub_2.2.0.cyacd"],
-                         ids=["shipped 1.1.8", "test 2.x image"])
+@pytest.mark.parametrize("path", [SHIPPED_BIN_DIR / "Master_hub_1.1.8.cyacd", SHIPPED_BIN_DIR / "Master_hub_2.4.0.cyacd",
+                                  BIN_DIR / "Master_hub_2.2.0.cyacd"],
+                         ids=["shipped 1.1.8", "shipped 2.4.0", "test 2.x image"])
 def test_firmware_parses_and_targets_the_master_hub_chip(path):
     firmware = bh.load_firmware(str(path))
 
