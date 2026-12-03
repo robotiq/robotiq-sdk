@@ -1,10 +1,10 @@
 import threading
-import time
 from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
 import robotiq_grippers as sdk
+from fakes.locks import HANG_CAP_S
 
 from robotiq_mcp import sdk_backend
 from robotiq_mcp.backend import GripperBackend
@@ -100,18 +100,18 @@ def test_retiring_waits_for_the_connection_being_made_and_then_refuses():
 
     def connect():
         started.set()
-        release.wait(5)
+        release.wait(HANG_CAP_S)
         return sdk.make_fake_gripper()
 
     backend = SdkBackend("2f_85", PROFILE, connect)
     first_call = threading.Thread(target=backend.health)
     first_call.start()
-    assert started.wait(5)
+    assert started.wait(HANG_CAP_S)
     retirement = threading.Thread(target=lambda: answers.append(backend.retire()))
     retirement.start()
     release.set()
-    first_call.join(5)
-    retirement.join(5)
+    first_call.join(HANG_CAP_S)
+    retirement.join(HANG_CAP_S)
 
     assert answers == [False]
 
@@ -396,21 +396,26 @@ def test_a_failed_connection_is_tried_again_by_the_next_call():
     assert backend.health().reachable is True
 
 
-def test_calls_arriving_together_share_one_connection():
-    connections = []
+def test_calls_arriving_together_share_one_connection(lock_watch):
+    connections, started, release = [], threading.Event(), threading.Event()
 
     def connect():
         connections.append(1)
-        time.sleep(0.05)
+        started.set()
+        release.wait(HANG_CAP_S)
         return sdk.make_fake_gripper()
 
     backend = SdkBackend("2f_85", PROFILE, connect)
-    askers = [threading.Thread(target=backend.read_state) for _ in range(4)]
-
-    for asker in askers:
+    first = threading.Thread(target=backend.read_state)
+    first.start()
+    assert started.wait(HANG_CAP_S)
+    others = [threading.Thread(target=backend.read_state) for _ in range(3)]
+    for asker in others:
         asker.start()
-    for asker in askers:
-        asker.join()
+    assert lock_watch.wait_until_blocked(3)
+    release.set()
+    for asker in (first, *others):
+        asker.join(HANG_CAP_S)
 
     assert connections == [1]
 

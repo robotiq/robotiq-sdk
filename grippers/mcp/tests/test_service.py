@@ -1,10 +1,10 @@
 import threading
-import time
 from datetime import UTC, datetime
 
 import pytest
 import robotiq_grippers as sdk
 from fakes.gripper import MockGripperBackend
+from fakes.locks import HANG_CAP_S
 from fastmcp.exceptions import ToolError
 
 from robotiq_mcp import discovery
@@ -91,21 +91,26 @@ def test_the_health_carries_what_the_backend_reports(service, gripper):
     )
 
 
-def test_the_first_calls_arriving_together_search_for_the_backends_once():
-    searches = []
+def test_the_first_calls_arriving_together_search_for_the_backends_once(lock_watch):
+    searches, started, release = [], threading.Event(), threading.Event()
 
     def provider():
         searches.append(1)
-        time.sleep(0.05)
+        started.set()
+        release.wait(HANG_CAP_S)
         return {GRIPPER_NAME: MockGripperBackend()}
 
     service = GripperService(provider)
-    askers = [threading.Thread(target=service.list_grippers) for _ in range(4)]
-
-    for asker in askers:
+    first = threading.Thread(target=service.list_grippers)
+    first.start()
+    assert started.wait(HANG_CAP_S)
+    others = [threading.Thread(target=service.list_grippers) for _ in range(3)]
+    for asker in others:
         asker.start()
-    for asker in askers:
-        asker.join()
+    assert lock_watch.wait_until_blocked(3)
+    release.set()
+    for asker in (first, *others):
+        asker.join(HANG_CAP_S)
 
     assert searches == [1]
 

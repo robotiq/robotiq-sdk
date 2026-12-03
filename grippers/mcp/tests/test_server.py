@@ -4,16 +4,18 @@ import math
 import re
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import fastmcp
 import pytest
 import robotiq_grippers as sdk
 from fakes.gripper import HEALTHY, LATCHED, MockGripperBackend, instant, service_of
+from fakes.locks import HANG_CAP_S
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from pydantic import TypeAdapter, ValidationError
 
-from robotiq_mcp import __version__
+from robotiq_mcp import __version__, server
 from robotiq_mcp.backend import BackendState
 from robotiq_mcp.config import DEFAULT_EFFORT, GRIPPER_NAME, MOTION_TIMEOUT_S
 from robotiq_mcp.discovery import discover_grippers
@@ -53,6 +55,24 @@ def mcp(gripper):
 @pytest.fixture
 def tools(mcp):
     return {tool.name: tool for tool in asyncio.run(mcp.list_tools())}
+
+
+@pytest.fixture
+def queue(monkeypatch):
+    signals = SimpleNamespace(waiting=asyncio.Event(), abandoned=asyncio.Event())
+
+    class SignallingLock(asyncio.Lock):
+        async def acquire(self):
+            if self.locked():
+                signals.waiting.set()
+            try:
+                return await super().acquire()
+            except asyncio.CancelledError:
+                signals.abandoned.set()
+                raise
+
+    monkeypatch.setattr(server, "asyncio", SimpleNamespace(Lock=SignallingLock))
+    return signals
 
 
 def call(mcp, tool, **arguments):
@@ -261,12 +281,12 @@ def test_an_open_and_a_close_take_an_effort_and_a_speed(mcp, gripper, tool):
     assert (gripper.calls[0].effort, gripper.calls[0].speed_mm_s) == (0.5, 80.0)
 
 
-def test_a_motion_cancelled_while_it_waits_never_reaches_the_gripper():
+def test_a_motion_cancelled_while_it_waits_never_reaches_the_gripper(queue):
     started, release = threading.Event(), threading.Event()
 
     def block(_seconds):
         started.set()
-        release.wait(5)
+        release.wait(HANG_CAP_S)
 
     gripper = MockGripperBackend(sleep_fn=block)
     mcp = mcp_of(gripper)
@@ -274,19 +294,20 @@ def test_a_motion_cancelled_while_it_waits_never_reaches_the_gripper():
     async def run():
         async with Client(mcp) as client:
             first = asyncio.create_task(client.call_tool("gripper_close", {"gripper_name": GRIPPER_NAME}))
-            await asyncio.to_thread(started.wait, 5)
+            await asyncio.to_thread(started.wait, HANG_CAP_S)
             second = asyncio.create_task(client.call_tool("gripper_open", {"gripper_name": GRIPPER_NAME}))
-            await asyncio.sleep(0.2)
+            await asyncio.wait_for(queue.waiting.wait(), HANG_CAP_S)
             second.cancel()
+            await asyncio.wait_for(queue.abandoned.wait(), HANG_CAP_S)
             with pytest.raises(asyncio.CancelledError):
                 await second
             release.set()
             await first
-            await asyncio.sleep(0.3)
+            await client.call_tool("gripper_move_to", {"gripper_name": GRIPPER_NAME, "position_mm": 30.0})
 
     asyncio.run(run())
 
-    assert [call.opening_mm for call in gripper.calls] == [0.0]
+    assert [call.opening_mm for call in gripper.calls] == [0.0, 30.0]
 
 
 def test_the_motion_descriptions_say_which_opening_a_repeated_request_means(tools):
@@ -381,12 +402,12 @@ def test_the_four_annotation_hints_of_every_tool(tools, name, hints):
     ) == hints
 
 
-def test_a_recovery_cancelled_while_it_waits_never_runs():
+def test_a_recovery_cancelled_while_it_waits_never_runs(queue):
     started, release = threading.Event(), threading.Event()
 
     def block(_seconds):
         started.set()
-        release.wait(5)
+        release.wait(HANG_CAP_S)
 
     gripper = MockGripperBackend(sleep_fn=block, health=LATCHED)
     mcp = mcp_of(gripper)
@@ -394,27 +415,28 @@ def test_a_recovery_cancelled_while_it_waits_never_runs():
     async def run():
         async with Client(mcp) as client:
             first = asyncio.create_task(client.call_tool("gripper_close", {"gripper_name": GRIPPER_NAME}))
-            await asyncio.to_thread(started.wait, 5)
+            await asyncio.to_thread(started.wait, HANG_CAP_S)
             second = asyncio.create_task(client.call_tool("gripper_recover", {"gripper_name": GRIPPER_NAME}))
-            await asyncio.sleep(0.2)
+            await asyncio.wait_for(queue.waiting.wait(), HANG_CAP_S)
             second.cancel()
+            await asyncio.wait_for(queue.abandoned.wait(), HANG_CAP_S)
             with pytest.raises(asyncio.CancelledError):
                 await second
             release.set()
             await first
-            await asyncio.sleep(0.3)
+            await client.call_tool("gripper_move_to", {"gripper_name": GRIPPER_NAME, "position_mm": 30.0})
 
     asyncio.run(run())
 
     assert gripper.recoveries == 0
 
 
-def test_a_call_cancelled_while_it_runs_keeps_the_gripper_and_a_queued_one_never_starts():
+def test_a_call_cancelled_while_it_runs_keeps_the_gripper_and_a_queued_one_never_starts(queue):
     started, release = threading.Event(), threading.Event()
 
     def block(_seconds):
         started.set()
-        release.wait(5)
+        release.wait(HANG_CAP_S)
 
     gripper = MockGripperBackend(sleep_fn=block)
     mcp = mcp_of(gripper)
@@ -422,18 +444,19 @@ def test_a_call_cancelled_while_it_runs_keeps_the_gripper_and_a_queued_one_never
     async def run():
         async with Client(mcp) as client:
             first = asyncio.create_task(client.call_tool("gripper_close", {"gripper_name": GRIPPER_NAME}))
-            await asyncio.to_thread(started.wait, 5)
+            await asyncio.to_thread(started.wait, HANG_CAP_S)
             first.cancel()
             second = asyncio.create_task(client.call_tool("gripper_open", {"gripper_name": GRIPPER_NAME}))
-            await asyncio.sleep(0.2)
+            await asyncio.wait_for(queue.waiting.wait(), HANG_CAP_S)
             second.cancel()
-            await asyncio.sleep(0.2)
+            await asyncio.wait_for(queue.abandoned.wait(), HANG_CAP_S)
             release.set()
-            await asyncio.sleep(0.5)
+            await asyncio.wait({first, second}, timeout=HANG_CAP_S)
+            await client.call_tool("gripper_move_to", {"gripper_name": GRIPPER_NAME, "position_mm": 30.0})
 
     asyncio.run(run())
 
-    assert [call.opening_mm for call in gripper.calls] == [0.0]
+    assert [call.opening_mm for call in gripper.calls] == [0.0, 30.0]
 
 
 @pytest.mark.parametrize("read", ["gripper_get_state", "gripper_get_health"])
@@ -442,16 +465,17 @@ def test_a_read_is_answered_while_a_motion_is_running(read):
 
     def block(_seconds):
         started.set()
-        release.wait(5)
+        release.wait(HANG_CAP_S)
 
     mcp = mcp_of(MockGripperBackend(sleep_fn=block))
 
     async def run():
         async with Client(mcp) as client:
             motion = asyncio.create_task(client.call_tool("gripper_close", {"gripper_name": GRIPPER_NAME}))
-            await asyncio.to_thread(started.wait, 5)
+            await asyncio.to_thread(started.wait, HANG_CAP_S)
             try:
-                await asyncio.wait_for(client.call_tool(read, {"gripper_name": GRIPPER_NAME}), 1)
+                await asyncio.wait_for(client.call_tool(read, {"gripper_name": GRIPPER_NAME}), HANG_CAP_S)
+                assert not release.is_set() and not motion.done()
             finally:
                 release.set()
                 await motion
@@ -511,16 +535,18 @@ def test_every_argument_of_every_tool_is_described(tools):
 
 @pytest.mark.parametrize("read", ["gripper_get_state", "gripper_get_health"])
 def test_a_read_blocked_in_the_backend_does_not_freeze_the_server(read):
-    release = threading.Event()
+    started, release = threading.Event(), threading.Event()
     released = []
     gripper = MockGripperBackend()
 
     def slow_state():
-        released.append(release.wait(5))
+        started.set()
+        released.append(release.wait(HANG_CAP_S))
         return BackendState(1.0, False)
 
     def slow_health():
-        released.append(release.wait(5))
+        started.set()
+        released.append(release.wait(HANG_CAP_S))
         return HEALTHY
 
     gripper.read_state = slow_state
@@ -531,8 +557,8 @@ def test_a_read_blocked_in_the_backend_does_not_freeze_the_server(read):
         async with Client(mcp) as client:
             blocked = asyncio.create_task(client.call_tool(read, {"gripper_name": GRIPPER_NAME}))
             try:
-                await asyncio.sleep(0.2)
-                await client.list_tools()
+                await asyncio.to_thread(started.wait, HANG_CAP_S)
+                await asyncio.wait_for(client.list_tools(), HANG_CAP_S)
             finally:
                 release.set()
                 await blocked
@@ -560,7 +586,7 @@ def test_a_tool_call_that_fails_does_not_stop_the_next_one_from_running():
         async with Client(mcp) as client:
             with pytest.raises(ToolError):
                 await client.call_tool("gripper_close", {"gripper_name": GRIPPER_NAME})
-            return await asyncio.wait_for(client.call_tool("gripper_close", {"gripper_name": GRIPPER_NAME}), 2)
+            return await asyncio.wait_for(client.call_tool("gripper_close", {"gripper_name": GRIPPER_NAME}), HANG_CAP_S)
 
     assert asyncio.run(run()).data.outcome == "reached"
 
