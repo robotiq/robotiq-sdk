@@ -5,9 +5,7 @@ from datetime import timedelta
 import robotiq_grippers as sdk
 from robotiq_grippers import (
     ActivationResult,
-    ControllerFault,
     DeviceProfile,
-    FaultSeverity,
     Gripper,
     GripperFault,
     MotionOutcome,
@@ -39,7 +37,6 @@ DETECTIONS: dict[ObjectDetection, bool | None] = {
     ObjectDetection.AtRequestedPosition: False,
     ObjectDetection.Moving: None,
 }
-NOT_A_FAULT = {GripperFault.None_, GripperFault.NoCommunication}
 
 RETIRED = "The gripper's model or port was changed while this call was starting, so nothing was sent. Repeat the call."
 REACHED = "The fingers reached the commanded opening."
@@ -180,16 +177,16 @@ class SdkBackend:
         health = sdk.get_health(gripper)
         final_opening_mm = self._state_of(gripper, health).opening_mm
         detail = DETAILS[result.outcome].format(timeout=timeout_s)
-        if health.reachable and has_latched_major_fault(health):
-            fault_detail = FAULT_DURING_MOTION.format(fault=describe_fault(health.fault))
+        if health.reachable and health.has_major_fault:
+            fault_detail = FAULT_DURING_MOTION.format(fault=sdk.describe_faults(health.fault))
             kept = f" {detail}" if result.outcome == MotionOutcome.TimedOut else ""
             return BackendMotion("incomplete", final_opening_mm, fault_detail + kept)
         return BackendMotion(OUTCOMES[result.outcome], final_opening_mm, detail)
 
     def health(self) -> BackendHealth:
         health = sdk.get_health(self._connected())
-        fault = describe_fault(health.fault)
-        latched = has_latched_major_fault(health)
+        fault = sdk.describe_faults(health.fault)
+        latched = health.has_major_fault
         return BackendHealth(
             reachable=health.reachable,
             active=health.active,
@@ -215,8 +212,8 @@ class SdkBackend:
         health = sdk.get_health(gripper)
         if not health.reachable:
             return BackendRecovery("incomplete", RECOVERY_LINK_LOST)
-        if has_latched_major_fault(health):
-            return BackendRecovery("incomplete", RECOVERY_NOT_CLEARED.format(fault=describe_fault(health.fault)))
+        if health.has_major_fault:
+            return BackendRecovery("incomplete", RECOVERY_NOT_CLEARED.format(fault=sdk.describe_faults(health.fault)))
         return BackendRecovery("recovered", RECOVERED)
 
     def _state_of(self, gripper: Gripper, health: sdk.Health) -> BackendState:
@@ -239,8 +236,8 @@ class SdkBackend:
         health = sdk.get_health(gripper)
         if not health.reachable:
             return BackendMotion("refused", None, NOT_REACHABLE_MOTION)
-        if has_latched_major_fault(health):
-            return BackendMotion("refused", None, FAULT_LATCHED_MOTION.format(fault=describe_fault(health.fault)))
+        if health.has_major_fault:
+            return BackendMotion("refused", None, FAULT_LATCHED_MOTION.format(fault=sdk.describe_faults(health.fault)))
         if not health.active:
             return BackendMotion("refused", None, NOT_ACTIVE_MOTION)
         return None
@@ -248,20 +245,6 @@ class SdkBackend:
 
 def to_mm(metres: float | None) -> float | None:
     return None if metres is None else metres * MM_PER_M
-
-
-def has_latched_major_fault(health: sdk.Health) -> bool:
-    major_controller_fault = sdk.severity(health.fault.controller_fault()) == FaultSeverity.Major
-    return health.needs_recover or major_controller_fault
-
-
-def describe_fault(status: sdk.FaultStatus) -> str | None:
-    faults = []
-    if status.gripper_fault() not in NOT_A_FAULT:
-        faults.append(f"gripper fault {status.gripper_fault().name}")
-    if status.controller_fault() != ControllerFault.None_:
-        faults.append(f"controller fault {status.controller_fault().name}")
-    return "; ".join(faults) or None
 
 
 def describe_health(health: sdk.Health, fault: str | None, latched: bool) -> str:

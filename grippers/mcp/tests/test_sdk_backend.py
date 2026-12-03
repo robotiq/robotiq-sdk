@@ -21,15 +21,43 @@ def health_of(
     reachable=True,
     active=True,
     needs_recover=False,
+    has_major_fault=None,
     gripper_fault=sdk.GripperFault.None_,
     controller_fault=sdk.ControllerFault.None_,
 ):
-    fault = SimpleNamespace(gripper_fault=lambda: gripper_fault, controller_fault=lambda: controller_fault)
-    return SimpleNamespace(reachable=reachable, active=active, needs_recover=needs_recover, fault=fault)
+    fault = SimpleNamespace(
+        gripper_fault=lambda: gripper_fault,
+        controller_fault=lambda: controller_fault,
+        text=text_of(gripper_fault, controller_fault),
+    )
+    return SimpleNamespace(
+        reachable=reachable,
+        active=active,
+        needs_recover=needs_recover,
+        has_major_fault=needs_recover if has_major_fault is None else has_major_fault,
+        fault=fault,
+    )
+
+
+def text_of(gripper_fault, controller_fault):
+    named = []
+    if gripper_fault != sdk.GripperFault.None_:
+        named.append(f"gripper fault {gripper_fault.name}")
+    if controller_fault != sdk.ControllerFault.None_:
+        named.append(f"controller fault {controller_fault.name}")
+    return "; ".join(named) or None
 
 
 def state_of(opening_metres=0.04, object_detection=sdk.ObjectDetection.AtRequestedPosition):
     return SimpleNamespace(opening_metres=opening_metres, object_detection=object_detection)
+
+
+@pytest.fixture(autouse=True)
+def the_sdk_describes_the_faults_of_a_fake_health(monkeypatch):
+    describe = sdk.describe_faults
+    monkeypatch.setattr(
+        sdk, "describe_faults", lambda fault: fault.text if isinstance(fault, SimpleNamespace) else describe(fault)
+    )
 
 
 @pytest.fixture
@@ -224,7 +252,11 @@ def test_a_gripper_that_is_active_gets_its_motion_without_an_activation(backend,
     [
         (health_of(reachable=False), None, "not reachable"),
         (health_of(needs_recover=True), None, "gripper_recover"),
-        (health_of(controller_fault=sdk.ControllerFault.EmergencyStop), None, "gripper_recover"),
+        (
+            health_of(has_major_fault=True, controller_fault=sdk.ControllerFault.EmergencyStop),
+            None,
+            "gripper_recover",
+        ),
         (health_of(active=False), None, "gripper_activate"),
     ],
     ids=["unreachable", "fault-latched", "controller-fault", "not-active"],
@@ -286,14 +318,6 @@ def test_a_healthy_gripper_reports_no_fault(backend):
     assert (health.reachable, health.active, health.fault, health.fault_needs_recover) == (True, True, None, False)
 
 
-def test_the_no_communication_code_is_not_a_fault(backend, monkeypatch):
-    monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of(gripper_fault=sdk.GripperFault.NoCommunication))
-
-    health = backend.health()
-
-    assert (health.fault, health.fault_needs_recover) == (None, False)
-
-
 def test_a_gripper_fault_is_named_and_a_major_one_needs_a_recovery(backend, monkeypatch):
     monkeypatch.setattr(
         sdk,
@@ -307,25 +331,23 @@ def test_a_gripper_fault_is_named_and_a_major_one_needs_a_recovery(backend, monk
     assert "gripper_recover" in health.detail
 
 
-def test_an_undefined_fault_code_is_named_by_its_reserved_member(backend, monkeypatch):
-    monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of(gripper_fault=sdk.GripperFault.Reserved1))
-
-    assert backend.health().fault == "gripper fault Reserved1"
-
-
 @pytest.mark.parametrize(
-    ("fault", "needs_recover"),
+    ("fault", "has_major_fault"),
     [
         (sdk.ControllerFault.EmergencyStop, True),
         (sdk.ControllerFault.Supply24VNotDetected, False),
     ],
 )
-def test_a_controller_fault_is_named_and_needs_a_recovery_only_when_major(backend, monkeypatch, fault, needs_recover):
-    monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of(controller_fault=fault))
+def test_a_controller_fault_is_named_and_the_recovery_is_offered_when_the_sdk_says_it_is_major(
+    backend, monkeypatch, fault, has_major_fault
+):
+    monkeypatch.setattr(
+        sdk, "get_health", lambda gripper: health_of(has_major_fault=has_major_fault, controller_fault=fault)
+    )
 
     health = backend.health()
 
-    assert (health.fault, health.fault_needs_recover) == (f"controller fault {fault.name}", needs_recover)
+    assert (health.fault, health.fault_needs_recover) == (f"controller fault {fault.name}", has_major_fault)
 
 
 def test_both_faults_are_reported_together(backend, monkeypatch):
@@ -695,7 +717,11 @@ def test_a_motion_during_which_a_controller_fault_latches_is_incomplete(backend,
     monkeypatch.setattr(
         sdk,
         "get_health",
-        lambda gripper: health_of(controller_fault=sdk.ControllerFault.EmergencyStop) if calls.moves else health_of(),
+        lambda gripper: (
+            health_of(has_major_fault=True, controller_fault=sdk.ControllerFault.EmergencyStop)
+            if calls.moves
+            else health_of()
+        ),
     )
 
     motion = backend.move_to(0.0, 0.2, 150.0, 10.0)
