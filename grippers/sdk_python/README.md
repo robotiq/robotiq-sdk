@@ -7,11 +7,11 @@ nanobind. Import name: `robotiq_grippers`.
 covers what one consumer, the Robotiq MCP server, needs. Any name may change in
 any release.
 
-- Its control functions (`move_to`, `open`, `close`, `get_state`, `get_health`
-  and their four result types) bind the SDK's internal `Robotiq::detail`
-  functions, which the public control API will replace. When it does, the
-  bindings will be redone on it, and the names, arguments and result types of
-  these functions will change.
+- Its control functions (`move_to`, `open`, `close`, `get_state`, `get_health`,
+  `describe_faults` and their four result types) bind the SDK's internal
+  `Robotiq::detail` functions, which the public control API will replace. When
+  it does, the bindings will be redone on it, and the names, arguments and
+  result types of these functions will change.
 - The public register-level API (`setCommand`, `getCommand`, `getStatus`,
   `getMostRecentStampedExchange`, the exchange waits and the unit conversions)
   is not bound yet.

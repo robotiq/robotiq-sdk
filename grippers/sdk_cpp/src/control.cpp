@@ -8,6 +8,8 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <string_view>
 
 #include <Robotiq/gripper.hpp>
 #include <Robotiq/gripper/command.hpp>
@@ -16,12 +18,14 @@
 #include <Robotiq/gripper/fault_status.hpp>
 #include <Robotiq/gripper/stamped_exchange.hpp>
 #include <Robotiq/gripper/status.hpp>
+#include <Robotiq/gripper/to_string.hpp>
 #include <Robotiq/gripper/units.hpp>
 #include <Robotiq/gripper/wait.hpp>
 
 namespace Robotiq::detail {
 namespace {
 constexpr std::chrono::milliseconds kMotionStartWindow{200};
+constexpr std::string_view kHexDigits = "0123456789ABCDEF";
 
 std::optional<GripperCommand> motionCommand(const Gripper& gripper,
                                             double openingMetres,
@@ -49,6 +53,22 @@ bool sendAndWaitForEcho(Gripper& gripper, const GripperCommand& command, std::ch
 {
    return setCommandAndWaitForExchange(gripper, command, remainingUntil(deadline))
        && waitForPositionEcho(gripper, command.positionRequest, remainingUntil(deadline));
+}
+
+// A code too is written, since the manual leaves some undefined and toString() calls those Unrecognized.
+void appendFault(std::string& text, std::string_view kind, std::string_view name, uint8_t code)
+{
+   if(!text.empty())
+   {
+      text += "; ";
+   }
+   text += kind;
+   text += ' ';
+   text += name;
+   text += " (0x";
+   text += kHexDigits[code >> 4];
+   text += kHexDigits[code & 0x0F];
+   text += ')';
 }
 
 void allowMotionToStart(const Gripper& gripper, std::chrono::steady_clock::time_point deadline)
@@ -119,8 +139,33 @@ Health getHealth(const Gripper& gripper)
    const GripperStatus status = gripper.getStatus();
    const bool isReachable = gripper.connectionState() == ConnectionState::Operational;
    const bool isActive = status.gripperStatus.activationState() == ActivationState::Complete;
-   const bool hasMajorFault = severity(status.faultStatus.gripperFault()) == FaultSeverity::Major;
-   return {isReachable, isActive, status.faultStatus, hasMajorFault};
+   const bool hasMajorGripperFault = severity(status.faultStatus.gripperFault()) == FaultSeverity::Major;
+   const bool hasMajorControllerFault = severity(status.faultStatus.controllerFault()) == FaultSeverity::Major;
+   return {isReachable,
+           isActive,
+           status.faultStatus,
+           hasMajorGripperFault,
+           hasMajorGripperFault || hasMajorControllerFault};
+}
+
+std::optional<std::string> describeFaults(FaultStatus fault)
+{
+   std::string text;
+   const GripperFault gripperFault = fault.gripperFault();
+   if(gripperFault != GripperFault::None && gripperFault != GripperFault::NoCommunication)
+   {
+      appendFault(text, "gripper fault", toString(gripperFault), static_cast<uint8_t>(gripperFault));
+   }
+   const ControllerFault controllerFault = fault.controllerFault();
+   if(controllerFault != ControllerFault::None)
+   {
+      appendFault(text, "controller fault", toString(controllerFault), static_cast<uint8_t>(controllerFault));
+   }
+   if(text.empty())
+   {
+      return std::nullopt;
+   }
+   return text;
 }
 
 } // namespace Robotiq::detail

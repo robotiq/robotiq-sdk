@@ -21,3 +21,7 @@ __pycache__/
 /dev/.qtcreator/
 /dev/*.user
 /dev/.vscode/
+
+# Created by `uv run` in grippers/mcp/; its robotiq-grippers source is a local path until the package is published.
+/grippers/mcp/uv.lock
+/grippers/mcp/dist/

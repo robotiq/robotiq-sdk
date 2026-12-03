@@ -6,6 +6,7 @@
 
 #include <nanobind/stl/chrono.h>
 #include <nanobind/stl/optional.h>
+#include <nanobind/stl/string.h>
 
 #include <Robotiq/detail/control.hpp>
 #include <Robotiq/gripper.hpp>
@@ -45,7 +46,8 @@ void bindControl(nb::module_& m)
       .def_ro("reachable", &Health::reachable)
       .def_ro("active", &Health::active)
       .def_ro("fault", &Health::fault)
-      .def_ro("needs_recover", &Health::needsRecover);
+      .def_ro("needs_recover", &Health::needsRecover)
+      .def_ro("has_major_fault", &Health::hasMajorFault);
 
    defMotion(m,
              "move_to",
@@ -94,7 +96,17 @@ void bindControl(nb::module_& m)
          &getHealth,
          nb::arg("gripper"),
          "Read the link, activation and fault state from the latest status. Non-blocking.\n\n"
-         "See Robotiq::detail::getHealth in the C++ SDK for when the fields are stale and what needs_recover "
-         "covers.\n\n"
+         "See Robotiq::detail::getHealth in the C++ SDK for when the fields are stale and what needs_recover and "
+         "has_major_fault cover: needs_recover reads the gripper's fault only, has_major_fault the controller's as "
+         "well.\n\n"
+         "Provisional: this function will change when the SDK's public control API is defined.");
+
+   m.def("describe_faults",
+         &describeFaults,
+         nb::arg("fault"),
+         "Name the faults of a FaultStatus for a message to a person, such as \"gripper fault ActionDelayed "
+         "(0x05); controller fault EmergencyStop (0x0C)\", or None when there is no fault to report. A communication "
+         "gap (GripperFault.NoCommunication) is not reported, since it clears on its own; a controller fault always "
+         "is. The wording is for people: do not parse it.\n\n"
          "Provisional: this function will change when the SDK's public control API is defined.");
 }

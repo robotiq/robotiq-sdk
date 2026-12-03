@@ -24,6 +24,7 @@ as STM32 microcontrollers.
 - [Robust example walkthrough](docs/05-robust-example-walkthrough.md)
 - [Embedded / bare-metal builds](docs/06-embedded-builds.md).
 - [Python bindings](sdk_python/README.md), provisional, and their [design decision](docs/adr/0001-nanobind-for-python-bindings.md).
+- [MCP server](mcp/README.md), in development: an MCP server that lets Claude drive a 2F gripper.
 
 ## Feature requests and bug reports
 Submit here:

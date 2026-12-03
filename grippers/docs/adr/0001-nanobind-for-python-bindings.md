@@ -35,11 +35,11 @@ with one `pip install` on Linux, Windows and macOS.
   `make_fake_gripper`, which is the C++ type's own. The `logger` argument of the
   constructors is not exposed: the SDK's default logger is used.
 - **The control functions are internal to the SDK.** The bindings bind
-  `Robotiq::detail::moveTo`, `open`, `close`, `getState` and `getHealth`
-  (`Robotiq/detail/control.hpp`), which the SDK may change in any release until
-  its public control API is designed. The parity check scans those headers along
-  with the public ones, so a change is a compile or parity failure in the same
-  repository, whose version the wheel follows.
+  `Robotiq::detail::moveTo`, `open`, `close`, `getState`, `getHealth` and
+  `describeFaults` (`Robotiq/detail/control.hpp`), which the SDK may change in
+  any release until its public control API is designed. The parity check scans
+  those headers along with the public ones, so a change is a compile or parity
+  failure in the same repository, whose version the wheel follows.
 - **The package is provisional as a whole.** It is the surface one consumer, the
   MCP server, needs, not the Python API of the SDK, and its control functions
   are the ones the public control API will replace. The MCP server's tools are

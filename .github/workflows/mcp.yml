@@ -1,0 +1,53 @@
+name: mcp
+
+# No path filters: mcp-ci-gate is meant to be a required check, and a workflow
+# skipped by a path filter would leave it pending.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  mcp-server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: |
+            3.13
+            3.12
+      - name: Build the bindings wheel from this repository
+        uses: ./.github/actions/build-bindings-wheel
+      - name: Test the server without hardware on Python 3.12 and 3.13
+        run: |
+          pytest=$(python3.12 -c "import tomllib; print(next(r for r in tomllib.load(open('grippers/mcp/pyproject.toml', 'rb'))['dependency-groups']['dev'] if r.startswith('pytest')))")
+          for py in python3.12 python3.13; do
+            "$py" -m venv "$RUNNER_TEMP/venv-$py"
+            "$RUNNER_TEMP/venv-$py/bin/pip" install "$pytest" dist/*.whl ./grippers/mcp
+            timeout 300 "$RUNNER_TEMP/venv-$py/bin/pytest" grippers/mcp/tests
+          done
+
+  # The one status check to require for the mcp package, once a maintainer adds
+  # it to the branch rules. Depends on every job above: add new jobs here,
+  # never to the rule. `if: always()` makes it run when a dependency failed;
+  # anything but success fails the gate.
+  mcp-ci-gate:
+    if: always()
+    needs: [mcp-server]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/actions
+      - uses: ./.github/actions/ci-gate
+        with:
+          needs: ${{ toJSON(needs) }}

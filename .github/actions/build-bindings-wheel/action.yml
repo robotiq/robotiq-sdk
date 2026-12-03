@@ -1,0 +1,22 @@
+name: Build the bindings wheel
+description: >
+  Builds the sdist of grippers/sdk_python, then the wheel from it, the way the
+  grippers workflow tests it. Needs python3.12 on the PATH (actions/setup-python)
+  and a checkout of the repository.
+
+inputs:
+  output-directory:
+    description: Where the sdist and the wheel go, relative to the workspace root.
+    default: dist
+
+runs:
+  using: composite
+  steps:
+    - name: Build the sdist, then the wheel from it
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        OUTPUT_DIRECTORY: ${{ inputs.output-directory }}
+      run: |
+        python3.12 -m pip install build
+        python3.12 -m build --outdir "$OUTPUT_DIRECTORY" ./grippers/sdk_python

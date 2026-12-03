@@ -1,0 +1,61 @@
+[project]
+name = "robotiq-mcp"
+dynamic = ["version"]
+description = "MCP server that lets Claude open, close, move, read and recover a Robotiq 2F gripper over a serial port (RS-485)"
+readme = "README.md"
+license = "BSD-3-Clause"
+requires-python = ">=3.12"
+authors = [{ name = "Robotiq", email = "support@robotiq.com" }]
+keywords = ["robotiq", "gripper", "robotics", "modbus"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
+]
+dependencies = [
+    "anyio==4.16.0",
+    "fastmcp==4.2.6",
+    "pydantic==2.14.4",
+    "pyserial==3.5",
+    "robotiq-grippers==3.2.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/robotiq/robotiq-sdk"
+Issues = "https://github.com/robotiq/robotiq-sdk/issues"
+
+[project.scripts]
+robotiq-mcp = "robotiq_mcp.server:main"
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+]
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "../../VERSION"
+pattern = "\\A(?P<version>\\d+\\.\\d+\\.\\d+)\\n"
+
+[tool.hatch.build.targets.wheel]
+packages = ["robotiq_mcp"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["/tests"]
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "../../VERSION" }]
+
+[tool.uv.sources]
+robotiq-grippers = { path = "../sdk_python" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

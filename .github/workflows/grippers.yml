@@ -264,9 +264,9 @@ jobs:
       - name: Check every public function is bound or listed as not exposed
         run: python3 sdk_python/tools/check_parity.py
       - name: Build the sdist, then the wheel from it
-        run: |
-          python3.12 -m pip install build
-          python3.12 -m build --outdir dist ./sdk_python
+        uses: ./.github/actions/build-bindings-wheel
+        with:
+          output-directory: grippers/dist
       - name: Check the wheel
         run: python3 sdk_python/tools/check_wheel.py dist/*.whl
       - name: Test the wheel on Python 3.12 and 3.13
