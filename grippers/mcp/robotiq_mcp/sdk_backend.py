@@ -48,7 +48,7 @@ STOPPED = (
 )
 TIMED_OUT = (
     "The call stopped waiting after {timeout:g} s but the motion was not cancelled: the request stays in "
-    "force and the fingers may still move later, for example when a lost link comes back. There is no "
+    "force and the fingers may still move later while the gripper stays active. There is no "
     "stop command; another motion replaces it. Read gripper_get_health, then gripper_get_state, before acting."
 )
 NOT_SENT = "Nothing was sent: the SDK could not convert the request for this gripper's profile."
@@ -86,7 +86,7 @@ ACTIVATION_FAULT = (
 )
 ACTIVATION_TIMEOUT = (
     "The gripper did not finish activating in time. Its calibration sweep through the full range may have run "
-    "and may still run, and an earlier request may still be in force, for example when a lost link comes back. "
+    "and may still run, and an earlier request may still be in force. "
     "Read gripper_get_health, then gripper_get_state, before acting."
 )
 LINK_DOWN = (
@@ -131,7 +131,7 @@ RECOVERY_LINK_LOST = (
 )
 RECOVERY_TIMEOUT = (
     "The recovery handshake did not complete in time: the fingers may have swept their full range and may "
-    "still sweep, and an earlier request may still be in force, for example when a lost link comes back. "
+    "still sweep, and an earlier request may still be in force. "
     "Read gripper_get_health, then gripper_get_state, before acting."
 )
 

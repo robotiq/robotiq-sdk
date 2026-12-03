@@ -124,8 +124,9 @@ part. Keep the motion tools on ask-each-time in the client and do not allow-list
 After a 24 V cut the gripper comes back not activated and does nothing by itself (seen on
 a 2F-85 after a short cut, with the server left running and no reconnect needed): motions
 are refused until `gripper_activate` runs, which sweeps the fingers through their full
-range, so clear the jaws first. A request already sent when the link is lost some other way may still be carried
-out when the link comes back.
+range, so clear the jaws first. When the link is lost while the gripper stays powered and
+active (the USB or RS-485 side), a request already sent may still be carried out when the
+link comes back; that case has not been tried on a bench.
 
 ## Privacy Policy
 
