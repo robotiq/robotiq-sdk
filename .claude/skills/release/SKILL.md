@@ -8,7 +8,7 @@ description: Cut a release of robotiq-sdk (robotiq/robotiq-sdk), the repository 
 Do a release the same, safe way every time. Work through the steps in order; do not skip ahead. Everything is done with `git` and `gh`.
 
 Helper files in this directory:
-- `preflight.sh` — read-only report: last tag, CI on main, open PRs, PRs merged since the tag, public API diff of each SDK, build/CI input changes.
+- `preflight.sh` — read-only report: last tag, CI on main, open PRs, PRs merged since the tag, public API diff of each SDK and of the Python bindings, build/CI input changes.
 - `bump.sh X.Y.Z` — local only: branch `release/vX.Y.Z` from `origin/main`, write `X.Y.Z` to the root `VERSION` and to the `robotiq-grippers==` pin of `grippers/mcp/pyproject.toml`, check the diff is those 2 files/1 line each, commit. Pushes nothing.
 - `merge-ready.sh <pr> X.Y.Z` — read-only: names every blocker under the main ruleset; exit 0 = ready.
 - `tag-check.sh <pr> X.Y.Z [--verify]` — read-only: pre-tag checks and the exact commands to run; with `--verify`, post-publish checks (tag → merge commit, annotated, VERSION, release not a draft, CI of the tag run).
@@ -61,6 +61,7 @@ Inputs to go through, for each SDK:
 - **grippers:** the public header and data file diff (`preflight.sh --full-diff`; the documented API is `grippers/README.md` plus `Robotiq/gripper/`, `gripper.hpp` and the installed `sdk_cpp/data/device_profiles.json`, `detail/` is not public). In the data file, a renamed or removed `name` or field, a changed unit, or a `schema_version` change breaks its readers.
 - **tsf:** the C++ SDK headers (`tsf/sdk_cpp/*.h`), and the behaviour of the user-facing tools: the launchers, `quick_connect.py` and the web viewer options, the firmware flashing tool. preflight.sh lists the files of these tools that changed; what counts as documented is in the tsf READMEs.
 - **mcp:** the documented API of `grippers/mcp/README.md` ("Versioning"): tool names, their arguments, the `outcome` values, the result fields and the environment variables. preflight.sh shows the diff of `grippers/mcp/robotiq_mcp/server.py`, `models.py`, `backend.py` and `connection.py` (where the variables are read); a renamed or removed tool, argument, `outcome` value or field is a breaking change.
+- **python bindings:** `robotiq-grippers` (`grippers/sdk_python/`) is provisional (its README): any name may change in any release. Its API is the stubs in `robotiq_grippers/_core.pyi`, and it binds `Robotiq::detail`, so a header diff does not show a change to it. preflight.sh shows the diff of `robotiq_grippers/` and of `detail/`; read it, name a change in the release notes, and remember that the server (`mcp`) uses these names.
 - Every merged PR from step 1, and the build/CI inputs preflight lists (`VERSION`, `cmake/`, each `sdk_cpp/CMakeLists.txt`, `.github/`).
 
 - Additions only → **minor**.
