@@ -74,9 +74,13 @@ function) and on one that names no function (renamed or removed).
 Fails when a wheel lacks something a published one needs: the `cp312-abi3` tag,
 a stable-ABI module (`_core.abi3.so` or `_core.pyd`), the stubs and `py.typed`,
 the licence texts of the SDK and of what is linked into the module, and the
-metadata the package index and the plugin directory show. It does not check the
-platform tag: a plain Linux build is tagged `linux_x86_64`, which a package
-index rejects, and that belongs with publication.
+metadata the package index and the plugin directory show. A `win_amd64` wheel
+must also hold `robotiq_grippers.libs/msvcp140*.dll`: the module is built
+against the dynamic C++ runtime, and `delvewheel` (the repair step of
+cibuildwheel on Windows) copies the DLL into the wheel so that a PC without the
+Visual C++ Redistributable can import it. It does not check the platform tag:
+a plain Linux build is tagged `linux_x86_64`, which a package index rejects,
+and that belongs with publication.
 
 ## Tests
 
