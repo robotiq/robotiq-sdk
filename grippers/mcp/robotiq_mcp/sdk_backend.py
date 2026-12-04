@@ -64,26 +64,26 @@ NOT_REACHABLE_MOTION = (
     f"Nothing was sent: the gripper is not reachable (its link is down). {REQUEST_STAYS} Read gripper_get_health."
 )
 CHECK_THE_CAUSE = (
-    "With the user's agreement, gripper_recover can try to reset it; if the fault stays, ask the user to "
-    "check its cause (emergency stop, 24 V supply, overcurrent)."
+    "Tell the user: they can ask for a recovery or power-cycle the gripper, and if the fault stays, check its "
+    "cause (emergency stop, 24 V supply, overcurrent). Do not start a recovery yourself."
 )
 CHECK_THE_CONTROLLER_CAUSE = (
-    "A controller fault such as an emergency stop may clear by itself once its cause is gone: ask the user to "
+    "A controller fault such as an emergency stop may clear by itself once its cause is gone: tell the user to "
     "remove the cause (release the emergency stop, check the 24 V supply), then read gripper_get_health again. "
-    "Only if the fault is still reported, and with the user's agreement, call gripper_recover: it releases "
-    "anything the gripper holds and sweeps the fingers, so never while the cause remains."
+    "If the fault is still reported, they can ask for a recovery, which releases anything the gripper holds "
+    "and sweeps the fingers, so never while the cause remains. Do not start it yourself."
 )
 FAULT_LATCHED_MOTION = "Nothing was sent: a major fault is latched ({fault}). {advice}"
 NOT_ACTIVE_MOTION = (
     "Nothing was sent: the gripper is not activated, or its calibration is still running. Activating it moves "
     "the fingers through their full range: read gripper_get_health, and when the calibration is not running, "
-    "make sure the jaws are empty and clear, get the user's agreement and call gripper_activate."
+    "tell the user they can ask for the activation once the jaws are empty and clear. Do not start it yourself."
 )
 ACTIVATED = "The gripper is activated: it calibrated itself by moving the fingers through their full range."
 ALREADY_ACTIVE = "The gripper was already active: nothing was done and the fingers did not move."
 ACTIVATION_FAULT = (
-    "Nothing was done: the gripper refused to activate because a major fault is latched. With the user's "
-    "agreement, gripper_recover can try to reset it."
+    "Nothing was done: the gripper refused to activate because a major fault is latched. Tell the user: they "
+    "can ask for a recovery, or power-cycle the gripper."
 )
 ACTIVATION_TIMEOUT = (
     "The gripper did not finish activating in time. Its calibration sweep through the full range may have run "
@@ -98,8 +98,8 @@ LINK_DOWN = (
 )
 NOT_ACTIVE = (
     "The gripper is not activated, or its calibration is still running (the fingers may be moving). Motions are "
-    "refused until it is active: when the calibration is not running, ask the user to clear the jaws, then "
-    "call gripper_activate."
+    "refused until it is active: when the calibration is not running, tell the user they can ask for the "
+    "activation once the jaws are empty and clear. Do not start it yourself."
 )
 FAULT_LATCHED_HEALTH = "A major fault is latched ({fault}). {advice}"
 AFTER_POWER_CYCLE = (

@@ -64,15 +64,15 @@ INSTRUCTIONS = (
     "gripper_get_health, then gripper_get_state, before acting. The fingers can pinch: keep hands clear of "
     "them while the server is connected, because after incomplete they can still move. If the user names a "
     "gripper that gripper_list_grippers does not list, do not use another one in its place: say which "
-    "grippers there are and ask which one they mean. A gripper that is not active (active=false in "
-    "gripper_get_health) refuses every motion until gripper_activate has activated it. That sweeps the "
-    "fingers through their full range: unless the user has already said that the fingers and what is near "
-    "them are clear, tell them and ask before calling it."
+    "grippers there are and ask which one they mean. A motion is refused while the gripper is not active "
+    "(active=false in gripper_get_health) or a major fault is latched. Call gripper_activate or "
+    "gripper_recover only when the user's own message asks for it: both sweep the fingers through their full "
+    "range. Otherwise say the user can ask, or power-cycle the gripper."
 )
 
 SIMULATED_NOTE = (
     " This server drives a simulated gripper: nothing real moves. Say the results are simulated, and skip the "
-    "warnings about the fingers and the question before gripper_activate; finger wording in details and "
+    "finger warnings and the wait for the user to ask for gripper_activate; finger wording in details and "
     "descriptions is written for a real gripper and does not describe this one. Only while results say "
     f'backend="{SIMULATED_BACKEND}": any other value, such as "{REAL_BACKEND}", is real and every warning stands.'
 )
@@ -267,11 +267,11 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
             that was just powered or whose 24 V was cut. The motion tools refuse until it is active.
 
             The calibration moves the fingers through their full range, which can crush or drop anything
-            between them, and a calibration done on an object is wrong: call it only when the jaws are
-            empty and clear. An active gripper is left alone. Refused when a major fault is latched (use
-            gripper_recover) and when the gripper is not reachable. outcome="incomplete" means the
-            calibration may still be running: do not call it again, and read gripper_get_health, then
-            gripper_get_state, before acting.
+            between them, and a calibration done on an object is wrong: call it only when the user's own
+            message asks for the activation, and the jaws are empty and clear. An active gripper is left
+            alone. Refused when a major fault is latched (the user can ask for a recovery) and when the
+            gripper is not reachable. outcome="incomplete" means the calibration may still be running: do
+            not call it again, and read gripper_get_health, then gripper_get_state, before acting.
             """
         ),
     )
@@ -286,7 +286,7 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
             Reset one gripper that reports a latched major fault.
 
             The reset releases anything the gripper holds and moves the fingers through their full
-            range: call it only when the user has asked for the recovery or agreed to it. Only for a
+            range: call it only when the user's own message asks for the recovery. Only for a
             gripper whose gripper_get_health shows fault_needs_recover=true: it is refused when no major
             fault is latched and when the gripper is not reachable.
             outcome="incomplete" means the fingers may still be sweeping their full range, that the

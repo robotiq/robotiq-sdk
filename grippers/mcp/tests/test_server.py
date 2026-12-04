@@ -369,11 +369,12 @@ def test_the_instructions_tell_the_caller_to_ask_when_a_named_gripper_is_not_lis
     assert "ask which one they mean" in INSTRUCTIONS
 
 
-def test_the_instructions_tell_the_caller_to_ask_before_activating_a_gripper():
+def test_the_instructions_leave_the_activation_and_the_recovery_to_the_user_who_asks_for_them():
     assert "active=false in gripper_get_health" in INSTRUCTIONS
-    assert "gripper_activate" in INSTRUCTIONS
-    assert "sweeps the fingers through their full range" in INSTRUCTIONS
-    assert "ask before calling it" in INSTRUCTIONS
+    assert "Call gripper_activate or gripper_recover only when the user's own message asks for it" in INSTRUCTIONS
+    assert "sweep the fingers through their full range" in INSTRUCTIONS
+    assert "power-cycle the gripper" in INSTRUCTIONS
+    assert "agree" not in INSTRUCTIONS
 
 
 def simulated_instructions():
@@ -528,7 +529,7 @@ def test_the_tools_over_the_sdk_backend_on_the_simulated_gripper():
     closed = call(mcp, "gripper_close", gripper_name=GRIPPER_NAME)
     refusal = call(mcp, "gripper_recover", gripper_name=GRIPPER_NAME)
 
-    assert refused_move.outcome == "refused" and "gripper_activate" in refused_move.detail
+    assert refused_move.outcome == "refused" and "ask for the activation" in refused_move.detail
     assert activated.outcome == "activated"
     assert (moved.outcome, moved.achieved_opening_mm) == ("reached", pytest.approx(40.0, abs=1.0))
     assert (closed.outcome, closed.object_detected) == ("reached", False)
@@ -540,8 +541,16 @@ def test_the_instructions_say_what_a_refusal_and_an_incomplete_motion_mean():
     assert "after incomplete they can still move" in INSTRUCTIONS
 
 
-def test_the_recovery_is_only_for_a_user_who_asked_or_agreed(tools):
-    assert "asked for the recovery or agreed" in tools["gripper_recover"].description
+def test_the_recovery_is_only_for_a_user_who_asked_for_it(tools):
+    description = " ".join(tools["gripper_recover"].description.split())
+    assert "only when the user's own message asks for the recovery" in description
+    assert "agree" not in description
+
+
+def test_the_activation_is_only_for_a_user_who_asked_for_it(tools):
+    description = " ".join(tools["gripper_activate"].description.split())
+    assert "only when the user's own message asks for the activation" in description
+    assert "agree" not in description
 
 
 @pytest.mark.parametrize(
@@ -755,5 +764,5 @@ def test_the_activation_description_says_what_the_sweep_does_and_when_it_is_refu
     description = " ".join(tools["gripper_activate"].description.split())
     assert "full range" in description
     assert "empty and clear" in description
-    assert "gripper_recover" in description
+    assert "ask for a recovery" in description
     assert "do not call it again" in description

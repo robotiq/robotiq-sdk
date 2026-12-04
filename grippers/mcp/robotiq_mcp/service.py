@@ -33,8 +33,8 @@ ACTIVATION_NOT_REACHABLE = (
     f"{REQUEST_STAYS} Check the cable and the power, then read gripper_get_health."
 )
 ACTIVATION_FAULT_LATCHED = (
-    "A major fault is latched and activating does not clear it, so nothing was done. With the user's "
-    "agreement, gripper_recover can try to reset it."
+    "A major fault is latched and activating does not clear it, so nothing was done. Tell the user: they "
+    "can ask for a recovery, or power-cycle the gripper."
 )
 NO_FAULT = (
     "No major fault is latched, so nothing was done: a recovery would release anything the gripper holds "

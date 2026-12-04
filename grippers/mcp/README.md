@@ -59,7 +59,7 @@ variable name is not caught, and a real gripper is used if one is connected.
 
 The simulated gripper starts like one that was just powered: it is not active, so its first
 motion is refused until `gripper_activate` has run. The instructions of the simulated server tell
-Claude to call it without asking, since no finger moves for real.
+Claude to call it without waiting for the user to ask, since no finger moves for real.
 
 Keep the simulated server under its own name and do not allow-list its tools: a permission rule
 belongs to the server's name, so it would still apply if that name were later pointed at a real
@@ -100,8 +100,8 @@ Claude asks again unless the variables are set.
 | `gripper_get_state` | Opening in millimetres and the gripper's own object detection. |
 | `gripper_get_health` | Reachable, active, fault, and whether a recovery is needed. |
 | `gripper_open`, `gripper_close`, `gripper_move_to` | Move the fingers. Return an `outcome`: `reached`, `stopped_on_object`, `incomplete` or `refused`. |
-| `gripper_activate` | Activate a gripper that is not active: it calibrates by moving the fingers through their full range, so the jaws must be empty and clear. Refused while a major fault is latched. A gripper that is already active is left alone. |
-| `gripper_recover` | Reset a gripper that reports a latched major fault. Refused when no fault is latched. |
+| `gripper_activate` | Activate a gripper that is not active: it calibrates by moving the fingers through their full range, so the jaws must be empty and clear. Claude calls it only when the user's own message asks for it. Refused while a major fault is latched. A gripper that is already active is left alone. |
+| `gripper_recover` | Reset a gripper that reports a latched major fault: it releases anything the gripper holds and sweeps the fingers. Claude calls it only when the user's own message asks for it. Refused when no fault is latched. |
 
 ## Example prompts
 
@@ -115,10 +115,12 @@ Claude asks again unless the variables are set.
   activate the gripper: a motion on a gripper that is not active (after power-up, or
   after a 24 V cut) is refused, and `gripper_get_state` reports no opening, until
   `gripper_activate` has run its calibration, which moves the fingers through their
-  full range. The server's instructions tell Claude to say so and ask before calling
-  it, unless the user has already said the fingers and what is near them are clear.
-  A server run with `ROBOTIQ_GRIPPER_SIMULATED=1` drops that question and the warnings
-  about the fingers from its instructions, since nothing real moves.
+  full range. The server's instructions tell Claude to call `gripper_activate`, and
+  `gripper_recover` for a latched major fault, only when the user's own message asks
+  for it. Otherwise Claude reports the refusal, and the user can ask for it or
+  power-cycle the gripper. A server run with `ROBOTIQ_GRIPPER_SIMULATED=1` drops that
+  wait for the activation and the warnings about the fingers from its instructions,
+  since nothing real moves.
 - Opening, speed and effort are limited by the server whatever the model asks for:
   the opening to the model's range, the speed to the model's speed range (full
   speed when omitted), the effort to 0.0 to 1.0 (0.2 when omitted). Every clamp is
@@ -173,10 +175,10 @@ limits the server applies are the gripper's own range, not a safe bound for a gi
 part. Keep the motion tools on ask-each-time in the client and do not allow-list them.
 After a 24 V cut the gripper comes back not activated and does nothing by itself (seen on
 a 2F-85 after a short cut, with the server left running and no reconnect needed): motions
-are refused until `gripper_activate` runs, which sweeps the fingers through their full
-range, so clear the jaws first. When the link is lost while the gripper stays powered and
-active (the USB or RS-485 side), a request already sent may still be carried out when the
-link comes back; that case has not been tried on a bench.
+are refused until the user asks for the activation (`gripper_activate`), which sweeps the
+fingers through their full range, so clear the jaws first. When the link is lost while the
+gripper stays powered and active (the USB or RS-485 side), a request already sent may still
+be carried out when the link comes back; that case has not been tried on a bench.
 
 ## Privacy Policy
 
