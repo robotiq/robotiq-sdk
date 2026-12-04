@@ -155,7 +155,7 @@ code { font-family: var(--f-mono); font-size: .92em; }
 const D = /*__REPORT_DATA__*/null;
 const $ = id => document.getElementById(id), css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const model = (f, F) => F <= 0 ? 0 : f.Cmax * F / (F + f.K);
-const FIT_NAME = { k6: "K fixed at 6 N (one gain per taxel)", free: "Cmax and K free" };
+const FIT_NAME = { gain: "Gain method, K fixed at 6 N (one gain per taxel)", k6: "Gain method, K fixed at 6 N (one gain per taxel)", free: "Free-K method, Cmax and K free" };
 const S = { pad: 0, t: 0, cell: "force" };
 const ses = D.session, tm = D.timing, speeds = D.force_table.map(r => r[0]);
 const fOf = s => { const r = D.force_table.find(x => x[0] === s); return r ? r[1] : NaN; };
@@ -221,7 +221,7 @@ function header() {
   $("envCap0").textContent = `Finger 0 · ${ses.fingers[0] || ""}`; $("envCap1").textContent = `Finger 1 · ${ses.fingers[1] || ""}`;
   $("notes").innerHTML = `
     <li>Force per taxel = grip force ÷ ${nLoaded} loaded taxels on the pad. Grip force from the speed → force table: ${D.force_table.map(r => `${r[0]} → ${r[1].toFixed(1)} N`).join(", ")}.</li>
-    <li>${D.fit_method === "free" ? "Fit by least squares on every point of the taxel, Cmax ≥ 0, 0.01 ≤ K ≤ 10 000 N." : `Fit by least squares with K fixed at the standard ${D.std ? D.std.K : 6} N, Cmax only: the standard count is then one gain per taxel, ${D.std ? D.std.Cmax : 1200} / Cmax, which keeps the share of a taxel that a contact covers (calibration.md 2.11).`} Same values as the calibration .csv and .inc files.</li>
+    <li>${D.fit_method === "free" ? "Fit by least squares on every point of the taxel, Cmax ≥ 0, 0.01 ≤ K ≤ 10 000 N." : `Gain method: fit by least squares with K fixed at the standard ${D.std ? D.std.K : 6} N, Cmax only: the standard count is then one gain per taxel, ${D.std ? D.std.Cmax : 1200} / Cmax, which keeps the share of a taxel that a contact covers (calibration.md 2.11).`} Same values as the calibration .csv and .inc files.</li>
     <li>Free-fit K: K of the same points fitted with Cmax and K both free. ${D.k_check ? esc(D.k_check.text) : ""}</li>
     <li>After opening, each grip waits at least ${tm.wait_min_s ?? 2} s, then until every loaded taxel is back within 30 counts of its baseline and falling less than 15 counts/s, at most ${tm.wait_max_s ?? 5} s.</li>
     <li>Left out of the fit: grips without contact, and grips that started while the previous grip's counts were not back. Then, per taxel, points further than 4 robust standard deviations from a first free fit (Cmax and K); the taxel is fitted again without them. All are listed in <code>grips.csv</code> and <code>points.csv</code>.</li>

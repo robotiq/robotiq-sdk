@@ -13,14 +13,19 @@ Model, per taxel (calibration.md, section 2.1):
 
 Fit methods (calibration.md 2.10 and 2.11):
 
-- "k6" (M4, default): K fixed at the standard K, 6 N, only Cmax fitted. The
-  conversion count -> N -> standard count is then one gain per taxel,
-  1200 / Cmax, and keeps the share of a taxel that a contact covers.
-- "free" (M3): Cmax and K fitted. Most precise when contacts cover whole
-  taxels.
+- "gain" (M4, default, the gain method): K fixed at the standard K, 6 N, only
+  Cmax fitted. The conversion count -> N -> standard count is then one gain
+  per taxel, 1200 / Cmax, and keeps the share of a taxel that a contact
+  covers.
+- "free" (M3, the free-K method): Cmax and K fitted. Most precise when
+  contacts cover whole taxels.
 
 Both methods also record the free-fit K of each taxel (K_free): its median
 over the sensor is checked against the standard K (k_check()).
+
+Each calibration file also carries a force curve (force_curve()): the curve
+Cmax * F / (F + K) fitted to the sensor's calibrated counts, to estimate a
+force from a standard count (calibration.md 2.12).
 
 The calibration files also have a column A for a contact term, always 0.
 
@@ -49,11 +54,13 @@ K_MIN, K_MAX = 0.01, 10000.0
 MIN_POINTS = 6
 # Standard response, calibration.md 2.9: c_std = STD_CMAX * F / (F + STD_K)
 STD_CMAX, STD_K = 1200.0, 6.0
-FIT_METHODS = ("k6", "free")
-DEFAULT_FIT = "k6"
+FIT_METHODS = ("gain", "free")
+DEFAULT_FIT = "gain"
+OLD_FIT_NAMES = {"k6": "gain"}   # the name the gain method had in older sessions
 # A sensor whose median free-fit K is outside this range does not follow the
-# standard shape well: with "k6" its standard counts drift from the force the
-# standard curve gives (calibration.md 2.11.2).
+# standard shape: with "gain" its taxels still match each other, but its
+# standard counts drift from the standard curve 1200 F / (F + 6), so a force
+# needs the sensor's force curve (calibration.md 2.11.2 and 2.12).
 K_OK_RANGE = (4.5, 8.0)
 # K is only measurable on points that reach well past it: below about 2 K the
 # response is nearly linear and the free fit cannot tell K from Cmax / K. The
@@ -186,7 +193,7 @@ def fit_taxel(F, y, K=None) -> Optional[dict]:
     """Least squares fit of the model, Cmax >= 0, K_MIN <= K <= K_MAX.
 
     For a given K the model is linear in Cmax, so each K has a closed-form
-    best Cmax. With K given (method "k6"), that is the fit. Otherwise K is
+    best Cmax. With K given (method "gain"), that is the fit. Otherwise K is
     searched on a log grid, then refined by golden section around the best
     grid point. None with fewer than MIN_POINTS.
     """
@@ -401,7 +408,7 @@ def mark_early_starts(records: List[GripRecord], results: Dict[int, GripResult])
 
 def fit_all(results: List[GripResult], method: str = DEFAULT_FIT):
     """Fit every taxel on the points of the grips used (GripResult.ok), with
-    the fit method ("k6": K fixed at STD_K, or "free").
+    the fit method ("gain": K fixed at STD_K, or "free").
 
     Outliers are found with the free fit, whatever the method, because it
     follows the taxel's own shape: a K = 6 N curve on a taxel whose K is far
@@ -418,7 +425,7 @@ def fit_all(results: List[GripResult], method: str = DEFAULT_FIT):
     """
     if method not in FIT_METHODS:
         raise ValueError(f"unknown fit method {method!r}, expected one of {FIT_METHODS}")
-    K = STD_K if method == "k6" else None
+    K = STD_K if method == "gain" else None
     pts = {}
     for r in results:
         if not r.ok:
@@ -468,6 +475,36 @@ def complete_fits(fits):
     return out, filled
 
 
+def standard_count(c, f) -> float:
+    """Count above baseline -> standard count with one taxel's fit
+    (calibration.md 2.12): 1200 K c / (K c + 6 (Cmax - c)), c in [0, Cmax]."""
+    if c <= 0:
+        return 0.0
+    if c >= f["Cmax"]:
+        return STD_CMAX
+    return STD_CMAX * f["K"] * c / (f["K"] * c + STD_K * (f["Cmax"] - c))
+
+
+def force_curve(results: List[GripResult], outliers, fits) -> Optional[dict]:
+    """The force curve of a sensor: Cmax and K of one curve fitted to the
+    standard counts of all its kept points (filled taxels and outliers left
+    out). A force is then F = K c_std / (Cmax - c_std). With the free-K
+    method it comes out close to the standard 1200 and 6 N; with the gain
+    method it follows the sensor's own shape. None with too few points."""
+    F, y = [], []
+    for r in results:
+        if not r.ok:
+            continue
+        for p in r.points:
+            f = fits[p["pad"]][p["taxel"]]
+            if f is None or f.get("filled") or (r.index, p["pad"], p["taxel"]) in outliers:
+                continue
+            F.append(p["F"])
+            y.append(standard_count(p["c"], f))
+    fit = fit_taxel(F, y)
+    return None if fit is None else {"Cmax": round(fit["Cmax"], 1), "K": round(fit["K"], 3)}
+
+
 def fit_method_of(fits) -> Optional[str]:
     return next((f.get("method") for pad in fits for f in pad if f and f.get("method")), None)
 
@@ -491,9 +528,9 @@ def k_check(fits) -> Optional[dict]:
     ok = K_OK_RANGE[0] <= med <= K_OK_RANGE[1]
     text = (f"Median free-fit K {med:.1f} N (10th to 90th percentile {p10:.1f} to {p90:.1f} N), "
             + ("close to the standard K of 6 N." if ok else
-               f"outside {K_OK_RANGE[0]:g} to {K_OK_RANGE[1]:g} N: this sensor does not follow the standard shape "
-               "well. With K fixed at 6 N, its standard counts drift from the force the standard curve gives, "
-               "mostly at low force."))
+               f"outside {K_OK_RANGE[0]:g} to {K_OK_RANGE[1]:g} N: with the gain method the taxels still match "
+               "each other, but the standard counts do not follow the standard curve 1200 F / (F + 6). "
+               "Estimate forces with the force curve of the calibration file."))
     return {"median": med, "p10": p10, "p90": p90, "ok": ok, "range": list(K_OK_RANGE), "text": text}
 
 
@@ -516,11 +553,14 @@ def clean_name(text) -> str:
     return "".join(ch for ch in str(text or "") if ch.isprintable()).strip()[:64]
 
 
-def write_calibration_csv(path, sensor: str, fits):
-    """The per-taxel table as CSV: a serial line, a header, 56 rows. Its A
-    column (a contact term) is always 0."""
+def write_calibration_csv(path, sensor: str, fits, curve: Optional[dict] = None):
+    """The per-taxel table as CSV: a serial line, the force curve line (when
+    there is one), a header, 56 rows. Its A column (a contact term) is
+    always 0."""
     with open(path, "w", newline="", encoding="utf-8") as fh:
         fh.write(f"# serial: {sensor}\n")
+        if curve:
+            fh.write(f"# force_curve: Cmax={curve['Cmax']:.1f}, K={curve['K']:.3f}\n")
         fh.write("pad,taxel,A,Cmax,K,f_min,f_max\n")
         for pad in range(PADS):
             for tx in range(TAXELS):
@@ -528,7 +568,7 @@ def write_calibration_csv(path, sensor: str, fits):
                 fh.write(f"{pad},{tx},0.0000,{f['Cmax']:.4f},{f['K']:.6f},{f['f_min']:.4f},{f['f_max']:.4f}\n")
 
 
-def write_inc(path, sensor: str, fingers: List[str], fits, note: str):
+def write_inc(path, sensor: str, fingers: List[str], fits, note: str, curve: Optional[dict] = None):
     """The same table as a C++ SensorCalibration initialiser: the sensor
     name, then two pads of 28 {A, Cmax, K, f_min, f_max} rows."""
     name = "k" + "".join(part.capitalize() for part in slug(sensor).split("_"))
@@ -537,13 +577,16 @@ def write_inc(path, sensor: str, fingers: List[str], fits, note: str):
     sensor, note, fingers = one_line(sensor), one_line(note), [one_line(f) for f in fingers]
     method, kc = fit_method_of(fits), k_check(fits)
     about = []
-    if method == "k6":
-        about.append(f"// Fit: K fixed at {STD_K:g} N, so the standard count is one gain per taxel, "
+    if method == "gain":
+        about.append(f"// Fit: gain method, K fixed at {STD_K:g} N, so the standard count is one gain per taxel, "
                      f"{STD_CMAX:.0f} / Cmax.")
     elif method == "free":
-        about.append("// Fit: Cmax and K fitted per taxel.")
+        about.append("// Fit: free-K method, Cmax and K fitted per taxel.")
+    if curve:
+        about.append(f"// Force curve: standard count = {curve['Cmax']:.1f} * F / (F + {curve['K']:.3f}), "
+                     f"so F = {curve['K']:.3f} * c_std / ({curve['Cmax']:.1f} - c_std).")
     if kc:
-        about.append(("// WARNING: " if kc["ok"] is False else "// ") + kc["text"])
+        about.append(("// NOTE: " if kc["ok"] is False else "// ") + kc["text"])
     lines = [
         "// Copyright (c) 2026 Robotiq, Inc.",
         "//",

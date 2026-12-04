@@ -94,7 +94,11 @@ class Server:
                 except ValueError:
                     continue
                 cmd = m.pop("cmd", None)
-                if cmd in ("activate", "detect", "start", "continue", "pause", "resume",
+                if cmd == "open_folder" and m.get("name"):
+                    # a saved session of the Results tab: only a folder inside the data folder
+                    path = data_path(self.out_root, str(m["name"]))
+                    m = {"path": path} if path.is_dir() else {}
+                if cmd in ("activate", "detect", "start", "move", "continue", "pause", "resume",
                            "redo_last", "redo_line", "stop", "open_folder"):
                     self.runner.command(cmd, **m)
         except Exception:
@@ -110,13 +114,15 @@ class Server:
                 continue
             try:
                 state = r.snapshot()
+                now = r.latest(1.0 / BROADCAST_HZ)
+                now = [round(v, 1) for v in now] if now else None
                 with r.lock:
                     events = list(r.events)
                 for ws, c in list(self.clients.items()):
                     grip, n, frames, pos = r.live_since(c["grip"], c["n"])
                     reset = grip != c["grip"]
                     c["grip"], c["n"] = grip, n + len(frames)
-                    msg = {"type": "tick", "state": state, "events": events[c["seq"]:],
+                    msg = {"type": "tick", "state": state, "events": events[c["seq"]:], "now": now,
                            "live": {"grip": grip, "reset": reset,
                                     "t": [round(f[0], 3) for f in frames], "c": [f[1] for f in frames],
                                     "pos": [[round(p[0], 3), p[1]] for p in (pos if reset else pos[-40:])]}}
@@ -204,9 +210,12 @@ def list_sessions(out_root):
             s = json.loads((d / "session.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             s = {}
-        # both fits are written (_K6 and _free_k): the tab shows K = 6 N (older
-        # sessions have a single file without suffix)
-        calib = sorted(p for p in d.glob("tsf_calibration_*.csv") if not p.stem.endswith("_free_k"))
+        # both fits are written: _gain (named _K6 in older sessions) and
+        # _free_k; the tab shows the gain one (the oldest sessions have a
+        # single file without suffix)
+        calib = sorted(d.glob("tsf_calibration_*_gain.csv")) or sorted(d.glob("tsf_calibration_*_K6.csv")) or sorted(
+            p for p in d.glob("tsf_calibration_*.csv") if not p.stem.endswith("_free_k"))
+        calib_free = sorted(d.glob("tsf_calibration_*_free_k.csv"))
         out.append({
             "name": d.name,
             "sensor": str(s.get("sensor", "")).strip("\x00"),
@@ -217,14 +226,35 @@ def list_sessions(out_root):
             "grips": s.get("grips_done"),
             "outcome": s.get("outcome", ""),
             "calibration": calib[0].name if calib else None,
+            "calibration_free": calib_free[0].name if calib_free else None,
             "fits": "fits.csv" if (d / "fits.csv").is_file() else None,
-            "fit_method": s.get("fit_method"),
+            "fit_method": an.OLD_FIT_NAMES.get(s.get("fit_method"), s.get("fit_method")),
             "k_check": s.get("k_check"),
             "report": "report.html" if (d / "report.html").is_file() else None,
+            "summary": s.get("summary"),
+            "files": s.get("files") or guess_files(d),
             "mtime": points.stat().st_mtime,
         })
     out.sort(key=lambda x: (x["started"] or "", x["mtime"]), reverse=True)
     return out
+
+
+def guess_files(d: Path):
+    """The output files of a session saved before session.json listed them,
+    under the keys write_outputs gives them."""
+    files = {}
+    for key, patterns in (("calibration_csv", ("tsf_calibration_*_gain.csv", "tsf_calibration_*_K6.csv")),
+                          ("calibration_inc", ("tactile_calibration_*_gain.inc", "tactile_calibration_*_K6.inc")),
+                          ("calibration_free_csv", ("tsf_calibration_*_free_k.csv",)),
+                          ("calibration_free_inc", ("tactile_calibration_*_free_k.inc",))):
+        found = [f for pattern in patterns for f in sorted(d.glob(pattern))]
+        if found:
+            files[key] = found[0].name
+    for key, name in (("report", "report.html"), ("points", "points.csv"), ("fits", "fits.csv"),
+                      ("grips", "grips.csv"), ("raw", "raw/"), ("session", "session.json")):
+        if (d / name.rstrip("/")).exists():
+            files[key] = name
+    return files
 
 
 def _json_default(o):

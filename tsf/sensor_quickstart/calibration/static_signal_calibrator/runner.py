@@ -194,6 +194,17 @@ class Runner:
                 return self.live_id, 0, list(self.live), list(self.live_pos)
             return self.live_id, n, self.live[n:], self.live_pos
 
+    def latest(self, span):
+        """Mean of the 56 counts over the last `span` s of frames, for the
+        live pad maps of the Results tab, at any time, in a grip or not. None
+        when the TSF has sent nothing for 0.5 s."""
+        with self.lock:
+            if not self.recent or self.recent[-1][0] < self.clock.now() - 0.5:
+                return None
+            t_end = self.recent[-1][0]
+            frames = [f for t, f in self.recent if t > t_end - span] or [self.recent[-1][1]]
+        return [sum(col) / len(frames) for col in zip(*frames)]
+
     # -------------------------------------------------------------- thread --
 
     def run(self):
@@ -234,11 +245,29 @@ class Runner:
                 self.tsf, self.gripper, self.conn_errors = self.reconnect(args)
                 self._attach()
                 self.detecting = False
+            elif name == "move" and self.phase in ("setup", "done", "stopped", "error"):
+                self._manual_move(args)
             elif name == "start" and self.phase in ("setup", "done", "stopped", "error"):
                 if self._select_profile(args.get("force_profile")):
                     self._run_plan(args)
-            elif name == "open_folder" and self.out_dir:
-                open_folder(self.out_dir)
+            elif name == "open_folder" and (args.get("path") or self.out_dir):
+                open_folder(args.get("path") or self.out_dir)
+
+    def _manual_move(self, args):
+        """The gripper panel of the Results tab, between sessions only: go to
+        rPR at rSP and rFR, each 0 to 255."""
+        g = self.gripper
+        if not g or not g.activated:
+            return
+        def reg(key, default):
+            try:
+                return max(0, min(255, int(args.get(key, default))))
+            except (TypeError, ValueError):
+                return default
+        try:
+            g.move(reg("position", 0), reg("speed", 128), reg("force", 1))
+        except Exception as exc:
+            g.error = f"{type(exc).__name__}: {exc}"
 
     # ---------------------------------------------------------------- plan --
 
@@ -359,8 +388,8 @@ class Runner:
                 return None, None
             if name == "activate":
                 self._activate()
-            elif name == "open_folder" and self.out_dir:
-                open_folder(self.out_dir)
+            elif name == "open_folder" and (args.get("path") or self.out_dir):
+                open_folder(args.get("path") or self.out_dir)
             else:
                 return name, args
 
@@ -598,6 +627,7 @@ class Runner:
                                    self.force_of, {k: self.cfg[k] for k in an.DEFAULT_TIMING})
         self.fits = self.files.pop("_fits")
         end["k_check"] = self.files["summary"]["k_check"]
+        end["summary"], end["files"] = self.files["summary"], session_files(self.files)
         self._write_session(end)
         self.phase = phase
         done = sum(1 for r in self.records if not r.discarded)
@@ -609,12 +639,12 @@ class Runner:
         self._event("results", fits=self.fits, files=self.files, outcome=phase)
 
 
-CALIB_SUFFIX = {"k6": "_K6", "free": "_free_k"}   # calibration file name of each fit
+CALIB_SUFFIX = {"gain": "_gain", "free": "_free_k"}   # calibration file name of each fit
 
 
 def write_outputs(out_dir: Path, session: dict, records, results, force_of, timing) -> dict:
     """Fit, then write the calibration files and the report. Both fits are
-    always written: K fixed at 6 N under the _K6 names (recommended), Cmax
+    always written: the gain method (K fixed at 6 N) under the _gain names (recommended), Cmax
     and K free under the _free_k names. The report, fits.csv and the page
     show the K = 6 N fit. Returns the file list for the page, plus these fits
     under "_fits"."""
@@ -628,6 +658,7 @@ def write_outputs(out_dir: Path, session: dict, records, results, force_of, timi
     full, filled = an.complete_fits(fits)
     kc = an.k_check(fits)
     files = {}
+    curves = {}
     sensor = session["sensor"]
     an.write_grips_csv(out_dir / "grips.csv", records, results)
     an.write_points_csv(out_dir / "points.csv", res, outliers)
@@ -648,8 +679,9 @@ def write_outputs(out_dir: Path, session: dict, records, results, force_of, timi
             suffix = ("_partial" if partial else "") + CALIB_SUFFIX[m]
             csv_name = f"tsf_calibration_{an.file_part(sensor)}{suffix}.csv"   # no / : * ? in a file name
             inc_name = f"tactile_calibration_{an.slug(sensor)}{suffix}.inc"
-            an.write_calibration_csv(out_dir / csv_name, sensor, m_full)
-            an.write_inc(out_dir / inc_name, sensor, session["fingers"], m_full, note)
+            curves[m] = an.force_curve(res, outliers, m_full)
+            an.write_calibration_csv(out_dir / csv_name, sensor, m_full, curves[m])
+            an.write_inc(out_dir / inc_name, sensor, session["fingers"], m_full, note, curves[m])
             key = "calibration" + ("_free" if m == "free" else "")
             files[key + "_csv"], files[key + "_inc"] = csv_name, inc_name
     data = an.report_data(session, res, full, filled, force_of, timing, outliers)
@@ -661,7 +693,8 @@ def write_outputs(out_dir: Path, session: dict, records, results, force_of, timi
                         "grips": sum(1 for r in res if r.ok), "recorded": len(res),
                         "flagged": sum(1 for r in res if r.flags),
                         "early": sum(1 for r in res if an.FLAG_EARLY in r.flags),
-                        "outliers": len(outliers), "fit_method": fit_method, "k_check": kc}
+                        "outliers": len(outliers), "fit_method": fit_method, "k_check": kc,
+                        "force_curve": curves}
     files["_fits"] = [[f and {k: v for k, v in f.items()} for f in pad] for pad in full]
     return files
 
@@ -689,8 +722,15 @@ def rebuild(out_dir: Path, force_of=None):
     files = write_outputs(out_dir, session, records, results, force_of, timing)
     files.pop("_fits")
     session["fit_method"], session["k_check"] = an.DEFAULT_FIT, files["summary"]["k_check"]
+    session["summary"], session["files"] = files["summary"], session_files(files)
     (out_dir / "session.json").write_text(json.dumps(session, indent=2), encoding="utf-8")
     return files
+
+
+def session_files(files):
+    """The file names of write_outputs, without the summary, as saved in
+    session.json for the Results tab."""
+    return {k: v for k, v in files.items() if k != "summary" and not k.startswith("_")}
 
 
 def open_folder(path):

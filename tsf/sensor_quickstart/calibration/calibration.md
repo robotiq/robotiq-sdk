@@ -15,6 +15,7 @@
   - [2.9 Convert the taxel response to a standard response](#29-convert-the-taxel-response-to-a-standard-response)
   - [2.10 Comparison of calibration methods](#210-comparison-of-calibration-methods)
   - [2.11 Contacts that cover part of a taxel](#211-contacts-that-cover-part-of-a-taxel)
+  - [2.12 Apply the calibration file to the sensor counts](#212-apply-the-calibration-file-to-the-sensor-counts)
 
 ## 1 Introduction
 
@@ -490,11 +491,14 @@ socks.
 The [TSF static signal calibrator](static_signal_calibrator/) runs both plans
 for you from a web page. It drives the gripper, records each grip with the timing of
 section 2.4, fits each taxel, and writes a report and two sets of
-calibration files: one with the recommended method, $K$ fixed at 6 N
-([section 2.11.2](#2112-fix-k-at-6-n-one-gain-per-taxel-recommended)), one
-with $C_{max}$ and $K$ free. It warns when the sensor's median
-$K$ is far from 6 N. Its **Data** tab shows the points and fits of every saved
-session. See its [README](static_signal_calibrator/README.md) to run it.
+calibration files: one with the recommended gain method
+([section 2.11.2](#2112-gain-method-k-fixed-at-6-n-one-gain-per-taxel-recommended)),
+one with the free-K method ($C_{max}$ and $K$ free per taxel). Each also
+holds the force curve of the sensor
+([section 2.12.1](#2121-estimate-a-force-from-the-standard-count)). Its
+**Results** tab shows the points and fits of every saved session, and the
+sensor live, raw and calibrated. See its
+[README](static_signal_calibrator/README.md) to run it.
 
 The calibrator is a prototype, provided to help you experiment. Its default
 speed-to-force profile was measured on one gripper: measure your own
@@ -518,9 +522,9 @@ Each grip gives one calibration point per loaded taxel:
 
 Fit the static response model to the points of each taxel by least squares
 (bounds: $C_{max} \ge 0$, $0.01\ \text{N} \le K \le 10\,000\ \text{N}$). Each
-taxel gets its own $C_{max}$ and $K$. The recommended method fixes $K$ at 6 N
-and fits only $C_{max}$, on the points this free fit keeps
-([section 2.11.2](#2112-fix-k-at-6-n-one-gain-per-taxel-recommended)).
+taxel gets its own $C_{max}$ and $K$. The recommended gain method fixes $K$
+at 6 N and fits only $C_{max}$, on the points this free fit keeps
+([section 2.11.2](#2112-gain-method-k-fixed-at-6-n-one-gain-per-taxel-recommended)).
 
 A few grips can read far from the others at the same force, and they pull the
 curve towards them. Leave them out in three steps:
@@ -581,7 +585,9 @@ taxel. Uniformization uses it in two steps, with $c$ the count:
    with $F$ in N and $c_{std}$ in counts.
 
    The 6 N is the median $K$ of one sensor (see
-   [section 2.1.1](#211-loading-model)).
+   [section 2.1.1](#211-loading-model)). Another sensor had a median $K$ of
+   3.2 N: see [section 2.11.2](#2112-gain-method-k-fixed-at-6-n-one-gain-per-taxel-recommended)
+   for what it changes.
 
 After this conversion, the loading curves of all taxels follow the standard
 curve, within the fit error: for a contact loaded like the calibration, a
@@ -589,8 +595,9 @@ single count threshold means about the same force on every taxel. The load
 spread, the hysteresis, the loading rate and the force reference
 ([sections 2.1 to 2.3](#21-typical-static-response)) still add error.
 
-With $K$ fitted per taxel (M3), the conversion is exact only for contacts that
-cover whole taxels. The recommended method fixes $K$ at 6 N (M4): the two
+With $K$ fitted per taxel (free-K method, M3), the conversion is exact only for
+contacts that cover whole taxels. The recommended gain method fixes $K$ at
+6 N (M4): the two
 steps then reduce to one gain per taxel, $1200 / C_{max}$, which also keeps the
 share of a partly covered taxel
 ([section 2.11](#211-contacts-that-cover-part-of-a-taxel)).
@@ -627,9 +634,10 @@ Four methods, applied to the full-pad indentation test (0.6–4.4 N per taxel,
 - **M1:** fit on full-pad data, then one gain per taxel so that its curve meets
   the standard curve at 5 N, 545 counts (gain = 545 / fitted count at 5 N);
 - **M2:** fit on full-pad data, then count → force → standard count;
-- **M3:** fit on line data, then count → force → standard count;
-- **M4:** fit on line data with $K$ fixed at 6 N, then one gain per taxel,
-  $1200 / C_{max}$ (see [section 2.11.2](#2112-fix-k-at-6-n-one-gain-per-taxel-recommended)).
+- **M3, free-K method:** fit on line data, then count → force → standard
+  count;
+- **M4, gain method:** fit on line data with $K$ fixed at 6 N, then one gain
+  per taxel, $1200 / C_{max}$ (see [section 2.11.2](#2112-gain-method-k-fixed-at-6-n-one-gain-per-taxel-recommended)).
 
 <p align="center">
   <img src="images/calibration-methods-comparison.png" width="900" alt="Full-pad and line measurements before calibration with the envelope of the fitted curves, and after each of the four calibration methods">
@@ -645,8 +653,8 @@ Spread $\sigma$ between taxels, before → after calibration:
 | M4 | 30 % → 24 %: reduced a little | 13 % → 2 %: reduced well |
 
 Each method reduces the spread for the loading it was calibrated with, and only
-M3 and M4 cover most of the measurement range of the TSF. M4 is the recommended
-method: 2 % spread above 5 N per taxel, from 4 to 39 N per taxel, and it also
+M3 and M4 cover most of the measurement range of the TSF. M4, the gain
+method, is the recommended method: 2 % spread above 5 N per taxel, from 4 to 39 N per taxel, and it also
 handles contacts that cover part of a taxel
 ([section 2.11](#211-contacts-that-cover-part-of-a-taxel)). Its limit is the
 low force: on full-pad loading, below 5 N per taxel, a 24 % spread is left,
@@ -710,22 +718,16 @@ width, with 50 % and 25 % of its surface loaded:
 The smaller the loaded share, the larger the error.
 
 The two steps cancel only if the taxel curve has the same shape as the
-standard one, $K$ = 6 N: with $K$ fixed at 6 N (M4), the same example gives
-exactly 375 and 188 counts ([section 2.11.2](#2112-fix-k-at-6-n-one-gain-per-taxel-recommended)). A taxel with a larger $K$ overstates the covered
+standard one, $K$ = 6 N: with the gain method ($K$ fixed at 6 N, M4), the same
+example gives exactly 375 and 188 counts ([section 2.11.2](#2112-gain-method-k-fixed-at-6-n-one-gain-per-taxel-recommended)). A taxel with a larger $K$ overstates the covered
 share, and one with a smaller $K$ understates it
 ([section 2.11.3](#2113-comparison-on-contacts-between-two-lines), figure,
 left).
 
-#### 2.11.2 Fix K at 6 N, one gain per taxel (recommended)
+#### 2.11.2 Gain method: K fixed at 6 N, one gain per taxel (recommended)
 
-> [!WARNING]
-> The 6 N and the comparison of this section come from the analysis of one
-> sensor. Whether other sensors share the same $K$ is still to be confirmed.
-> The calibrator checks the median $K$ of each sensor it calibrates (see the
-> end of this section).
-
-Fit each taxel with $K$ fixed at the standard 6 N and only $C_{max}$ free (M4
-in [section 2.10](#210-comparison-of-calibration-methods)). The two steps of
+Fit each taxel with $K$ fixed at the standard 6 N and only $C_{max}$ free (the
+gain method, M4 in [section 2.10](#210-comparison-of-calibration-methods)). The two steps of
 section 2.9 then give the right standard count for any covered share.
 
 Write $h(F) = F/(F + 6)$. A taxel fitted with $K$ = 6 N reads
@@ -761,24 +763,33 @@ points it keeps: a curve that cannot bend to the taxel would flag the points
 where the taxel's own shape differs, not the bad grips.
 
 ```python
-def fit_k6(F, c):
+def fit_gain(F, c):
     h = F / (F + 6)
     return (h @ c) / (h @ h)          # Cmax with K = 6 N
 
-c_std = 1200 / fit_k6(F, c) * c_raw
+c_std = 1200 / fit_gain(F, c) * c_raw
 ```
 
 The [TSF static signal calibrator](static_signal_calibrator/README.md#fit-method)
-writes the calibration files of both M4 (`_K6`) and M3 (`_free_k`).
-They have the same format, with $K$ = 6 in every row of M4, so the code that
-reads them does not change.
+writes the calibration files of both the gain method (`_gain`) and the free-K
+method (`_free_k`). They have the same format, with $K$ = 6 in every row of
+the gain file, so the code that reads them does not change.
 
-M4 does not remove the spread of $K$ between taxels: a taxel whose real $K$
-is far from 6 N still bends differently from the standard curve. The error
-moves to the full-cover readings, mostly at low force, where M3 had none. The
-calibrator therefore also fits each taxel with $K$ free and warns when the
-median of these $K$ is outside 4.5 to 8 N (the one-line indentation test is needed: below
-about 12 N per taxel, $K$ cannot be measured).
+The gain method does not remove the spread of $K$ between the taxels of a
+sensor: a taxel whose $K$ differs from the others still bends differently.
+The error moves to the full-cover readings, mostly at low force, where M3 had
+none.
+
+The median $K$ of the sensor does not need to be 6 N. Taxels with the same
+$K$ get the same curve after their gain, whatever that $K$ is. On a sensor
+with a median $K$ of 3.2 N, the gain method brought the spread between the 8
+taxels of a line from about 20 % down to 1 to 3 % above 8 N per taxel (7 % at
+4 N). The median only moves the curve of the whole sensor away from the
+standard curve. A force must then be read with the sensor's own force curve
+([section 2.12.1](#2121-estimate-a-force-from-the-standard-count)). The
+calibrator reports the median free-fit $K$ and notes when it is outside 4.5
+to 8 N. The one-line indentation test is needed: below about 12 N per taxel,
+$K$ cannot be measured.
 
 #### 2.11.3 Comparison on contacts between two lines
 
@@ -796,7 +807,7 @@ same load, so after a perfect calibration they would read the same count. The
 spread below is how much they still differ: the standard deviation of their 8
 counts divided by their mean, median over all grips.
 
-| | Raw | M3: count → N → standard | M4: K = 6 N, gain |
+| | Raw | M3, free K: count → N → standard | M4, gain method |
 | --- | --- | --- | --- |
 | Spread, indenter on the line (taxels fully covered) | 14 % | 1 % | 3 % |
 | Spread, indenter halfway between two lines (taxels half covered) | 18 % | 13 % | 10 % |
@@ -807,11 +818,78 @@ between the 8 taxels, so 10 % is the lowest spread a calibration can reach
 there. M4 reaches it. M3 adds error on the taxels whose $K$ is far from 6 N,
 up to 1.26× the share (median) on those with $K$ above 12 N.
 
-- **M3** is the most precise when contacts cover whole taxels.
-- **M4** costs about 2 % on whole taxels and keeps the covered share exact,
-  so it suits objects smaller than a taxel or off the taxel grid. Most real
-  objects are, so M4 is the recommended method.
+- **M3, free K,** is the most precise when contacts cover whole taxels.
+- **M4, the gain method,** costs about 2 % on whole taxels and keeps the
+  covered share exact, so it suits objects smaller than a taxel or off the
+  taxel grid. Most real objects are, so the gain method is the recommended
+  one.
 
 With either method, one standard count still mixes force and covered share:
 a small contact pressing hard and a large one pressing lightly can give the
 same count.
+
+### 2.12 Apply the calibration file to the sensor counts
+
+To get the standard counts of a sensor at run time, read its calibration file
+([README](static_signal_calibrator/README.md#calibration-file)) once, then
+for each frame:
+
+1. **Count above baseline:** $c = raw - baseline$. The baseline is the mean
+   count of each taxel at rest: fingers open, nothing touching the pads.
+   Take it once the counts have settled, and again from time to time to follow
+   drift.
+2. **Standard count:** the two steps of
+   [section 2.9](#29-convert-the-taxel-response-to-a-standard-response) in
+   one expression:
+
+   $$c_{std} = 1200\,\frac{K\,c}{K\,c + 6\,(C_{max} - c)} \qquad (0 \le c \le C_{max})$$
+
+   With the recommended `_gain` file ($K$ = 6 N), this is the gain
+   $1200\,c / C_{max}$. Set a $c$ below 0 to 0, and one above $C_{max}$ to
+   $C_{max}$.
+
+[calibrated_counts.py](calibrated_counts.py) is a draft of this conversion
+in plain Python, written to port line for line to C:
+
+```python
+from calibrated_counts import load_calibration, Baseline, raw_counts, to_standard, standard_to_force
+
+cal = load_calibration("tsf_calibration_TSF-XXXXX_gain.csv")
+base = Baseline()
+for frame in frames_at_rest:          # about 0.5 s, fingers open
+    base.add(raw_counts(frame))
+baseline = base.value()
+
+c_std = to_standard(raw_counts(frame), baseline, cal)   # 56 values, pad 0 first
+force = [standard_to_force(c, cal) for c in c_std]      # N, see 2.12.1
+```
+
+For C or C++, the `.inc` file written by the calibrator holds the same table
+as a `SensorCalibration` initialiser.
+
+#### 2.12.1 Estimate a force from the standard count
+
+The standard count follows the standard curve $1200\,F/(F + 6)$ only on a
+sensor whose median $K$ is 6 N. To estimate the force on a taxel, use the
+force curve of the calibration file instead. It is one curve
+$C_s\,F/(F + K_s)$, fitted by the calibrator to all the standard counts of
+the sensor (line `# force_curve:` of the CSV, comment of the `.inc`):
+
+$$F = K_s\,\frac{c_{std}}{C_s - c_{std}}$$
+
+The table compares this with two other ways to get the force, on the points
+of the sensor with a median $K$ of 3.2 N (its force curve: $C_s$ = 1043,
+$K_s$ = 3.54 N). Median error:
+
+| Force from | 4 N | 10 N | 20 N | 31 N |
+| --- | --- | --- | --- | --- |
+| Standard count, standard curve (1200, 6 N) | +24 % | +13 % | −15 % | −32 % |
+| Standard count, force curve of the sensor (recommended) | −3 % | +4 % | +1 % | −3 % |
+| Raw count, each taxel's own $C_{max}$ and $K$ (free-K file) | −5 % | +8 % | −1 % | −2 % |
+
+The force curve has no bias, but each taxel still scatters by about ±20 %,
+more near saturation. The taxel's own free-K formula scatters by about
+±10 %, but it works from the raw count, not the standard count. Each of them
+is valid only for a contact that covers the whole taxel: a partly covered
+taxel reads a smaller force. With the free-K file, the force curve is close
+to the standard curve.

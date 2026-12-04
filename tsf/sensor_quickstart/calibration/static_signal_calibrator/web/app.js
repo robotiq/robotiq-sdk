@@ -41,6 +41,7 @@ function connect() {
       for (const ev of m.events) applyEvent(ev);
       S.state = m.state;
       applyLive(m.live);
+      liveTick(m.now);
     }
     render();
   };
@@ -52,7 +53,12 @@ function applyEvent(ev) {
   else if (ev.type === "grip") { S.grips.set(ev.grip.index, ev.grip); S.order.push(ev.grip.index); }
   else if (ev.type === "discard") { for (const i of ev.indices) { const g = S.grips.get(i); if (g) g.discarded = true; } }
   // after an error the Collection tab stays, with the error
-  else if (ev.type === "results") { S.fits = ev.fits; S.files = ev.files; if (S.tab === "collect" && ev.outcome !== "error") showTab("results"); }
+  else if (ev.type === "results") {
+    S.fits = ev.fits; S.files = ev.files;
+    // the Results tab selects the session that just ended
+    const dir = S.state && S.state.out_dir; if (dir) D.name = dir.split(/[\/]/).pop();
+    if (S.tab === "collect" && ev.outcome !== "error") showTab("results"); else if (S.tab === "results") loadSessions();
+  }
 }
 function applyLive(l) {
   if (!l) return;
@@ -65,8 +71,8 @@ function applyLive(l) {
 /* --------------------------------------------------------------- tabs --- */
 function showTab(id) {
   S.tab = id;
-  for (const v of ["setup", "collect", "results", "data"]) { $("view-" + v).hidden = v !== id; $("tab-" + v).setAttribute("aria-selected", String(v === id)); }
-  if (id === "data") loadSessions(); else render();
+  for (const v of ["setup", "collect", "results"]) { $("view-" + v).hidden = v !== id; $("tab-" + v).setAttribute("aria-selected", String(v === id)); }
+  if (id === "results") loadSessions(); else render();
 }
 document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
@@ -96,6 +102,61 @@ function axes(ctx, box, xMax, yMax, xl, yl, opts = {}) {
   if (yl) { ctx.save(); ctx.translate(11, T + H / 2); ctx.rotate(-Math.PI / 2); ctx.textBaseline = "middle"; ctx.fillText(yl, 0, 0); ctx.restore(); }
 }
 const model = (f, F) => F <= 0 ? 0 : f.Cmax * F / (F + f.K);
+
+/* Distribution of one fitted parameter over the taxels: a histogram per
+   finger, side by side in each bin, and the Gaussian of the finger's mean and
+   standard deviation, scaled to the counts. vals = [finger 0 values, finger 1
+   values]. The axis spans the 2nd to 98th percentile so one runaway fit does
+   not squash the others; values outside fall in the end bins. Hovering a bin
+   shows its range and counts. Writes the legend into legendEl. */
+function drawDist(cv, vals, xl, legendEl, digits = 0) {
+  const { ctx, w, h } = fitCanvas(cv), box = { L: 40, T: 8, W: w - 62, H: h - 38 };
+  const all = vals.flat().filter(v => v != null && isFinite(v)).sort((a, b) => a - b);
+  const stats = vals.map(v => {
+    const a = v.filter(x => x != null && isFinite(x)), n = a.length;
+    const mu = n ? a.reduce((s, x) => s + x, 0) / n : NaN;
+    const sd = n > 1 ? Math.sqrt(a.reduce((s, x) => s + (x - mu) ** 2, 0) / (n - 1)) : NaN;
+    return { a, n, mu, sd };
+  });
+  const fmt = v => isFinite(v) ? v.toFixed(digits) : "–";
+  legendEl.innerHTML = [0, 1].map(p => `<span><i class="bg-f${p}"></i>Finger ${p} · mean <b class="num">${fmt(stats[p].mu)}</b> · σ <b class="num">${fmt(stats[p].sd)}</b>`
+    + (isFinite(stats[p].sd) && stats[p].mu ? ` (${(stats[p].sd / Math.abs(stats[p].mu) * 100).toFixed(1)} %)` : "") + ` · ${stats[p].n} taxels</span>`).join("")
+    + `<span><i class="bg-fg3" style="height:2px"></i>Gaussian of the mean and σ</span>`;
+  cv.onmousemove = null; cv.title = "";
+  if (all.length < 2) { axes(ctx, box, 1, 1, xl, "Taxels", { noX: true }); return; }
+  const q = p => all[Math.round(p * (all.length - 1))];
+  let lo = q(.02), hi = q(.98);
+  if (hi - lo < 1e-9) { const d = Math.max(Math.abs(lo) * .05, 1e-3); lo -= d; hi += d; }
+  const nb = Math.max(6, Math.min(14, Math.round(Math.sqrt(all.length)) + 2));
+  const step = niceStep(hi - lo, nb), x0 = Math.floor(lo / step) * step, nbin = Math.max(1, Math.ceil((hi - x0) / step + 1e-9));
+  const x1 = x0 + nbin * step;
+  const counts = stats.map(s => { const c = new Array(nbin).fill(0); for (const v of s.a) c[Math.min(nbin - 1, Math.max(0, Math.floor((v - x0) / step)))]++; return c; });
+  const pdf = (s, x) => s.n * step * Math.exp(-.5 * ((x - s.mu) / s.sd) ** 2) / (s.sd * Math.sqrt(2 * Math.PI));
+  let yMax = Math.max(1, ...counts.flat());
+  for (const s of stats) if (s.n > 1 && s.sd > 0) yMax = Math.max(yMax, pdf(s, s.mu));
+  const ys = Math.max(1, niceStep(yMax * 1.1, 4)); yMax = Math.ceil(yMax * 1.1 / ys) * ys;
+  axes(ctx, box, x1, yMax, xl, "Taxels", { x0, ystep: ys });
+  const X = v => box.L + (v - x0) / (x1 - x0) * box.W, Y = v => box.T + box.H - v / yMax * box.H;
+  const bw = (X(x0 + step) - X(x0)) / 2;
+  for (const p of [0, 1]) {
+    ctx.fillStyle = css(p ? "--f1" : "--f0"); ctx.globalAlpha = .55;
+    counts[p].forEach((k, i) => { if (!k) return; const x = X(x0 + i * step) + p * bw + 1; ctx.fillRect(x, Y(k), Math.max(1, bw - 2), Y(0) - Y(k)); });
+    ctx.globalAlpha = 1;
+    const s = stats[p];
+    if (s.n > 1 && s.sd > 0) {
+      ctx.strokeStyle = css(p ? "--f1" : "--f0"); ctx.lineWidth = 2; ctx.beginPath();
+      for (let k = 0; k <= 120; k++) { const x = x0 + (x1 - x0) * k / 120; k ? ctx.lineTo(X(x), Y(pdf(s, x))) : ctx.moveTo(X(x), Y(pdf(s, x))); }
+      ctx.stroke();
+      if (s.mu >= x0 && s.mu <= x1) { ctx.setLineDash([4, 3]); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X(s.mu), box.T); ctx.lineTo(X(s.mu), Y(0)); ctx.stroke(); ctx.setLineDash([]); }
+    }
+  }
+  const out = all.filter(v => v < x0 || v >= x1).length;
+  if (out) { ctx.fillStyle = css("--fg3"); ctx.font = "10.5px " + css("--sans"); ctx.textAlign = "right"; ctx.textBaseline = "top"; ctx.fillText(`${out} outside the axis, in the end bins`, box.L + box.W, box.T + 2); }
+  cv.onmousemove = e => {
+    const r = cv.getBoundingClientRect(), i = Math.floor(((e.clientX - r.left) - box.L) / (2 * bw));
+    cv.title = i >= 0 && i < nbin ? `${fmt(x0 + i * step)} to ${fmt(x0 + (i + 1) * step)}: finger 0 ${counts[0][i]}, finger 1 ${counts[1][i]} taxels` : "";
+  };
+}
 
 /* -------------------------------------------------------------- setup --- */
 function cfgFromForm() {
@@ -366,75 +427,166 @@ function renderLog() {
   }).join("");
 }
 
-/* ------------------------------------------------------------ results --- */
-function renderResults() {
-  const has = !!(S.fits && S.files);
-  $("noResults").hidden = has; $("resultsBody").hidden = !has;
-  if (!has) return;
-  const st = S.state, sum = S.files.summary, dir = (st.out_dir || "").split(/[\\/]/).pop();
-  $("outDir").textContent = st.out_dir || "";
-  const filled = sum.filled.length;
-  $("kpis").innerHTML = `<span>Taxels fitted <b>${sum.fitted} / 56</b></span>` + (filled ? `<span class="warn">Filled with the pad median <b>${esc(sum.filled.join(", "))}</b></span>` : "")
-    + `<span>Grips used <b>${sum.grips}</b> of ${sum.recorded ?? sum.grips}</span>`
-    + (sum.early ? `<span class="warn">Started before the baseline settled <b>${sum.early}</b> (left out)</span>` : "")
-    + (sum.outliers ? `<span>Outlier points left out <b>${sum.outliers}</b></span>` : "")
-    + `<span>Flagged <b>${sum.flagged}</b></span>`
-    + (sum.fit_method ? `<span>Fit <b>${sum.fit_method === "k6" ? "K fixed at 6 N" : "Cmax and K free"}</b></span>` : "")
-    + kSpan(sum.k_check);
-  const fl = S.fits.flat().filter(Boolean), rms = median(fl.map(f => f.rms));
-  if (!isNaN(rms)) $("kpis").innerHTML += `<span>rms median <b>${rms.toFixed(0)}</b> counts</span>`;
-  const fingers = st.cfg ? st.cfg.fingers : ["", ""];
-  $("envT0").textContent = `Finger 0 · ${fingers[0] || ""}`; $("envT1").textContent = `Finger 1 · ${fingers[1] || ""}`;
-  const desc = {
-    report: "Raw data report: pad map, count vs force per taxel with its fit, load and unload per speed, envelopes, residual map",
-    calibration_csv: "Calibration, a per-taxel table as CSV: K fixed at 6 N (recommended)", calibration_inc: "The same table as a C++ initialiser",
-    calibration_free_csv: "Calibration, a per-taxel table as CSV: Cmax and K free per taxel", calibration_free_inc: "The same table as a C++ initialiser",
-    fits: "Fit of every taxel, with its free-fit K",
-    points: "Extracted count-to-force points, one row per taxel and grip", grips: "One row per grip: times, contact, flags",
-    raw: "Every TSF frame and gripper status of every grip", session: "Setup, serials, plan, timing",
-  };
-  $("files").innerHTML = Object.entries(desc).filter(([k]) => S.files[k]).map(([k, d]) => {
-    const f = S.files[k], link = k === "raw" ? "" : `<a class="btn ghost" href="/data/${encodeURIComponent(dir)}/${encodeURIComponent(f)}" target="_blank" rel="noopener">Open</a>`;
-    return `<li><span class="p">${esc(f)}<small>${d}</small></span>${link}</li>`;
-  }).join("") + (S.files.calibration_csv ? "" : `<li><span class="p" style="color:var(--warn)">No calibration file<small>No taxel could be fitted on a pad. See the report.</small></span></li>`);
-  $("openReport").href = `/data/${encodeURIComponent(dir)}/report.html`;
-  drawEnvelopes(); drawMaps();
+function drawLiveDists() {
+  const pts = [new Map(), new Map()];
+  for (const g of activeGrips().filter(g => g.ok)) for (const p of g.points) {
+    const m = pts[p.pad]; if (!m.has(p.taxel)) m.set(p.taxel, []); m.get(p.taxel).push(p);
+  }
+  const fits = pts.map(m => [...m.values()].map(fitQuick).filter(Boolean));
+  drawDist($("ldistC"), fits.map(a => a.map(f => f.C)), "Cmax (counts)", $("ldistCleg"));
+  drawDist($("ldistK"), fits.map(a => a.map(f => f.K)), "K (N)", $("ldistKleg"), 2);
 }
-$("openFolder").onclick = () => send("open_folder");
-$("newSession").onclick = () => showTab("setup");
-document.querySelectorAll("#mapSeg button").forEach(b => b.onclick = () => { S.mapKey = b.dataset.v; document.querySelectorAll("#mapSeg button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); drawMaps(); });
 
-function drawEnvelopes() {
-  if (S.tab !== "results") return;
-  const fitsAll = S.fits.flat().filter(Boolean);
-  const xMax = Math.ceil(Math.max(5, ...fitsAll.map(f => f.f_max)) * 1.05 / 5) * 5;
-  const yMax = Math.ceil(Math.max(200, ...fitsAll.map(f => model(f, f.f_max))) * 1.1 / 200) * 200;
-  for (const pad of [0, 1]) {
-    const fits = S.fits[pad].filter(Boolean);
-    const { ctx, w, h } = fitCanvas($("env" + pad)), box = { L: 50, T: 8, W: w - 60, H: h - 38 };
-    const X = v => box.L + v / xMax * box.W, Y = v => box.T + box.H - v / yMax * box.H;
-    if (!fits.length) { axes(ctx, box, xMax, yMax, "Force per taxel (N)", "Count"); continue; }
-    const fmin = Math.min(...fits.map(f => f.f_min)), fmax = Math.max(...fits.map(f => f.f_max));
-    ctx.fillStyle = "rgba(160,170,200,.08)"; ctx.fillRect(X(0), box.T, X(fmin) - X(0), box.H);
-    axes(ctx, box, xMax, yMax, "Force per taxel (N)", "Count");
-    const rows = []; for (let k = 0; k <= 120; k++) { const F = fmax * k / 120, v = fits.map(f => model(f, F)).sort((a, b) => a - b); rows.push({ F, v }); }
-    const q = (v, p) => v[Math.round(p * (v.length - 1))];
-    const band = (lo, hi, al) => { ctx.beginPath(); rows.forEach((r, i) => i ? ctx.lineTo(X(r.F), Y(q(r.v, hi))) : ctx.moveTo(X(r.F), Y(q(r.v, hi)))); for (let i = rows.length - 1; i >= 0; i--) ctx.lineTo(X(rows[i].F), Y(q(rows[i].v, lo))); ctx.closePath(); ctx.fillStyle = css(pad ? "--f1" : "--f0"); ctx.globalAlpha = al; ctx.fill(); ctx.globalAlpha = 1; };
-    band(0, 1, .16); band(.1, .9, .32);
-    ctx.strokeStyle = "rgba(160,170,200,.35)"; ctx.lineWidth = .8;
-    for (const f of fits) { ctx.beginPath(); rows.forEach((r, i) => i ? ctx.lineTo(X(r.F), Y(model(f, r.F))) : ctx.moveTo(X(r.F), Y(model(f, r.F)))); ctx.stroke(); }
-    ctx.strokeStyle = css("--fg"); ctx.lineWidth = 2.2; ctx.beginPath(); rows.forEach((r, i) => i ? ctx.lineTo(X(r.F), Y(q(r.v, .5))) : ctx.moveTo(X(r.F), Y(q(r.v, .5)))); ctx.stroke();
+/* ------------------------------------------------------------ gripper --- */
+/* The gripper panel of the Results tab: activate, then move to a position at
+   the speed and force set ("move" command). The calibrator moves it only
+   between sessions. */
+const OBJ = ["moving", "object (opening)", "object (closing)", "at position"];
+for (const id of ["gcPos", "gcSpd", "gcFrc"]) $(id).oninput = () => { $(id + "V").textContent = $(id).value; };
+const gcMove = pos => send("move", { position: pos, speed: +$("gcSpd").value, force: +$("gcFrc").value });
+$("gcOpen").onclick = () => gcMove(0);
+$("gcClose").onclick = () => gcMove(255);
+$("gcGo").onclick = () => gcMove(+$("gcPos").value);
+$("gcAct").onclick = () => send("activate");
+function renderGripperPanel() {
+  const st = S.state, g = st.conn.gripper, gs = g.status || {};
+  const free = ["setup", "done", "stopped", "error"].includes(st.phase);
+  const why = !g.ok ? "No gripper connected." : !free ? "A collection is running: the gripper is controlled by it."
+    : g.activating ? "Activating… the fingers open and close fully." : !g.activated ? "Activate the gripper first, jaws empty." : "";
+  $("gcState").textContent = why || `Activated · position gPO ${gs.gPO ?? "–"} · ${gs.gOBJ == null ? "–" : OBJ[gs.gOBJ]}${g.error ? " · " + g.error : ""}`;
+  $("gcAct").disabled = !g.ok || !free || g.activating;
+  $("gcAct").textContent = g.activated ? "Activate again" : "Activate";
+  for (const id of ["gcOpen", "gcClose", "gcGo"]) $(id).disabled = !!why;
+}
+
+/* --------------------------------------------------------------- live --- */
+/* The TSF now, on the Results tab, raw and calibrated. Each tick brings "now",
+   the mean of the 56 counts over the last 0.1 s. The baseline is the mean of
+   ZERO_TICKS ticks with nothing touching the pads: taken by itself on the
+   first frames, and again with the Zero button. The calibration is the
+   selected session's calibration file, gain method (_gain) or free K
+   (_free_k), converted as calibrated_counts.py does (calibration.md,
+   section 2.12). */
+const STD_CMAX = 1200, STD_K = 6, ZERO_TICKS = 10, LOADED_MIN = 50;
+const L = { now: null, base: null, zero: [], zeroAt: null, method: "gain" };
+function toStandard(c, f) {
+  if (!f || !(c > 0)) return 0;
+  if (c >= f.Cmax) return STD_CMAX;
+  return STD_CMAX * f.K * c / (f.K * c + STD_K * (f.Cmax - c));
+}
+function liveTick(now) {
+  L.now = now || null;
+  if (!now || !L.zero) return;
+  L.zero.push(now);
+  if (L.zero.length >= ZERO_TICKS) {
+    L.base = now.map((_, i) => L.zero.reduce((a, f) => a + f[i], 0) / L.zero.length);
+    L.zero = null; L.zeroAt = new Date();
   }
 }
-function drawMaps() {
-  if (!S.fits) return;
-  const key = S.mapKey, all = S.fits.flat().filter(f => f && !f.filled).map(f => f[key]).filter(v => v != null);
-  const lo = Math.min(...all), hi = Math.max(...all);
-  for (const pad of [0, 1]) $("map" + pad).innerHTML = S.fits[pad].map((f, t) => {
-    if (!f) return `<div style="background:#333">T${t}<b>–</b></div>`;
-    const v = f[key], u = v == null || hi === lo ? 0 : (v - lo) / (hi - lo);
-    return `<div class="${f.filled ? "filled" : ""}" style="background:hsl(${210 - u * 170} 65% ${62 + u * 6}%)" title="Taxel ${t}: Cmax ${f.Cmax.toFixed(0)}, K ${f.K.toFixed(2)} N${f.K_free == null ? "" : `, free-fit K ${f.K_free.toFixed(2)} N`}, rms ${f.rms == null ? "–" : f.rms.toFixed(1)}${f.filled ? " · no fit, pad median" : ""}">T${t}<b>${v == null ? "–" : key.startsWith("K") ? v.toFixed(1) : Math.round(v)}</b></div>`;
-  }).join("");
+$("lvZero").onclick = () => { L.zero = []; renderLive(); };
+document.querySelectorAll("#lvMethod button").forEach(b => b.onclick = () => { L.method = b.dataset.v; document.querySelectorAll("#lvMethod button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); renderLive(); });
+const sameSensor = (a, b) => String(a).replace(/[^0-9a-z]/gi, "").toUpperCase() === String(b).replace(/[^0-9a-z]/gi, "").toUpperCase();
+function spread(v) {
+  if (v.length < 2) return null;
+  const m = v.reduce((a, x) => a + x, 0) / v.length, sd = Math.sqrt(v.reduce((a, x) => a + (x - m) ** 2, 0) / (v.length - 1));
+  return { m, cv: m > 0 ? sd / m * 100 : null };
+}
+/* Balance dial: the total counts of the two fingers. Both carry the same grip
+   force, so equal totals put the needle at the top. Imbalance = larger total
+   / smaller - 1; the needle leans to the finger with the larger total, by
+   d = (t1 - t0) / (t0 + t1), full scale at d = 1/3 (one total twice the
+   other). Zones by imbalance, named in the legend under the dials. */
+const DIAL_ZONES = [[.05, "--ok", "balanced"], [.15, "--warn", "5 to 15 %"], [.30, "--serious", "15 to 30 %"], [Infinity, "--bad", "over 30 %"]];
+const DIAL_FULL = 1 / 3;
+const devToD = dev => isFinite(dev) ? dev / (2 + dev) : 1;  // imbalance -> d
+function drawDial(cv, txtEl, t0, t1) {
+  const { ctx, w, h } = fitCanvas(cv);
+  const cx = w / 2, cy = h - 22, R = Math.min(w / 2 - 34, h - 40), th = 12;
+  const ang = d => 1.5 * Math.PI + Math.max(-1, Math.min(1, d / DIAL_FULL)) * .5 * Math.PI;
+  // zones, symmetric, with a 2 px surface gap between them
+  let lo = 0;
+  ctx.lineWidth = th; ctx.lineCap = "butt";
+  for (const [dev, col] of DIAL_ZONES) {
+    const a = devToD(lo), b = Math.min(DIAL_FULL, devToD(dev)), gap = 1 / R;
+    ctx.strokeStyle = css(col); ctx.globalAlpha = .85;
+    for (const s of [-1, 1]) {
+      const a0 = ang(s * a), a1 = ang(s * b);
+      ctx.beginPath(); ctx.arc(cx, cy, R, Math.min(a0, a1) + (a ? gap : 0), Math.max(a0, a1) - (b < DIAL_FULL ? gap : 0)); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    lo = dev; if (b >= DIAL_FULL) break;
+  }
+  // ticks and labels: imbalance 0, 10 %, 25 %, 50 %, x2
+  ctx.strokeStyle = css("--fg3"); ctx.fillStyle = css("--fg3"); ctx.lineWidth = 1;
+  ctx.font = "10px " + css("--mono"); ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (const [dev, lab] of [[0, "0"], [.1, "10%"], [.25, "25%"], [.5, "50%"], [1, "×2"]]) for (const s of dev ? [-1, 1] : [1]) {
+    const a = ang(s * devToD(dev)), c = Math.cos(a), si = Math.sin(a);
+    ctx.beginPath(); ctx.moveTo(cx + c * (R - th / 2 - 3), cy + si * (R - th / 2 - 3)); ctx.lineTo(cx + c * (R - th / 2 - 8), cy + si * (R - th / 2 - 8)); ctx.stroke();
+    ctx.fillText(lab, cx + c * (R + th / 2 + 12), cy + si * (R + th / 2 + 12));
+  }
+  // finger names at the two ends, coloured marker beside text ink
+  ctx.font = "11px " + css("--sans"); ctx.textBaseline = "top";
+  for (const [p, x] of [[0, cx - R], [1, cx + R]]) {
+    ctx.fillStyle = css(p ? "--f1" : "--f0"); ctx.beginPath(); ctx.arc(x - 26, cy + 12, 3.5, 0, 7); ctx.fill();
+    ctx.fillStyle = css("--fg2"); ctx.textAlign = "left"; ctx.fillText(`Finger ${p}`, x - 20, cy + 6);
+  }
+  const ok = t0 != null && t1 != null && t0 + t1 > 0;
+  if (ok) {
+    const a = ang((t1 - t0) / (t0 + t1));
+    ctx.strokeStyle = css("--fg"); ctx.lineWidth = 2.5; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * (R - th / 2 - 4), cy + Math.sin(a) * (R - th / 2 - 4)); ctx.stroke();
+  }
+  ctx.fillStyle = css("--fg"); ctx.beginPath(); ctx.arc(cx, cy, 5, 0, 7); ctx.fill();
+  if (!ok) { txtEl.innerHTML = "<b>–</b>no counts"; cv.title = ""; return; }
+  const big = Math.max(t0, t1), small = Math.min(t0, t1), dev = small > 0 ? Math.round((big / small - 1) * 1000) / 1000 : Infinity;
+  const zone = DIAL_ZONES.find(z => dev <= z[0]);
+  const who = dev < .005 ? "equal totals" : `finger ${t1 > t0 ? 1 : 0} +${isFinite(dev) ? Math.round(dev * 100) + " %" : "∞"}`;
+  txtEl.innerHTML = `<b>${t1 > 0 ? (t0 / t1).toFixed(2) : "–"}</b>${who} · <span style="color:var(--fg)">${zone[2]}</span>`;
+  cv.title = `Finger 0 total ${Math.round(t0)}, finger 1 total ${Math.round(t1)}: ratio ${t1 > 0 ? (t0 / t1).toFixed(3) : "–"}, ${zone[2]}`;
+}
+
+function renderLive() {
+  if (S.tab !== "results") return;
+  const tsf = S.state && S.state.conn && S.state.conn.tsf, sess = D.sessions.find(x => x.name === D.name);
+  const cal = L.method === "free" ? D.calFree : D.cal, calName = L.method === "free" ? D.calFreeName : D.calName;
+  const raw = L.now && L.base ? L.now.map((v, i) => v - L.base[i]) : null;
+  const std = raw && cal ? raw.map((c, i) => toStandard(c, cal[i < 28 ? 0 : 1][i % 28])) : null;
+  let sub = !L.now ? (tsf && tsf.ok ? "no frame from the TSF" : "no TSF connected")
+    : !cal ? (D.name ? `this session has no ${L.method === "free" ? "free-K" : "gain"} calibration file: raw only` : "no session selected: raw only")
+    : `calibrated with ${calName}`;
+  const other = cal && sess && tsf && tsf.sensor && sess.sensor && !sameSensor(tsf.sensor, sess.sensor);
+  $("lvSub").innerHTML = esc(sub) + (other ? ` · <span style="color:var(--warn)">the TSF connected is ${esc(tsf.sensor)}, the session is ${esc(sess.sensor)}</span>` : "");
+  $("lvBase").textContent = L.zero ? `Taking the baseline… keep the pads free (${L.zero.length} / ${ZERO_TICKS})`
+    : L.base ? `Baseline taken at ${L.zeroAt.toLocaleTimeString()}. Press Zero with nothing touching the pads to take it again.`
+    : "Take the baseline with nothing touching the pads.";
+  const all = [...(raw || []), ...(std || [])].filter(v => v > 0);
+  const scale = Math.max(200, Math.ceil(Math.max(0, ...all) / 100) * 100);
+  const cell = (v, t) => {
+    if (v == null) return `<div style="background:#2a2f3c;color:var(--fg3)">T${t}<b>–</b></div>`;
+    const u = Math.min(1, Math.max(0, v / scale));
+    return `<div style="background:hsl(${210 - u * 170} ${25 + 40 * u}% ${20 + 44 * u}%);color:${u < .4 ? "var(--fg)" : "#10131c"}">T${t}<b>${Math.round(v)}</b></div>`;
+  };
+  for (const pad of [0, 1]) {
+    $("lvR" + pad).innerHTML = Array.from({ length: 28 }, (_, t) => cell(raw ? raw[pad * 28 + t] : null, t)).join("");
+    $("lvC" + pad).innerHTML = Array.from({ length: 28 }, (_, t) => cell(std ? std[pad * 28 + t] : null, t)).join("");
+  }
+  const loaded = raw ? raw.map((c, i) => c > LOADED_MIN ? i : -1).filter(i => i >= 0) : [];
+  const r = spread(loaded.map(i => raw[i])), c = std ? spread(loaded.map(i => std[i])) : null;
+  const pct = x => x && x.cv != null ? x.cv.toFixed(0) + " %" : "–";
+  // total per finger, positive counts only (noise below the baseline left out):
+  // both fingers carry the same grip force, so after calibration their totals
+  // should be close when the contact covers about the same area on both pads
+  const total = (v, pad) => v ? v.slice(pad * 28, pad * 28 + 28).reduce((a, x) => a + Math.max(0, x), 0) : null;
+  const tR = [0, 1].map(p => total(raw, p)), tC = [0, 1].map(p => total(std, p));
+  const sig = t => t == null ? "" : `Σ ${Math.round(t).toLocaleString("en-US").replace(/,/g, " ")}`;
+  for (const p of [0, 1]) { $("lvSR" + p).textContent = sig(tR[p]); $("lvSC" + p).textContent = sig(tC[p]); }
+  drawDial($("dialR"), $("dialRtxt"), tR[0], tR[1]);
+  drawDial($("dialC"), $("dialCtxt"), tC[0], tC[1]);
+  const ratio = t => t[0] != null && t[1] > 0 ? (t[0] / t[1]).toFixed(2) : "–";
+  $("lvStats").innerHTML = `<span>Colour scale <b>0 – ${scale}</b> counts</span><span>Loaded taxels (above ${LOADED_MIN} counts) <b>${loaded.length}</b></span>`
+    + (r ? `<span>Raw mean <b>${r.m.toFixed(0)}</b> · spread <b>${pct(r)}</b></span>` : "")
+    + (c ? `<span>Calibrated mean <b>${c.m.toFixed(0)}</b> · spread <b>${pct(c)}</b></span>` : "")
+    + (raw ? `<span title="Total count of finger 0 divided by finger 1. Both fingers carry the same grip force: 1.00 is balanced, for contacts of about the same area on both pads">Balance finger 0 / finger 1 <b>raw ${ratio(tR)}</b>${std ? ` → <b>calibrated ${ratio(tC)}</b>` : ""}</span>` : "");
 }
 
 /* The median free-fit K of a session, flagged when it is far from the
@@ -442,14 +594,24 @@ function drawMaps() {
 function kSpan(kc) {
   if (!kc) return "";
   if (kc.median == null) return `<span title="${esc(kc.text)}">Free-fit K <b>not checked</b> (forces too low)</span>`;
-  return `<span${kc.ok ? "" : ' class="warn"'} title="${esc(kc.text)}">Median free-fit K <b>${kc.median.toFixed(1)} N</b>${kc.ok ? "" : ` · far from 6 N`}</span>`;
+  return `<span title="${esc(kc.text)}">Median free-fit K <b>${kc.median.toFixed(1)} N</b>${kc.ok ? "" : ` · not 6 N: read forces with the force curve`}</span>`;
 }
 
-/* --------------------------------------------------------------- data --- */
+/* ------------------------------------------------------------ results --- */
 /* Browses the sessions saved in the data folder: /api/sessions lists them,
    then the tab reads points.csv and the calibration CSV of the one chosen,
-   both served under /data/<session>/. Independent of the websocket. */
-const D = { sessions: [], name: null, pts: [], fits: null, positions: [], colorBy: "line", mapKey: "Cmax", sel: { pad: 0, taxel: 13 } };
+   both served under /data/<session>/. The session that just ended is
+   selected when a collection finishes. D.cal: the calibration file's 56
+   rows, used by the live panel; null without a calibration file. */
+const D = { sessions: [], name: null, pts: [], fits: null, cal: null, calName: "", calFree: null, calFreeName: "", positions: [], colorBy: "line", mapKey: "Cmax", sel: { pad: 0, taxel: 13 } };
+const FILE_DESC = {
+  report: "Raw data report: pad map, count vs force per taxel with its fit, load and unload per speed, envelopes, residual map",
+  calibration_csv: "Calibration, gain method (K fixed at 6 N, recommended): a per-taxel table as CSV, with the force curve", calibration_inc: "The same table as a C++ initialiser",
+  calibration_free_csv: "Calibration, free-K method (Cmax and K per taxel): a per-taxel table as CSV, with the force curve", calibration_free_inc: "The same table as a C++ initialiser",
+  fits: "Fit of every taxel, with its free-fit K",
+  points: "Extracted count-to-force points, one row per taxel and grip", grips: "One row per grip: times, contact, flags",
+  raw: "Every TSF frame and gripper status of every grip", session: "Setup, serials, plan, timing, summary",
+};
 
 function parseCsv(text) {
   const lines = text.split(/\r?\n/).filter(l => l && !l.startsWith("#"));
@@ -462,8 +624,8 @@ async function loadSessions() {
   const sel = $("dSession");
   sel.innerHTML = D.sessions.map(x => `<option value="${esc(x.name)}">${esc(x.name)} · ${esc(socksName(x.socks))}${x.outcome && x.outcome !== "done" ? " · " + esc(x.outcome) : ""}</option>`).join("");
   $("dEmpty").hidden = D.sessions.length > 0;
-  if (!D.sessions.length) { $("dBody").hidden = true; $("dKpis").innerHTML = ""; $("dReport").hidden = true; return; }
-  const want = D.name || decodeURIComponent((location.hash.match(/^#data=(.+)$/) || [])[1] || "");
+  if (!D.sessions.length) { $("dBody").hidden = true; $("dKpis").innerHTML = ""; $("dReport").hidden = $("dFolder").hidden = true; D.name = null; D.cal = null; renderLive(); return; }
+  const want = D.name || decodeURIComponent((location.hash.match(/^#(?:data|results)=(.+)$/) || [])[1] || "");
   const keep = D.sessions.find(x => x.name === want) ? want : D.sessions[0].name;
   sel.value = keep;
   await loadSession(keep, keep !== D.name);
@@ -475,7 +637,15 @@ async function loadSession(name, fresh = true) {
     D.pts = parseCsv(await (await fetch(base + "points.csv", { cache: "no-store" })).text()).map(r => ({
       grip: +r.grip, position: r.position, speed: +r.speed, pad: +r.pad, taxel: +r.taxel, F: +r.force_per_taxel_N, c: +r.count, out: r.outlier === "1" }));
   } catch (e) { D.pts = []; }
-  D.fits = null;
+  D.fits = null; D.cal = null; D.calName = ""; D.calFree = null; D.calFreeName = "";
+  if (s.calibration_free) {
+    try {
+      const fits = [Array(28).fill(null), Array(28).fill(null)];
+      for (const r of parseCsv(await (await fetch(base + encodeURIComponent(s.calibration_free), { cache: "no-store" })).text()))
+        fits[+r.pad][+r.taxel] = { Cmax: +r.Cmax, K: +r.K };
+      D.calFree = fits; D.calFreeName = s.calibration_free;
+    } catch (e) { D.calFree = null; }
+  }
   if (s.fits) {
     try {
       const fits = [Array(28).fill(null), Array(28).fill(null)];
@@ -491,7 +661,7 @@ async function loadSession(name, fresh = true) {
         const old = D.fits && D.fits[+r.pad][+r.taxel];
         fits[+r.pad][+r.taxel] = { Cmax: +r.Cmax, K: +r.K, K_free: old ? old.K_free : null, f_min: +r.f_min, f_max: +r.f_max };
       }
-      D.fits = fits;
+      D.fits = fits; D.cal = fits; D.calName = s.calibration;
     } catch (e) { D.fits = null; }
   }
   // a taxel without kept points of its own got the pad median in the calibration file
@@ -502,14 +672,26 @@ async function loadSession(name, fresh = true) {
   D.positions = [...new Set(D.pts.map(p => p.position))];
   if (fresh) { const first = D.pts.find(p => !p.out); if (first) D.sel = { pad: first.pad, taxel: first.taxel }; }
   $("dReport").hidden = !s.report; if (s.report) $("dReport").href = base + "report.html";
+  $("dFolder").hidden = false;
   const nOut = D.pts.filter(p => p.out).length, grips = new Set(D.pts.map(p => p.grip)).size;
   const fitted = D.fits ? D.fits.flat().filter(f => f && !f.filled).length : 0;
   $("dKpis").innerHTML = `<span>Sensor <b>${esc(s.sensor || "–")}</b></span><span>Fingers <b>${esc((s.fingers || []).map(f => f || "?").join(", "))}</b></span>`
     + `<span>Started <b>${esc(String(s.started || "–").replace("T", " "))}</b></span><span>Socks <b>${esc(socksName(s.socks))}</b></span>`
     + `<span>Grips used <b>${grips}</b></span><span>Points <b>${D.pts.length}</b></span><span>Left out <b>${nOut}</b></span>`
     + `<span${D.fits ? "" : ' class="warn"'}>Taxels fitted <b>${D.fits ? fitted + " / 56" : "no calibration file"}</b></span>`
-    + (s.fit_method ? `<span>Fit <b>${s.fit_method === "k6" ? "K fixed at 6 N" : "Cmax and K free"}</b></span>` : "")
+    + (s.fit_method ? `<span>Fit shown <b>${s.fit_method === "free" ? "free K" : "gain (K fixed at 6 N)"}</b></span>` : "")
     + kSpan(s.k_check);
+  const sum = s.summary;
+  if (sum) $("dKpis").innerHTML += (sum.filled && sum.filled.length ? `<span class="warn">Filled with the pad median <b>${esc(sum.filled.join(", "))}</b></span>` : "")
+    + (sum.early ? `<span class="warn">Started before the baseline settled <b>${sum.early}</b> (left out)</span>` : "")
+    + `<span>Flagged grips <b>${sum.flagged}</b></span>`
+    + (sum.force_curve && sum.force_curve.gain ? `<span title="Standard count of the gain method = Cmax·F / (F + K): to estimate a force, F = K·c / (Cmax − c) (calibration.md 2.12)">Force curve, gain <b>${sum.force_curve.gain.Cmax.toFixed(0)}·F / (F + ${sum.force_curve.gain.K.toFixed(2)})</b></span>` : "");
+  const files = s.files || {};
+  $("outDir").textContent = name;
+  $("files").innerHTML = Object.entries(FILE_DESC).filter(([k]) => files[k]).map(([k, d]) => {
+    const f = files[k], link = k === "raw" ? "" : `<a class="btn ghost" href="${base}${encodeURIComponent(f)}" target="_blank" rel="noopener">Open</a>`;
+    return `<li><span class="p">${esc(f)}<small>${d}</small></span>${link}</li>`;
+  }).join("") + (files.calibration_csv || s.calibration ? "" : `<li><span class="p" style="color:var(--warn)">No calibration file<small>No taxel could be fitted on a pad. See the report.</small></span></li>`);
   $("dT0").textContent = `Finger 0 · ${(s.fingers || [])[0] || ""}`; $("dT1").textContent = `Finger 1 · ${(s.fingers || [])[1] || ""}`;
   $("dBody").hidden = false;
   renderData();
@@ -522,7 +704,7 @@ function dRanges() {
 function curve(ctx, X, Y, f, F0, F1) { ctx.beginPath(); for (let k = 0; k <= 80; k++) { const F = F0 + (F1 - F0) * k / 80; k ? ctx.lineTo(X(F), Y(model(f, F))) : ctx.moveTo(X(F), Y(model(f, F))); } ctx.stroke(); }
 function xMark(ctx, x, y, r) { ctx.beginPath(); ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r); ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r); ctx.stroke(); }
 function renderData() {
-  if (S.tab !== "data" || !D.name) return;
+  if (S.tab !== "results" || !D.name) return;
   const { xMax, yMax } = dRanges(), npos = Math.max(1, D.positions.length), showOut = $("dShowOut").checked;
   for (const pad of [0, 1]) {
     const { ctx, w, h } = fitCanvas($("dsc" + pad)), box = { L: 50, T: 8, W: w - 60, H: h - 38 };
@@ -547,7 +729,14 @@ function renderData() {
     ? D.positions.map((name, i) => `<span><i class="dot" style="background:${posHue(i, npos)}"></i>${esc(name)}</span>`).join("")
     : [0, 1, 2, 3].map(c => `<span><i class="dot" style="background:${colHue(c)}"></i>Column ${c}</span>`).join(""))
     + (showOut ? `<span><i class="dot xmark" style="color:var(--fg)"></i>Left out of the fit</span>` : "") + (D.fits ? `<span><i class="bg-fg3"></i>Fitted formula of each taxel</span>` : "");
-  drawDataMaps(); drawDataTaxel();
+  drawDataMaps(); drawDataTaxel(); drawDataDists();
+}
+function drawDataDists() {
+  const fitted = pad => D.fits ? D.fits[pad].filter(f => f && !f.filled) : [];
+  const s = D.sessions.find(x => x.name === D.name);
+  $("distCsub").textContent = s && s.fit_method === "free" ? "free K" : "gain method, K fixed at 6 N, as in the calibration file";
+  drawDist($("distC"), [0, 1].map(p => fitted(p).map(f => f.Cmax)), "Cmax (counts)", $("distCleg"));
+  drawDist($("distK"), [0, 1].map(p => fitted(p).map(f => f.K_free ?? f.K)), "K (N)", $("distKleg"), 2);
 }
 function drawDataMaps() {
   const key = D.mapKey, nOut = (pad, t) => D.pts.filter(p => p.pad === pad && p.taxel === t && p.out).length;
@@ -591,6 +780,8 @@ function drawDataTaxel() {
 }
 $("dSession").onchange = e => loadSession(e.target.value);
 $("dRefresh").onclick = () => loadSessions();
+$("dFolder").onclick = () => { if (D.name) send("open_folder", { name: D.name }); };
+$("newSession").onclick = () => showTab("setup");
 $("dShowFit").onchange = $("dShowOut").onchange = () => renderData();
 document.querySelectorAll("#dColorSeg button").forEach(b => b.onclick = () => { D.colorBy = b.dataset.v; document.querySelectorAll("#dColorSeg button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); renderData(); });
 document.querySelectorAll("#dMapSeg button").forEach(b => b.onclick = () => { D.mapKey = b.dataset.v; document.querySelectorAll("#dMapSeg button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); drawDataMaps(); });
@@ -603,10 +794,10 @@ function render() {
   if (S.tab === "collect") {
     renderOperator(); renderProgress(); renderGripper(); drawCountTime();
     const now = performance.now();
-    if (now - lastHeavy > 900 || S.lastCount !== S.order.length) { lastHeavy = now; S.lastCount = S.order.length; drawScatter(); renderLog(); }
-  } else if (S.tab === "results") renderResults();
+    if (now - lastHeavy > 900 || S.lastCount !== S.order.length) { lastHeavy = now; S.lastCount = S.order.length; drawScatter(); drawLiveDists(); renderLog(); }
+  } else if (S.tab === "results") { renderLive(); renderGripperPanel(); }
 }
 window.addEventListener("resize", () => { S.lastCount = -1; render(); renderData(); });
 estimate();
 connect();
-if (location.hash.startsWith("#data")) showTab("data");
+if (/^#(data|results)/.test(location.hash)) showTab("results");

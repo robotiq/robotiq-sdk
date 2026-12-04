@@ -86,12 +86,12 @@ def _points_results(F, y, pad=0, taxel=5):
     return res
 
 
-def test_fit_all_k6_is_the_default_and_keeps_the_free_k():
+def test_fit_all_gain_is_the_default_and_keeps_the_free_k():
     F = np.repeat([FORCE(s) / 4 for s in an.SPEEDS], 10)
     y = an.model(1100, 9.0, F) + np.random.default_rng(4).normal(0, 4, len(F))
     res = _points_results(F, y)
     f = an.fit_all(res)[0][0][5]
-    assert f["method"] == "k6" and f["K"] == an.STD_K
+    assert f["method"] == "gain" and f["K"] == an.STD_K
     assert f["K_free"] == pytest.approx(9.0, rel=.1) and f["Cmax_free"] == pytest.approx(1100, rel=.05)
     g = an.fit_all(res, "free")[0][0][5]
     assert g["method"] == "free" and g["K"] == g["K_free"] == pytest.approx(9.0, rel=.1)
@@ -101,7 +101,7 @@ def test_fit_all_k6_is_the_default_and_keeps_the_free_k():
 
 def _fits_with_k_free(k_free):
     return [[{"Cmax": 1000.0, "K": 6.0, "K_free": k_free + .01 * t, "f_min": 3.75, "f_max": 34.4, "rms": 5.0,
-              "n": 110, "method": "k6"} for t in range(28)] for _ in range(2)]
+              "n": 110, "method": "gain"} for t in range(28)] for _ in range(2)]
 
 
 def test_k_check_flags_a_median_far_from_6():
@@ -120,12 +120,32 @@ def test_k_check_flags_a_median_far_from_6():
 def test_inc_says_the_fit_method_and_warns_on_k(tmp_path):
     an.write_inc(tmp_path / "a.inc", "TSF140-X", ["A", "B"], _fits_with_k_free(5.7), "note")
     a = (tmp_path / "a.inc").read_text()
-    assert "K fixed at 6 N" in a and "Median free-fit K" in a and "WARNING" not in a
-    an.write_inc(tmp_path / "b.inc", "TSF140-X", ["A", "B"], _fits_with_k_free(9.5), "note")
-    assert "// WARNING: Median free-fit K" in (tmp_path / "b.inc").read_text()
+    assert "Fit: gain method, K fixed at 6 N" in a and "Median free-fit K" in a and "NOTE" not in a
+    assert "Force curve" not in a
+    an.write_inc(tmp_path / "b.inc", "TSF140-X", ["A", "B"], _fits_with_k_free(9.5), "note", {"Cmax": 1043.2, "K": 3.54})
+    b = (tmp_path / "b.inc").read_text()
+    assert "// NOTE: Median free-fit K" in b and "force curve of the calibration file" in b
+    assert "// Force curve: standard count = 1043.2 * F / (F + 3.540)" in b
     an.write_fits_csv(tmp_path / "fits.csv", _fits_with_k_free(9.5))
     rows = list(csv.DictReader(open(tmp_path / "fits.csv")))
-    assert len(rows) == 56 and rows[0]["method"] == "k6" and float(rows[0]["K_free"]) == pytest.approx(9.5)
+    assert len(rows) == 56 and rows[0]["method"] == "gain" and float(rows[0]["K_free"]) == pytest.approx(9.5)
+
+
+def test_force_curve_follows_the_sensor_shape():
+    # every taxel with K 3.5 N: the gain method gives each the same curve,
+    # which the force curve recovers, not the standard 1200 and 6 N
+    F = np.repeat([FORCE(s) / 4 for s in an.SPEEDS], 10)
+    res = []
+    for t, cmax in ((5, 900.0), (6, 1300.0)):
+        res += _points_results(F, an.model(cmax, 3.5, F), taxel=t)
+    for i, r in enumerate(res):
+        r.index = i
+    for method, k in (("gain", 3.5), ("free", an.STD_K)):
+        fits, outliers = an.fit_all(res, method)
+        curve = an.force_curve(res, outliers, fits)
+        assert curve["K"] == pytest.approx(k, rel=.15), method
+    assert an.force_curve([], set(), fits) is None
+    assert an.standard_count(-5, fits[0][5]) == 0 and an.standard_count(1e6, fits[0][5]) == an.STD_CMAX
 
 
 def _synthetic_grip(position=2, speed=125, level=800.0):
@@ -239,7 +259,7 @@ def test_outliers_come_from_the_free_fit_whatever_the_method():
     y[17] -= 300
     res = _points_results(F, y)
     free_fits, free_out = an.fit_all(res, "free")
-    k6_fits, k6_out = an.fit_all(res, "k6")
+    k6_fits, k6_out = an.fit_all(res, "gain")
     assert free_out == k6_out == {(17, 0, 5)}
     f = k6_fits[0][5]
     assert f["K"] == an.STD_K and f["n_out"] == 1 and f["n"] == len(F) - 1
@@ -289,24 +309,31 @@ def test_full_pad_session_on_the_simulator(tmp_path):
     assert not any(g["flags"] for g in grips), [g["flags"] for g in grips]
     assert runner.files["summary"]["fitted"] == 56
     cal = (out / runner.files["calibration_csv"]).read_text().splitlines()
-    assert len(cal) == 58
-    # both fits are always written: K = 6 N under _K6, free K under _free_k
-    assert runner.files["calibration_csv"] == "tsf_calibration_TSF140-SIM01_K6.csv"
-    assert runner.files["calibration_inc"] == "tactile_calibration_tsf140_sim01_K6.inc"
+    assert len(cal) == 59                   # serial, force curve, header, 56 rows
+    # both fits are always written: the gain method under _gain, free K under _free_k
+    assert runner.files["calibration_csv"] == "tsf_calibration_TSF140-SIM01_gain.csv"
+    assert runner.files["calibration_inc"] == "tactile_calibration_tsf140_sim01_gain.inc"
     assert runner.files["calibration_free_csv"] == "tsf_calibration_TSF140-SIM01_free_k.csv"
     assert runner.files["calibration_free_inc"] == "tactile_calibration_tsf140_sim01_free_k.inc"
     k6 = list(csv.DictReader(l for l in open(out / runner.files["calibration_csv"]) if not l.startswith("#")))
     free = list(csv.DictReader(l for l in open(out / runner.files["calibration_free_csv"]) if not l.startswith("#")))
     assert len(free) == 56 and all(float(r["K"]) == an.STD_K for r in k6)
     assert any(float(r["K"]) != an.STD_K for r in free)
-    assert "Fit: K fixed at 6 N" in (out / runner.files["calibration_inc"]).read_text()
-    assert "Fit: K fixed at 6 N" not in (out / runner.files["calibration_free_inc"]).read_text()
+    assert "Fit: gain method" in (out / runner.files["calibration_inc"]).read_text()
+    assert "Fit: free-K method" in (out / runner.files["calibration_free_inc"]).read_text()
+    # each calibration file carries its force curve; the free-K one is close to the standard
+    head = [l for l in open(out / runner.files["calibration_free_csv"]) if l.startswith("# force_curve:")]
+    assert len(head) == 1 and runner.files["summary"]["force_curve"]["free"]["Cmax"] == pytest.approx(1200, rel=.1)
+    assert "# force_curve:" in (out / runner.files["calibration_csv"]).read_text()
     html = (out / "report.html").read_text(encoding="utf-8")
     assert "/*__REPORT_DATA__*/" not in html and '"taxels"' in html
     session = json.loads((out / "session.json").read_text())
     assert session["outcome"] == "done" and session["grips_done"] == 11
     # full-pad forces stay below what K needs: not checked
-    assert session["fit_method"] == "k6" and session["k_check"]["ok"] is None
+    assert session["fit_method"] == "gain" and session["k_check"]["ok"] is None
+    # the Results tab reads the summary and the file names from session.json
+    assert session["summary"]["fitted"] == 56 and session["files"]["calibration_csv"] == runner.files["calibration_csv"]
+    assert "summary" not in session["files"] and "_fits" not in session["files"]
     assert runner.files["fits"] == "fits.csv" and len(list(csv.DictReader(open(out / "fits.csv")))) == 56
     assert all(f["K"] == an.STD_K for pad in runner.fits for f in pad)
     # every taxel's fit is close to the simulated sensor's own parameters, over the measured range
@@ -322,8 +349,8 @@ def test_full_pad_session_on_the_simulator(tmp_path):
     close(runner.fits)
     # the session can be analysed again from the raw files alone
     files = rebuild(out)
-    assert files["summary"]["fitted"] == 56 and files["summary"]["fit_method"] == "k6"
-    assert files["calibration_csv"] == "tsf_calibration_TSF140-SIM01_K6.csv"
+    assert files["summary"]["fitted"] == 56 and files["summary"]["fit_method"] == "gain"
+    assert files["calibration_csv"] == "tsf_calibration_TSF140-SIM01_gain.csv"
     free = [[None] * 28, [None] * 28]
     for r in csv.DictReader(open(out / "fits.csv")):
         free[int(r["pad"])][int(r["taxel"])] = {"Cmax": float(r["Cmax_free"]), "K": float(r["K_free"])}
@@ -393,8 +420,8 @@ def test_line_session_redo_and_stop(tmp_path):
     # line 0 only: its 4 taxels per pad are fitted, the others have no points
     assert runner.files["summary"]["fitted"] == 8
     # completed with pad medians, and named so it is not taken for a full calibration
-    assert runner.files["calibration_csv"] == "tsf_calibration_SIM_partial_K6.csv"
-    assert runner.files["calibration_inc"] == "tactile_calibration_sim_partial_K6.inc"
+    assert runner.files["calibration_csv"] == "tsf_calibration_SIM_partial_gain.csv"
+    assert runner.files["calibration_inc"] == "tactile_calibration_sim_partial_gain.inc"
     assert "PARTIAL: session stopped, 48 of 56" in (runner.out_dir / runner.files["calibration_inc"]).read_text()
     assert runner.files["calibration_free_csv"] == "tsf_calibration_SIM_partial_free_k.csv"
     assert "PARTIAL: session stopped" in (runner.out_dir / runner.files["calibration_free_inc"]).read_text()
@@ -432,7 +459,7 @@ def test_list_sessions_for_the_data_tab(tmp_path):
     for d, started in ((old, "2026-01-01T10:00:00"), (new, "2026-02-01T10:00:00")):
         d.mkdir()
         (d / "points.csv").write_text("grip,position,rep,speed,pad,taxel,force_per_taxel_N,count,outlier\n")
-        (d / "session.json").write_text(json.dumps({"sensor": "TH1\u0000", "started": started, "socks": "line"}))
+        (d / "session.json").write_text(json.dumps({"sensor": "TH1\u0000", "started": started, "socks": "line", "fit_method": "k6"}))
     (new / "tsf_calibration_TH1_free_k.csv").write_text("pad,taxel,A,Cmax,K,f_min,f_max\n")  # not listed
     (new / "tsf_calibration_TH1_K6.csv").write_text("pad,taxel,A,Cmax,K,f_min,f_max\n")
     (new / "report.html").write_text("")
@@ -441,6 +468,42 @@ def test_list_sessions_for_the_data_tab(tmp_path):
     assert [x["name"] for x in s] == ["calib_a_2", "calib_a_1"]     # newest first
     assert s[0]["sensor"] == "TH1" and s[0]["calibration"] == "tsf_calibration_TH1_K6.csv" and s[0]["report"] == "report.html"
     assert s[1]["calibration"] is None and s[1]["report"] is None
+    # sessions saved before session.json listed its files: found on disk
+    assert s[0]["files"] == {"calibration_csv": "tsf_calibration_TH1_K6.csv", "calibration_free_csv": "tsf_calibration_TH1_free_k.csv",
+                             "report": "report.html", "points": "points.csv", "session": "session.json"}
+    assert s[0]["summary"] is None and s[0]["fit_method"] == "gain"        # the old name, read as gain
+    assert s[0]["calibration_free"] == "tsf_calibration_TH1_free_k.csv"
+    (new / "tsf_calibration_TH1_gain.csv").write_text("pad,taxel,A,Cmax,K,f_min,f_max\n")
+    assert list_sessions(tmp_path)[0]["calibration"] == "tsf_calibration_TH1_gain.csv"   # the new name first
+
+
+def test_gripper_moves_from_the_results_tab_only_between_sessions(tmp_path):
+    clock = Clock(20.0)
+    rig = _sim_rig(clock, FORCE)
+    rig.open()
+    runner = Runner(clock, rig, rig, FORCE, tmp_path)
+    moves = []
+    rig.move = lambda *a: moves.append(a)
+    runner._manual_move({"position": 300, "speed": "50", "force": -4})
+    assert moves == []                                      # not activated: nothing moves
+    rig.gsta = 3                                            # activated
+    runner._manual_move({"position": 300, "speed": "50", "force": -4})
+    assert moves == [(255, 50, 0)]                          # clamped to 0..255
+    runner._manual_move({"position": "x"})
+    assert moves[-1] == (0, 128, 1)                         # defaults on bad values
+
+
+def test_latest_frame_for_the_live_maps(tmp_path):
+    clock = Clock()
+    runner = Runner(clock, None, None, FORCE, tmp_path)
+    assert runner.latest(0.1) is None                       # nothing received yet
+    now = clock.now()
+    for i, t in enumerate((now - 0.3, now - 0.05, now - 0.01)):
+        runner._on_frame(t, [10.0 * i] * 56)
+    assert runner.latest(0.1) == [15.0] * 56                # mean of the frames of the last 0.1 s
+    late = Runner(clock, None, None, FORCE, tmp_path)
+    late._on_frame(clock.now() - 1.0, [1.0] * 56)            # the TSF went silent
+    assert late.latest(0.1) is None
 
 
 def _profiles(tmp_path):
@@ -516,11 +579,11 @@ def test_sensor_name_with_path_characters(tmp_path):
     assert runner.cfg["sensor"] == "A/B:C*?"            # shown as typed, NULs dropped
     names = {runner.files[k] for k in ("calibration_csv", "calibration_inc", "calibration_free_csv",
                                        "calibration_free_inc")}
-    assert runner.files["calibration_csv"] == "tsf_calibration_A_B_C_K6.csv"
+    assert runner.files["calibration_csv"] == "tsf_calibration_A_B_C_gain.csv"
     assert all((runner.out_dir / n).is_file() for n in names)
     assert '"A/B:C*?"' in (runner.out_dir / runner.files["calibration_inc"]).read_text()
     files = rebuild(runner.out_dir)
-    assert files["calibration_csv"] == "tsf_calibration_A_B_C_K6.csv"
+    assert files["calibration_csv"] == "tsf_calibration_A_B_C_gain.csv"
 
 
 def test_names_are_safe_in_files():
