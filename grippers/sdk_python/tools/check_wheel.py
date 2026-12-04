@@ -5,7 +5,8 @@ A wheel must be tagged cp312-abi3 and hold a stable-ABI module (a
 version-specific one is tagged abi3 and then fails to import on other
 Pythons), the stubs and py.typed, the licence texts of the SDK and of what is
 linked into the module, and the metadata the package index and the plugin
-directory show. The platform tag is not checked.
+directory show. A Windows wheel must also carry the C++ runtime (msvcp140.dll),
+which a customer's PC may not have. The platform tag is not checked.
 
     python3 tools/check_wheel.py dist/*.whl
 """
@@ -19,6 +20,8 @@ PACKAGE_FILES = ("__init__.py", "_core.pyi", "py.typed")
 LICENCES = ("LICENSE", "nanobind-LICENSE", "nanomodbus-LICENSE", "robin-map-LICENSE")
 MODULE = re.compile(r"robotiq_grippers/_core(\.abi3\.so|\.pyd)")
 TAG = "-cp312-abi3-"
+WINDOWS_TAG = "-win_amd64"
+CPP_RUNTIME = re.compile(r"robotiq_grippers\.libs/msvcp140.*\.dll", re.IGNORECASE)
 METADATA = ("License-Expression: BSD-3-Clause AND MIT", "Project-URL: Homepage", "Project-URL: Issues", "Author-Email:")
 
 
@@ -42,6 +45,12 @@ def tag_problems(filename):
     return [] if TAG in filename else [f"the file name does not carry the {TAG.strip('-')} tag"]
 
 
+def runtime_problems(filename, names):
+    if WINDOWS_TAG not in filename or any(CPP_RUNTIME.fullmatch(name) for name in names):
+        return []
+    return ["no robotiq_grippers.libs/msvcp140*.dll: a PC without the Visual C++ Redistributable could not import it"]
+
+
 def main(paths):
     failed = False
     for path in paths:
@@ -49,7 +58,7 @@ def main(paths):
             names = wheel.namelist()
             metadata = next((wheel.read(n).decode() for n in names if n.endswith(".dist-info/METADATA")), "")
         filename = pathlib.Path(path).name
-        for problem in tag_problems(filename) + problems(names, metadata):
+        for problem in tag_problems(filename) + problems(names, metadata) + runtime_problems(filename, names):
             print(f"{filename}: {problem}", file=sys.stderr)
             failed = True
     return 1 if failed else 0
