@@ -192,7 +192,8 @@ Contact: support@robotiq.com.
 The version is the repository's `VERSION`. What counts as the documented API: the tool
 names and their arguments, the `outcome` values, the result field names, the `backend`
 values `sdk` and `simulated`, and the environment variables. The wording of the
-descriptions and of `detail` is for the model, not for parsers.
+descriptions and of `detail` is for the model, not for parsers. The `robotiq-grippers`
+bindings this package pins are provisional and are not part of that API.
 
 ## License
 
@@ -205,3 +206,6 @@ uv run --directory grippers/mcp pytest
 ```
 
 They run without hardware, on the simulated gripper of the SDK and on a test double.
+
+To start the server from any command and check that it answers with a simulated gripper, run
+`python3 grippers/mcp/tools/smoke_launch.py -- COMMAND [ARGUMENT...]`, for example a `uvx` command line.

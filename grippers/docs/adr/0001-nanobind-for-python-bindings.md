@@ -1,6 +1,7 @@
 # 1. nanobind for the Python bindings of the grippers SDK
 
-Status: accepted
+Status: accepted. Publication of the wheel is decided in
+[ADR 2](0002-publish-the-provisional-bindings.md).
 
 ## Context
 
@@ -44,14 +45,14 @@ with one `pip install` on Linux, Windows and macOS.
   MCP server, needs, not the Python API of the SDK, and its control functions
   are the ones the public control API will replace. The MCP server's tools are
   the stable contract: the server is the one place that adapts when this package
-  changes, and it pins the exact wheel version, since the release preflight
-  ignores `Robotiq/detail/`. The wheel is not published to a public index while
-  its control functions are the `Robotiq::detail` ones, because a wheel published
-  under the repository's `VERSION` would commit the project to them. A change to
-  the signature of one of them is mirrored in the bindings by hand. `speed` and
-  `effort` are both `double`, the Python names come from `nb::arg`, and the fake
-  gripper ignores both, so a test reads the declared order of `speed`, `effort`
-  and `timeout` from `Robotiq/detail/control.hpp` and fails when it moves.
+  changes, and it pins the exact wheel version, since the public headers that
+  decide the version bump leave out `Robotiq/detail/`. Whether the wheel is
+  published is decided in [ADR 2](0002-publish-the-provisional-bindings.md). A
+  change to the signature of one of the `Robotiq::detail` control functions is
+  mirrored in the bindings by hand. `speed` and `effort` are both `double`, the Python names come
+  from `nb::arg`, and the fake gripper ignores both, so a test reads the declared
+  order of `speed`, `effort` and `timeout` from `Robotiq/detail/control.hpp` and
+  fails when it moves.
 - **The GIL is released** around every call that blocks (constructor,
   `activate`, `make_fake_gripper`, and the motion and recovery functions), so a
   ten-second move does not freeze the other threads of the MCP server.
@@ -110,11 +111,11 @@ with one `pip install` on Linux, Windows and macOS.
   module, as the licences of nanobind, robin-map and nanomodbus require for a
   binary, and declares them as `BSD-3-Clause AND MIT`. `tools/check_wheel.py`
   checks this, the stable-ABI module and the metadata in CI.
-- Windows and macOS wheels and their publication are a separate, later step.
-  The release preflight decides the version bump from the public headers only, so
-  it must also watch `grippers/sdk_python/` (or the diff of `_core.pyi`) before a
-  wheel is published: a change to `Robotiq/detail/` or to the Python API is
-  invisible to it today.
+- `publish.yml` builds the Linux, Windows and macOS wheels; their publication is
+  a separate, later step. The public headers decide the version bump, and a
+  change to `Robotiq/detail/` or to the Python API is invisible in their diff, so
+  the release preflight also shows the diff of `robotiq_grippers/` and of
+  `Robotiq/detail/` since the last tag.
 - The process image (`getStatus`, `setCommand`, `waitForExchange`) is not
   exposed: Python gets the high-level control functions of the SDK instead.
 
