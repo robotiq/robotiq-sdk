@@ -15,8 +15,10 @@ any release.
 - The public register-level API (`setCommand`, `getCommand`, `getStatus`,
   `getMostRecentStampedExchange`, the exchange waits and the unit conversions)
   is not bound yet.
-- The wheel is not published to a public index while its control functions are
-  the `Robotiq::detail` ones.
+- From the first release that contains the MCP server, releases publish it to
+  PyPI, so that the server installs without a C++ toolchain
+  ([ADR 2](../docs/adr/0002-publish-the-provisional-bindings.md)). If you use it
+  directly, pin the exact version.
 
 Run from the repository root:
 
@@ -43,4 +45,5 @@ public C++ function has neither a binding in `src/` nor an entry in
 `tools/not_exposed.txt`.
 
 The design decisions are in
-[the ADR](../docs/adr/0001-nanobind-for-python-bindings.md).
+[ADR 1](../docs/adr/0001-nanobind-for-python-bindings.md) and
+[ADR 2](../docs/adr/0002-publish-the-provisional-bindings.md).
