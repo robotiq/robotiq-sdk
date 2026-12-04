@@ -43,6 +43,6 @@ void bindDeviceProfile(nb::module_& m)
          }
          return names;
       },
-      "The stable names of the shipped profiles, in the order of data/device_profiles.json: the names that "
+      "The names of the shipped profiles, in the order of data/device_profiles.json: the names that "
       "profile_named takes.");
 }

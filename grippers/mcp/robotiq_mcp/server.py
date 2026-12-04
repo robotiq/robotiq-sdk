@@ -9,7 +9,13 @@ from fastmcp import FastMCP
 from pydantic import Field
 
 from robotiq_mcp import __version__
-from robotiq_mcp.connection import TESTED_MODELS, UNTESTED_MODELS, configure, simulation_requested
+from robotiq_mcp.connection import (
+    TESTED_MODELS,
+    UNTESTED_MODELS,
+    configure,
+    recover_unasked_requested,
+    simulation_requested,
+)
 from robotiq_mcp.defaults import DEFAULT_EFFORT, REAL_BACKEND, SIMULATED_BACKEND
 from robotiq_mcp.discovery import discover_grippers
 from robotiq_mcp.errors import DiscoveryError
@@ -64,17 +70,34 @@ INSTRUCTIONS = (
     "gripper_get_health, then gripper_get_state, before acting. The fingers can pinch: keep hands clear of "
     "them while the server is connected, because after incomplete they can still move. If the user names a "
     "gripper that gripper_list_grippers does not list, do not use another one in its place: say which "
-    "grippers there are and ask which one they mean. A gripper that is not active (active=false in "
-    "gripper_get_health) refuses every motion until gripper_activate has activated it. That sweeps the "
-    "fingers through their full range: unless the user has already said that the fingers and what is near "
-    "them are clear, tell them and ask before calling it."
+    "grippers there are and ask which one they mean. A motion is refused while the gripper is not active "
+    "(active=false in gripper_get_health) or a major fault is latched. Call gripper_activate or "
+    "gripper_recover only when the user's own message asks for it: both sweep the fingers through their full "
+    "range. Otherwise say the user can ask for it."
 )
 
 SIMULATED_NOTE = (
     " This server drives a simulated gripper: nothing real moves. Say the results are simulated, and skip the "
-    "warnings about the fingers and the question before gripper_activate; finger wording in details and "
+    "finger warnings and the wait for the user to ask for gripper_activate; finger wording in details and "
     "descriptions is written for a real gripper and does not describe this one. Only while results say "
     f'backend="{SIMULATED_BACKEND}": any other value, such as "{REAL_BACKEND}", is real and every warning stands.'
+)
+RECOVER_UNASKED_NOTE = (
+    " Exception to the rule above, for gripper_recover only: whoever runs this server allows a recovery without "
+    "being asked, where gripper_get_health or a refusal says so. Then tell the user, call it once and read "
+    "gripper_get_health again. gripper_activate still waits for the user's request."
+)
+ACTIVATE_WHEN = (
+    "call it only when the user's own message asks for the activation, and tell them first that the fingers "
+    "will sweep their full range and the jaws must be empty and clear"
+)
+ACTIVATE_WHEN_SIMULATED = (
+    "this server drives a simulated gripper, so call it when a motion is refused because the gripper is not "
+    "active: nothing real moves"
+)
+RECOVER_WHEN = "call it only when the user's own message asks for the recovery"
+RECOVER_WHEN_UNASKED = (
+    f"{RECOVER_WHEN}, or when gripper_get_health or a refusal says that this server allows it without being asked"
 )
 SERVER_NAME = "robotiq_gripper_mcp"
 SIMULATED_SERVER_NAME = "robotiq_gripper_mcp_simulated"
@@ -98,10 +121,18 @@ def describe(text: str) -> str:
     return cleandoc(text).strip()
 
 
-def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
+def build_mcp(service: GripperService, *, simulated: bool = False, recover_unasked: bool = False) -> FastMCP:
+    recover_unasked = recover_unasked and not simulated
+    activate_when = ACTIVATE_WHEN_SIMULATED if simulated else ACTIVATE_WHEN
+    recover_when = RECOVER_WHEN_UNASKED if recover_unasked else RECOVER_WHEN
+    instructions = INSTRUCTIONS
+    if simulated:
+        instructions += SIMULATED_NOTE
+    elif recover_unasked:
+        instructions += RECOVER_UNASKED_NOTE
     mcp = FastMCP(
         SIMULATED_SERVER_NAME if simulated else SERVER_NAME,
-        instructions=INSTRUCTIONS + SIMULATED_NOTE if simulated else INSTRUCTIONS,
+        instructions=instructions,
         version=__version__,
     )
     command_locks: dict[str, asyncio.Lock] = {}
@@ -262,14 +293,14 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
         name="gripper_activate",
         annotations={**RECOVERS, "title": "Activate gripper"},
         description=describe(
-            """
+            f"""
             Activate one gripper that is not active (active=false in gripper_get_health), for example one
             that was just powered or whose 24 V was cut. The motion tools refuse until it is active.
 
             The calibration moves the fingers through their full range, which can crush or drop anything
-            between them, and a calibration done on an object is wrong: call it only when the jaws are
-            empty and clear. An active gripper is left alone. Refused when a major fault is latched (use
-            gripper_recover) and when the gripper is not reachable. outcome="incomplete" means the
+            between them, and a calibration done on an object is wrong: {activate_when}.
+            An active gripper is left alone. Refused when a major fault is latched (gripper_get_health says
+            what can be done) and when the gripper is not reachable. outcome="incomplete" means the
             calibration may still be running: do not call it again, and read gripper_get_health, then
             gripper_get_state, before acting.
             """
@@ -282,17 +313,16 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
         name="gripper_recover",
         annotations={**RECOVERS, "title": "Recover gripper from a fault"},
         description=describe(
-            """
+            f"""
             Reset one gripper that reports a latched major fault.
 
             The reset releases anything the gripper holds and moves the fingers through their full
-            range: call it only when the user has asked for the recovery or agreed to it. Only for a
-            gripper whose gripper_get_health shows fault_needs_recover=true: it is refused when no major
-            fault is latched and when the gripper is not reachable.
-            outcome="incomplete" means the fingers may still be sweeping their full range, that the
-            gripper still reports the fault afterwards, or that the link dropped before the fault could
-            be read: then do not call it again, and read gripper_get_health, then gripper_get_state,
-            before acting.
+            range: {recover_when}. Only for a gripper whose gripper_get_health shows
+            fault_needs_recover=true: it is refused when no major fault is latched and when the gripper
+            is not reachable. outcome="incomplete" means the fingers may still be sweeping their full
+            range, that the gripper still reports the fault afterwards, or that the link dropped before
+            the fault could be read: then do not call it again, and read gripper_get_health, then
+            gripper_get_state, before acting.
             """
         ),
     )
@@ -308,8 +338,12 @@ def main() -> None:
         simulated = simulation_requested(environment)
     except DiscoveryError:
         simulated = False
+    try:
+        recover_unasked = recover_unasked_requested(environment)
+    except DiscoveryError:
+        recover_unasked = False
     service = GripperService(
         lambda: discover_grippers(environment),
         lambda model, port: configure(environment, model, port),
     )
-    build_mcp(service, simulated).run(transport="stdio", show_banner=False)
+    build_mcp(service, simulated=simulated, recover_unasked=recover_unasked).run(transport="stdio", show_banner=False)

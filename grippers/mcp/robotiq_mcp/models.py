@@ -70,7 +70,7 @@ class GripperHealth(BaseModel):
     fault: str | None = Field(
         description="The fault the gripper reports, null when none (a communication timeout is left out)"
     )
-    fault_needs_recover: bool = Field(description="A major fault is latched; gripper_recover can try to reset it")
+    fault_needs_recover: bool = Field(description="A major fault is latched")
     detail: str
     backend: str
 

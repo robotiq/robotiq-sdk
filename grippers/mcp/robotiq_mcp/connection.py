@@ -17,6 +17,7 @@ MODEL_VARIABLE = "ROBOTIQ_GRIPPER_MODEL"
 PORT_VARIABLE = "ROBOTIQ_GRIPPER_PORT"
 SIMULATED_VARIABLE = "ROBOTIQ_GRIPPER_SIMULATED"
 SIMULATED_PREFIX = "ROBOTIQ_GRIPPER_SIM"
+RECOVER_UNASKED_VARIABLE = "ROBOTIQ_GRIPPER_RECOVER_UNASKED"
 TESTED_MODELS = ("2f_85", "2f_140")
 MODELS = tuple(sdk.profile_names())
 UNTESTED_MODELS = tuple(name for name in MODELS if name not in TESTED_MODELS)
@@ -44,6 +45,10 @@ BAD_SIMULATED_VALUE = (
 MISTYPED_SIMULATED_NAME = (
     f"{{names}} looks like a mistyped {SIMULATED_VARIABLE}, so it is not known whether the gripper is simulated. Tell "
     f"the user to correct the name, or to remove it to use a real gripper. {APPLIES_AFTER_RECONNECT}"
+)
+BAD_RECOVER_UNASKED_VALUE = (
+    f"{RECOVER_UNASKED_VARIABLE} is {{value!r}}, which is neither 1 nor 0. Tell the user to set it to 1 to let this "
+    f"server recover a faulted gripper without being asked, or to remove it. {APPLIES_AFTER_RECONNECT}"
 )
 NO_PORT = (
     f"No Robotiq gripper port was found: no FTDI USB serial port (vendor 0x0403) is connected. Plug in the "
@@ -130,9 +135,17 @@ def simulation_requested(environment: Mapping[str, str]) -> bool:
     )
     if misspelt:
         raise DiscoveryError(MISTYPED_SIMULATED_NAME.format(names=", ".join(misspelt)))
-    value = environment.get(SIMULATED_VARIABLE, "")
+    return switch_of(environment, SIMULATED_VARIABLE, BAD_SIMULATED_VALUE)
+
+
+def recover_unasked_requested(environment: Mapping[str, str]) -> bool:
+    return switch_of(environment, RECOVER_UNASKED_VARIABLE, BAD_RECOVER_UNASKED_VALUE)
+
+
+def switch_of(environment: Mapping[str, str], variable: str, refusal: str) -> bool:
+    value = environment.get(variable, "")
     if value not in ("", "0", "1"):
-        raise DiscoveryError(BAD_SIMULATED_VALUE.format(value=value))
+        raise DiscoveryError(refusal.format(value=value))
     return value == "1"
 
 
@@ -148,12 +161,16 @@ def discover(
     profile = sdk.profile_named(model)
     if profile is None:
         raise DiscoveryError(UNKNOWN_MODEL.format(model=model))
-    if simulation_requested(environment):
+    simulated = simulation_requested(environment)
+    recover_unasked = recover_unasked_requested(environment)
+    if simulated:
         return SdkBackend(model, profile, sdk.make_fake_gripper, name=SIMULATED_BACKEND)
     open_it = open_port or open_gripper
     find_ports = list_ports or comports
     snapshot = dict(environment)
-    return SdkBackend(model, profile, lambda: open_it(resolve_port(snapshot, find_ports)))
+    return SdkBackend(
+        model, profile, lambda: open_it(resolve_port(snapshot, find_ports)), recover_unasked=recover_unasked
+    )
 
 
 def resolve_port(environment: Mapping[str, str], list_ports: Callable[[], Sequence[ListPortInfo]]) -> str:

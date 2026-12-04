@@ -3,7 +3,13 @@ import threading
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 
-from robotiq_mcp.backend import REQUEST_STAYS, BackendActivation, BackendRecovery, GripperBackend
+from robotiq_mcp.backend import (
+    HEALTH_HOLDS_THE_ADVICE,
+    REQUEST_STAYS,
+    BackendActivation,
+    BackendRecovery,
+    GripperBackend,
+)
 from robotiq_mcp.defaults import (
     DEFAULT_EFFORT,
     MAX_EFFORT,
@@ -33,8 +39,7 @@ ACTIVATION_NOT_REACHABLE = (
     f"{REQUEST_STAYS} Check the cable and the power, then read gripper_get_health."
 )
 ACTIVATION_FAULT_LATCHED = (
-    "A major fault is latched and activating does not clear it, so nothing was done. With the user's "
-    "agreement, gripper_recover can try to reset it."
+    f"A major fault is latched and activating does not clear it, so nothing was done. {HEALTH_HOLDS_THE_ADVICE}"
 )
 NO_FAULT = (
     "No major fault is latched, so nothing was done: a recovery would release anything the gripper holds "

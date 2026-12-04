@@ -196,6 +196,30 @@ def test_a_bad_simulation_value_is_refused_even_when_a_port_is_named():
         discover(MODEL | {"ROBOTIQ_GRIPPER_SIMULATED": "on", "ROBOTIQ_GRIPPER_PORT": "COM7"}, list_ports=ports(FTDI))
 
 
+def test_a_server_recovers_only_when_asked_unless_the_environment_says_otherwise():
+    assert discover(MODEL, list_ports=ports(FTDI)).recover_unasked is False
+    assert discover(MODEL | {"ROBOTIQ_GRIPPER_RECOVER_UNASKED": "0"}, list_ports=ports(FTDI)).recover_unasked is False
+    assert discover(MODEL | {"ROBOTIQ_GRIPPER_RECOVER_UNASKED": ""}, list_ports=ports(FTDI)).recover_unasked is False
+    assert discover(MODEL | {"ROBOTIQ_GRIPPER_RECOVER_UNASKED": "1"}, list_ports=ports(FTDI)).recover_unasked is True
+    assert discover(SIMULATED | {"ROBOTIQ_GRIPPER_RECOVER_UNASKED": "1"}).recover_unasked is False
+
+
+@pytest.mark.parametrize("value", ["true", "True", "TRUE", "yes", "on", "2", "unasked", " 1", "1 ", "01", " ", "1\n"])
+def test_a_bad_recover_unasked_value_is_refused_rather_than_read_as_off(value):
+    environment = MODEL | {"ROBOTIQ_GRIPPER_RECOVER_UNASKED": value}
+    message = connection.BAD_RECOVER_UNASKED_VALUE.format(value=value)
+
+    with pytest.raises(DiscoveryError) as asked:
+        connection.recover_unasked_requested(environment)
+    with pytest.raises(DiscoveryError) as real:
+        discover(environment, list_ports=ports(FTDI))
+    with pytest.raises(DiscoveryError) as simulated:
+        discover(SIMULATED | {"ROBOTIQ_GRIPPER_RECOVER_UNASKED": value})
+
+    assert [str(error.value) for error in (asked, real, simulated)] == [message] * 3
+    assert "ROBOTIQ_GRIPPER_RECOVER_UNASKED" in message
+
+
 def test_a_port_named_in_the_environment_is_used_without_looking_for_one():
     opens = []
     environment = MODEL | {"ROBOTIQ_GRIPPER_PORT": "COM7"}
