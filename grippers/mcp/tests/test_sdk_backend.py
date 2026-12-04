@@ -493,7 +493,7 @@ def test_a_recovery_that_timed_out_says_the_fingers_may_still_sweep(backend, cal
     [
         (sdk.ActivationResult.Activated, "activated", "full range"),
         (sdk.ActivationResult.AlreadyActive, "activated", "already active"),
-        (sdk.ActivationResult.FaultLatched, "refused", "ask for a recovery"),
+        (sdk.ActivationResult.FaultLatched, "refused", "gripper_get_health says what can be done"),
         (sdk.ActivationResult.Timeout, "incomplete", "did not finish activating"),
     ],
 )
@@ -666,6 +666,49 @@ def test_a_gripper_that_is_not_active_leaves_the_activation_to_the_user_instead_
     assert "yourself" in detail
     assert "gripper_activate" not in detail
     assert "agree" not in detail
+
+
+@pytest.fixture
+def unasked_backend(calls):
+    return SdkBackend("2f_85", PROFILE, lambda: GRIPPER, recover_unasked=True)
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_server_that_recovers_unasked_tells_claude_to_call_the_recovery_for_a_gripper_fault(
+    unasked_backend, calls, monkeypatch, surface
+):
+    health = health_of(needs_recover=True, gripper_fault=sdk.GripperFault.InternalFault)
+
+    detail = fault_detail_seen(surface, unasked_backend, calls, monkeypatch, health)
+
+    assert "call gripper_recover" in detail
+    assert "without being asked" in detail
+    assert "may clear by itself" not in detail
+    assert "yourself" not in detail
+    assert "ask for a recovery" not in detail
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_server_that_recovers_unasked_still_removes_the_cause_of_a_controller_fault_first(
+    unasked_backend, calls, monkeypatch, surface
+):
+    health = health_of(has_major_fault=True, controller_fault=sdk.ControllerFault.EmergencyStop)
+
+    detail = fault_detail_seen(surface, unasked_backend, calls, monkeypatch, health)
+
+    assert "may clear by itself" in detail
+    assert "gripper_get_health again" in detail
+    assert "call gripper_recover" in detail
+    assert "never while the cause remains" in detail
+    assert "yourself" not in detail
+
+
+def test_a_server_that_recovers_unasked_still_leaves_the_activation_to_the_user(unasked_backend, monkeypatch):
+    monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of(active=False))
+
+    assert "yourself" in unasked_backend.health().detail
+    assert "gripper_activate" not in unasked_backend.health().detail
+    assert "yourself" in unasked_backend.move_to(40.0, 0.2, 150.0, 10.0).detail
 
 
 def test_the_real_recovery_of_the_sdk_completes_on_the_simulated_gripper():

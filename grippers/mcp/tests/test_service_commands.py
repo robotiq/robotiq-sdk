@@ -192,13 +192,13 @@ def test_an_activation_is_refused_when_the_gripper_cannot_be_reached():
     assert "still in force" in result.detail
 
 
-def test_an_activation_is_refused_while_a_major_fault_is_latched_and_leaves_the_recovery_to_the_user():
+def test_an_activation_is_refused_while_a_major_fault_is_latched_and_points_to_the_health_not_the_recovery():
     gripper = MockGripperBackend(health=LATCHED)
 
     result = service_of(gripper).activate(GRIPPER_NAME)
 
     assert (result.outcome, gripper.activations) == ("refused", 0)
-    assert "ask for a recovery" in result.detail
+    assert "gripper_get_health says what can be done" in result.detail
     assert "gripper_recover" not in result.detail
 
 

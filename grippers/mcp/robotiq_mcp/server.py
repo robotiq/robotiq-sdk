@@ -9,7 +9,13 @@ from fastmcp import FastMCP
 from pydantic import Field
 
 from robotiq_mcp import __version__
-from robotiq_mcp.connection import TESTED_MODELS, UNTESTED_MODELS, configure, simulation_requested
+from robotiq_mcp.connection import (
+    TESTED_MODELS,
+    UNTESTED_MODELS,
+    auto_recover_requested,
+    configure,
+    simulation_requested,
+)
 from robotiq_mcp.defaults import DEFAULT_EFFORT, REAL_BACKEND, SIMULATED_BACKEND
 from robotiq_mcp.discovery import discover_grippers
 from robotiq_mcp.errors import DiscoveryError
@@ -76,6 +82,11 @@ SIMULATED_NOTE = (
     "descriptions is written for a real gripper and does not describe this one. Only while results say "
     f'backend="{SIMULATED_BACKEND}": any other value, such as "{REAL_BACKEND}", is real and every warning stands.'
 )
+AUTO_RECOVER_NOTE = (
+    " Whoever runs this server allows a recovery without being asked: when a major fault is latched, follow the "
+    "advice of gripper_get_health and of the refusals, call gripper_recover yourself and tell the user. "
+    "gripper_activate still waits for the user's request."
+)
 SERVER_NAME = "robotiq_gripper_mcp"
 SIMULATED_SERVER_NAME = "robotiq_gripper_mcp_simulated"
 
@@ -98,10 +109,15 @@ def describe(text: str) -> str:
     return cleandoc(text).strip()
 
 
-def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
+def build_mcp(service: GripperService, simulated: bool = False, recover_unasked: bool = False) -> FastMCP:
+    instructions = INSTRUCTIONS
+    if simulated:
+        instructions += SIMULATED_NOTE
+    elif recover_unasked:
+        instructions += AUTO_RECOVER_NOTE
     mcp = FastMCP(
         SIMULATED_SERVER_NAME if simulated else SERVER_NAME,
-        instructions=INSTRUCTIONS + SIMULATED_NOTE if simulated else INSTRUCTIONS,
+        instructions=instructions,
         version=__version__,
     )
     command_locks: dict[str, asyncio.Lock] = {}
@@ -286,7 +302,8 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
             Reset one gripper that reports a latched major fault.
 
             The reset releases anything the gripper holds and moves the fingers through their full
-            range: call it only when the user's own message asks for the recovery. Only for a
+            range: call it only when the user's own message asks for the recovery, unless the server's
+            instructions say that this server recovers without being asked. Only for a
             gripper whose gripper_get_health shows fault_needs_recover=true: it is refused when no major
             fault is latched and when the gripper is not reachable.
             outcome="incomplete" means the fingers may still be sweeping their full range, that the
@@ -308,8 +325,12 @@ def main() -> None:
         simulated = simulation_requested(environment)
     except DiscoveryError:
         simulated = False
+    try:
+        recover_unasked = auto_recover_requested(environment)
+    except DiscoveryError:
+        recover_unasked = False
     service = GripperService(
         lambda: discover_grippers(environment),
         lambda model, port: configure(environment, model, port),
     )
-    build_mcp(service, simulated).run(transport="stdio", show_banner=False)
+    build_mcp(service, simulated, recover_unasked).run(transport="stdio", show_banner=False)

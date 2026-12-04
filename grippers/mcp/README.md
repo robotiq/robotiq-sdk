@@ -83,6 +83,7 @@ variables below, or in the conversation, where Claude asks the user and calls
 | `ROBOTIQ_GRIPPER_MODEL` | `2f_85` or `2f_140`. The Hand-E names `hand_e`, `hand_e_100` and `hand_e_c10` are accepted and not tested. Without it, Claude asks which gripper the user has. |
 | `ROBOTIQ_GRIPPER_PORT` | Optional. The serial port of the gripper. Without it, the one FTDI USB serial port found is used; zero or several is an error that lists the ports and tells Claude to ask. Ignored when `ROBOTIQ_GRIPPER_SIMULATED` is `1`. |
 | `ROBOTIQ_GRIPPER_SIMULATED` | Optional. `1` for a simulated gripper, which uses no port (a port given to `gripper_configure` is neither checked nor stored) and still needs a model, from `ROBOTIQ_GRIPPER_MODEL` or `gripper_configure`; `0`, empty or unset for a real one. Any other value, and any other name that starts with `ROBOTIQ_GRIPPER_SIM`, is refused, so that a mistyped value or name never selects a real gripper by accident. |
+| `ROBOTIQ_GRIPPER_AUTO_RECOVER` | Optional, off by default. `1` lets Claude call `gripper_recover` without being asked when a major fault is latched, and tell the user; `0`, empty or unset keeps the recovery for a user who asks for it. Any other value is refused rather than read as off. Whoever runs the server makes this choice: a recovery releases whatever the gripper holds and sweeps the fingers. It does not cover `gripper_activate`, and it has no effect on the simulated server, which never faults. |
 
 A change to one of these variables applies once the server is reconnected (in Claude Code, run
 `/mcp`) or the client is restarted. `gripper_configure` accepts a serial port that the
@@ -118,9 +119,12 @@ Claude asks again unless the variables are set.
   full range. The server's instructions tell Claude to call `gripper_activate`, and
   `gripper_recover` for a latched major fault, only when the user's own message asks
   for it. Otherwise Claude reports the refusal, and the user can ask for it or
-  power-cycle the gripper. A server run with `ROBOTIQ_GRIPPER_SIMULATED=1` drops that
-  wait for the activation and the warnings about the fingers from its instructions,
-  since nothing real moves.
+  power-cycle the gripper. A server run with `ROBOTIQ_GRIPPER_AUTO_RECOVER=1` lets
+  Claude call `gripper_recover` itself for a major fault, after the cause of a controller
+  fault such as an emergency stop is removed and the health still reports it; the
+  activation still waits for the user. A server run with `ROBOTIQ_GRIPPER_SIMULATED=1`
+  drops the wait for the activation and the warnings about the fingers from its
+  instructions, since nothing real moves.
 - Opening, speed and effort are limited by the server whatever the model asks for:
   the opening to the model's range, the speed to the model's speed range (full
   speed when omitted), the effort to 0.0 to 1.0 (0.2 when omitted). Every clamp is

@@ -8,6 +8,7 @@ import pytest
 
 from robotiq_mcp import __version__
 from robotiq_mcp.connection import (
+    AUTO_RECOVER_VARIABLE,
     BAD_SIMULATED_VALUE,
     MODEL_VARIABLE,
     PORT_VARIABLE,
@@ -59,7 +60,10 @@ def test_the_readme_states_the_values_the_code_uses():
 
     assert f"{DEFAULT_EFFORT:g} when omitted" in readme
     assert f"after {MOTION_TIMEOUT_S:g} s" in readme
-    assert all(name in readme for name in (*TESTED_MODELS, MODEL_VARIABLE, PORT_VARIABLE, SIMULATED_VARIABLE))
+    assert all(
+        name in readme
+        for name in (*TESTED_MODELS, MODEL_VARIABLE, PORT_VARIABLE, SIMULATED_VARIABLE, AUTO_RECOVER_VARIABLE)
+    )
 
 
 def test_the_documented_simulation_command_selects_the_simulation():

@@ -73,6 +73,18 @@ CHECK_THE_CONTROLLER_CAUSE = (
     "If the fault is still reported, they can ask for a recovery, which releases anything the gripper holds "
     "and sweeps the fingers, so never while the cause remains. Do not start it yourself."
 )
+CHECK_THE_CAUSE_UNASKED = (
+    "This server allows a recovery without being asked: tell the user, then call gripper_recover. It releases "
+    "anything the gripper holds and sweeps the fingers. If the fault stays, tell the user to check its cause "
+    "(emergency stop, 24 V supply, overcurrent) or to power-cycle the gripper."
+)
+CHECK_THE_CONTROLLER_CAUSE_UNASKED = (
+    "A controller fault such as an emergency stop may clear by itself once its cause is gone: tell the user to "
+    "remove the cause (release the emergency stop, check the 24 V supply), then read gripper_get_health again. "
+    "Only if the fault is still reported, tell the user and call gripper_recover, which this server allows "
+    "without being asked: it releases anything the gripper holds and sweeps the fingers, so never while the "
+    "cause remains."
+)
 FAULT_LATCHED_MOTION = "Nothing was sent: a major fault is latched ({fault}). {advice}"
 NOT_ACTIVE_MOTION = (
     "Nothing was sent: the gripper is not activated, or its calibration is still running. Activating it moves "
@@ -82,8 +94,8 @@ NOT_ACTIVE_MOTION = (
 ACTIVATED = "The gripper is activated: it calibrated itself by moving the fingers through their full range."
 ALREADY_ACTIVE = "The gripper was already active: nothing was done and the fingers did not move."
 ACTIVATION_FAULT = (
-    "Nothing was done: the gripper refused to activate because a major fault is latched. Tell the user: they "
-    "can ask for a recovery, or power-cycle the gripper."
+    "Nothing was done: the gripper refused to activate because a major fault is latched. "
+    "gripper_get_health says what can be done about the fault."
 )
 ACTIVATION_TIMEOUT = (
     "The gripper did not finish activating in time. Its calibration sweep through the full range may have run "
@@ -139,10 +151,16 @@ RECOVERY_TIMEOUT = (
 
 class SdkBackend:
     def __init__(
-        self, model: str, profile: DeviceProfile, connect: Callable[[], Gripper], name: str = REAL_BACKEND
+        self,
+        model: str,
+        profile: DeviceProfile,
+        connect: Callable[[], Gripper],
+        name: str = REAL_BACKEND,
+        recover_unasked: bool = False,
     ) -> None:
         self.name = name
         self.model = model
+        self.recover_unasked = recover_unasked
         self._profile = profile
         self._connect = connect
         self._gripper: Gripper | None = None
@@ -186,7 +204,7 @@ class SdkBackend:
         detail = DETAILS[result.outcome].format(timeout=timeout_s)
         if health.reachable and health.has_major_fault:
             fault_detail = FAULT_DURING_MOTION.format(
-                fault=sdk.describe_faults(health.fault), advice=recovery_advice(health)
+                fault=sdk.describe_faults(health.fault), advice=recovery_advice(health, self.recover_unasked)
             )
             kept = f" {detail}" if result.outcome == MotionOutcome.TimedOut else ""
             return BackendMotion("incomplete", final_opening_mm, fault_detail + kept)
@@ -201,7 +219,7 @@ class SdkBackend:
             active=health.active,
             fault=fault,
             fault_needs_recover=latched,
-            detail=describe_health(health, fault, latched),
+            detail=describe_health(health, fault, latched, self.recover_unasked),
         )
 
     def activate(self) -> BackendActivation:
@@ -248,7 +266,9 @@ class SdkBackend:
         if health.has_major_fault:
             fault = sdk.describe_faults(health.fault)
             return BackendMotion(
-                "refused", None, FAULT_LATCHED_MOTION.format(fault=fault, advice=recovery_advice(health))
+                "refused",
+                None,
+                FAULT_LATCHED_MOTION.format(fault=fault, advice=recovery_advice(health, self.recover_unasked)),
             )
         if not health.active:
             return BackendMotion("refused", None, NOT_ACTIVE_MOTION)
@@ -259,13 +279,13 @@ def to_mm(metres: float | None) -> float | None:
     return None if metres is None else metres * MM_PER_M
 
 
-def recovery_advice(health: sdk.Health) -> str:
+def recovery_advice(health: sdk.Health, recover_unasked: bool) -> str:
     if health.fault.controller_fault() == sdk.ControllerFault.None_:
-        return CHECK_THE_CAUSE
-    return CHECK_THE_CONTROLLER_CAUSE
+        return CHECK_THE_CAUSE_UNASKED if recover_unasked else CHECK_THE_CAUSE
+    return CHECK_THE_CONTROLLER_CAUSE_UNASKED if recover_unasked else CHECK_THE_CONTROLLER_CAUSE
 
 
-def describe_health(health: sdk.Health, fault: str | None, latched: bool) -> str:
+def describe_health(health: sdk.Health, fault: str | None, latched: bool, recover_unasked: bool) -> str:
     notes = []
     if not health.reachable:
         notes.append(LINK_DOWN)
@@ -274,7 +294,7 @@ def describe_health(health: sdk.Health, fault: str | None, latched: bool) -> str
     if latched and not health.reachable:
         notes.append(STALE_FAULT.format(fault=fault))
     elif latched:
-        notes.append(FAULT_LATCHED_HEALTH.format(fault=fault, advice=recovery_advice(health)))
+        notes.append(FAULT_LATCHED_HEALTH.format(fault=fault, advice=recovery_advice(health, recover_unasked)))
     elif fault is not None:
         notes.append(FAULT_REPORTED.format(fault=fault))
     if health.reachable and not health.active and health.fault.gripper_fault() == GripperFault.ActionDelayed:

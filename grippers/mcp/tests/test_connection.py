@@ -196,6 +196,26 @@ def test_a_bad_simulation_value_is_refused_even_when_a_port_is_named():
         discover(MODEL | {"ROBOTIQ_GRIPPER_SIMULATED": "on", "ROBOTIQ_GRIPPER_PORT": "COM7"}, list_ports=ports(FTDI))
 
 
+def test_a_server_recovers_only_when_asked_unless_the_environment_says_otherwise():
+    assert discover(MODEL, list_ports=ports(FTDI)).recover_unasked is False
+    assert discover(MODEL | {"ROBOTIQ_GRIPPER_AUTO_RECOVER": "0"}, list_ports=ports(FTDI)).recover_unasked is False
+    assert discover(MODEL | {"ROBOTIQ_GRIPPER_AUTO_RECOVER": ""}, list_ports=ports(FTDI)).recover_unasked is False
+    assert discover(MODEL | {"ROBOTIQ_GRIPPER_AUTO_RECOVER": "1"}, list_ports=ports(FTDI)).recover_unasked is True
+    assert discover(SIMULATED | {"ROBOTIQ_GRIPPER_AUTO_RECOVER": "1"}).recover_unasked is True
+
+
+@pytest.mark.parametrize("value", ["on", "true", "yes", "2", " 1"])
+def test_a_bad_auto_recover_value_is_refused_rather_than_read_as_off(value):
+    environment = MODEL | {"ROBOTIQ_GRIPPER_AUTO_RECOVER": value}
+
+    with pytest.raises(DiscoveryError, match="neither 1 nor 0"):
+        connection.auto_recover_requested(environment)
+    with pytest.raises(DiscoveryError, match="ROBOTIQ_GRIPPER_AUTO_RECOVER"):
+        discover(environment, list_ports=ports(FTDI))
+    with pytest.raises(DiscoveryError, match="neither 1 nor 0"):
+        discover(SIMULATED | {"ROBOTIQ_GRIPPER_AUTO_RECOVER": value})
+
+
 def test_a_port_named_in_the_environment_is_used_without_looking_for_one():
     opens = []
     environment = MODEL | {"ROBOTIQ_GRIPPER_PORT": "COM7"}

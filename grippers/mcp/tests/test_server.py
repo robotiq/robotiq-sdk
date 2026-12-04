@@ -353,6 +353,20 @@ def test_the_mode_is_read_once_at_start_and_a_mistyped_value_never_stops_the_ser
     assert names == [build_mcp(service_of(MockGripperBackend()), simulated=simulated).name]
 
 
+@pytest.mark.parametrize(
+    ("value", "unasked"),
+    [("1", True), ("0", False), ("", False), ("yes", False)],
+)
+def test_the_recovery_option_is_read_once_at_start_and_a_mistyped_value_leaves_it_off(monkeypatch, value, unasked):
+    seen = []
+    monkeypatch.setenv("ROBOTIQ_GRIPPER_AUTO_RECOVER", value)
+    monkeypatch.setattr(FastMCP, "run", lambda self, **options: seen.append(self.instructions))
+
+    main()
+
+    assert seen == [INSTRUCTIONS + server.AUTO_RECOVER_NOTE if unasked else INSTRUCTIONS]
+
+
 def test_the_values_are_called_nominal_to_a_millimetre_or_two():
     assert "millimetre or two" in INSTRUCTIONS
 
@@ -377,12 +391,16 @@ def test_the_instructions_leave_the_activation_and_the_recovery_to_the_user_who_
     assert "agree" not in INSTRUCTIONS
 
 
-def simulated_instructions():
+def instructions_of(**options):
     async def run():
-        async with Client(build_mcp(service_of(MockGripperBackend()), simulated=True)) as client:
+        async with Client(build_mcp(service_of(MockGripperBackend()), **options)) as client:
             return client.instructions
 
     return asyncio.run(run())
+
+
+def simulated_instructions():
+    return instructions_of(simulated=True)
 
 
 def test_only_a_simulated_server_tells_the_caller_that_nothing_real_moves():
@@ -393,9 +411,31 @@ def test_only_a_simulated_server_tells_the_caller_that_nothing_real_moves():
     assert "simulated" not in INSTRUCTIONS
 
 
-def test_the_instructions_of_both_servers_fit_the_limit_of_older_clients():
+def test_the_instructions_of_every_server_fit_the_limit_of_older_clients():
     assert len(INSTRUCTIONS) <= 2048
     assert len(simulated_instructions()) <= 2048
+    assert len(instructions_of(recover_unasked=True)) <= 2048
+    assert len(instructions_of(simulated=True, recover_unasked=True)) <= 2048
+
+
+def test_only_a_server_set_to_recover_unasked_tells_the_caller_it_may_call_the_recovery_itself():
+    unasked = instructions_of(recover_unasked=True)
+
+    assert unasked.startswith(INSTRUCTIONS)
+    assert "allows a recovery without being asked" in unasked
+    assert "gripper_activate still waits for the user's request" in unasked
+    assert instructions_of() == INSTRUCTIONS
+    assert "without being asked" not in INSTRUCTIONS
+
+
+def test_a_simulated_server_says_nothing_of_recovering_unasked_since_it_never_faults():
+    assert instructions_of(simulated=True, recover_unasked=True) == simulated_instructions()
+
+
+def test_the_recovery_description_defers_to_the_instructions_of_a_server_that_recovers_unasked(tools):
+    description = " ".join(tools["gripper_recover"].description.split())
+
+    assert "unless the server's instructions say that this server recovers without being asked" in description
 
 
 def test_a_simulated_server_has_a_name_of_its_own():
