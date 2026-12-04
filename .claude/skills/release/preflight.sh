@@ -59,7 +59,7 @@ for sdk in grippers tsf; do
   git diff -U0 "$last" origin/main -- "${paths[@]}" | grep '^-' | grep -v '^--- ' || echo "(none: additions only)"
 done
 echo; echo "== mcp: documented API changes since $last (tools, arguments, outcome values, result fields) =="
-MCP_API=(grippers/mcp/robotiq_mcp/server.py grippers/mcp/robotiq_mcp/models.py grippers/mcp/robotiq_mcp/backend.py)
+MCP_API=(grippers/mcp/robotiq_mcp/server.py grippers/mcp/robotiq_mcp/models.py grippers/mcp/robotiq_mcp/backend.py grippers/mcp/robotiq_mcp/connection.py)
 git diff --stat "$last" origin/main -- "${MCP_API[@]}"
 echo; echo "-- removed or changed lines (a renamed or removed tool, argument, outcome value or field is breaking) --"
 git diff -U0 "$last" origin/main -- "${MCP_API[@]}" | grep '^-' | grep -v '^--- ' || echo "(none: additions only)"
