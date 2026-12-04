@@ -1,6 +1,7 @@
 # 1. nanobind for the Python bindings of the grippers SDK
 
-Status: accepted
+Status: accepted. Publication of the wheel is decided in
+[ADR 2](0002-publish-the-provisional-bindings.md).
 
 ## Context
 
@@ -45,11 +46,10 @@ with one `pip install` on Linux, Windows and macOS.
   are the ones the public control API will replace. The MCP server's tools are
   the stable contract: the server is the one place that adapts when this package
   changes, and it pins the exact wheel version, since the public headers that
-  decide the version bump leave out `Robotiq/detail/`. The wheel is not published
-  to a public index while its control functions are the `Robotiq::detail` ones,
-  because a wheel published under the repository's `VERSION` would commit the
-  project to them. A change to the signature of one of them is mirrored in the
-  bindings by hand. `speed` and `effort` are both `double`, the Python names come
+  decide the version bump leave out `Robotiq/detail/`. Whether the wheel is
+  published is decided in [ADR 2](0002-publish-the-provisional-bindings.md). A
+  change to the signature of one of the `Robotiq::detail` control functions is
+  mirrored in the bindings by hand. `speed` and `effort` are both `double`, the Python names come
   from `nb::arg`, and the fake gripper ignores both, so a test reads the declared
   order of `speed`, `effort` and `timeout` from `Robotiq/detail/control.hpp` and
   fails when it moves.
