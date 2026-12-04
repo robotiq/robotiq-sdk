@@ -6,6 +6,7 @@ REQUEST_STAYS = (
     "refusal does not replace it, and the fingers may still move once the link returns, unless the gripper lost "
     "its power, in which case it comes back not activated and does nothing by itself."
 )
+HEALTH_HOLDS_THE_ADVICE = "gripper_get_health says what can be done about the fault."
 Outcome = Literal["reached", "stopped_on_object", "incomplete", "refused"]
 RecoveryOutcome = Literal["recovered", "incomplete", "refused"]
 ActivationOutcome = Literal["activated", "incomplete", "refused"]

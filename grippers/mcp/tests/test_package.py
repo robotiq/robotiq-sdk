@@ -8,10 +8,10 @@ import pytest
 
 from robotiq_mcp import __version__
 from robotiq_mcp.connection import (
-    AUTO_RECOVER_VARIABLE,
     BAD_SIMULATED_VALUE,
     MODEL_VARIABLE,
     PORT_VARIABLE,
+    RECOVER_UNASKED_VARIABLE,
     SIMULATED_PREFIX,
     SIMULATED_VARIABLE,
     TESTED_MODELS,
@@ -19,6 +19,7 @@ from robotiq_mcp.connection import (
 )
 from robotiq_mcp.defaults import DEFAULT_EFFORT, MOTION_TIMEOUT_S, SIMULATED_BACKEND
 from robotiq_mcp.discovery import discover_grippers
+from robotiq_mcp.sdk_backend import RECOVERABLE_UNASKED
 
 REPOSITORY_VERSION = (Path(__file__).parents[3] / "VERSION").read_text().strip()
 README_PATH = Path(__file__).parents[1] / "README.md"
@@ -62,8 +63,17 @@ def test_the_readme_states_the_values_the_code_uses():
     assert f"after {MOTION_TIMEOUT_S:g} s" in readme
     assert all(
         name in readme
-        for name in (*TESTED_MODELS, MODEL_VARIABLE, PORT_VARIABLE, SIMULATED_VARIABLE, AUTO_RECOVER_VARIABLE)
+        for name in (*TESTED_MODELS, MODEL_VARIABLE, PORT_VARIABLE, SIMULATED_VARIABLE, RECOVER_UNASKED_VARIABLE)
     )
+
+
+def test_the_readme_names_the_faults_recovered_unasked_the_error_of_a_bad_value_and_the_permission_rule():
+    readme = readme_text()
+
+    assert all(f"`{fault.name}`" in readme for fault in RECOVERABLE_UNASKED)
+    assert f"`{RECOVER_UNASKED_VARIABLE}` is '…', which is neither 1 nor 0" in readme
+    assert "`gripper_activate` and `gripper_recover` on ask-each-time" in readme
+    assert "The simulated server ignores it" in readme
 
 
 def test_the_documented_simulation_command_selects_the_simulation():

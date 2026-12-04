@@ -87,9 +87,13 @@ def calls(monkeypatch):
     return log
 
 
+def backend_with(**options):
+    return SdkBackend("2f_85", PROFILE, lambda: GRIPPER, **options)
+
+
 @pytest.fixture
 def backend(calls):
-    return SdkBackend("2f_85", PROFILE, lambda: GRIPPER)
+    return backend_with()
 
 
 def test_a_backend_that_never_connected_can_be_retired_and_then_refuses_every_use():
@@ -579,6 +583,7 @@ def test_a_minor_fault_is_reported_without_asking_for_a_recovery(backend, monkey
 
     assert "gripper fault OverTemperature" in detail
     assert "gripper_recover" not in detail
+    assert "ask for a recovery" not in detail
 
 
 def test_the_refusal_for_a_latched_fault_names_the_fault(backend, monkeypatch):
@@ -591,7 +596,7 @@ def test_the_refusal_for_a_latched_fault_names_the_fault(backend, monkeypatch):
     assert "InternalFault" in backend.move_to(40.0, 0.2, 150.0, 10.0).detail
 
 
-def fault_detail_seen(surface, backend, calls, monkeypatch, health):
+def detail_seen(surface, backend, calls, monkeypatch, health):
     if surface == "fault_after_a_motion":
         monkeypatch.setattr(sdk, "get_health", lambda gripper: health if calls.moves else health_of())
     else:
@@ -602,6 +607,14 @@ def fault_detail_seen(surface, backend, calls, monkeypatch, health):
 
 
 SURFACES = ["refused_motion", "health", "fault_after_a_motion"]
+GRIPPER_REFUSAL = "Do not start a recovery yourself."
+CONTROLLER_REFUSAL = "Do not start it yourself."
+ACTIVATION_REFUSAL = "Do not start it yourself."
+UNASKED_ADVICE = "tell the user, then call gripper_recover once"
+ELIGIBLE_FAULTS = [sdk.GripperFault.BrakeProblem, sdk.GripperFault.UnderVoltage]
+ASK_FIRST_FAULTS = [
+    fault for fault in sdk.GripperFault if fault != sdk.GripperFault.None_ and fault not in ELIGIBLE_FAULTS
+]
 
 
 @pytest.mark.parametrize("surface", SURFACES)
@@ -610,11 +623,12 @@ def test_a_controller_fault_says_to_remove_the_cause_and_read_the_health_again_b
 ):
     health = health_of(has_major_fault=True, controller_fault=sdk.ControllerFault.EmergencyStop)
 
-    detail = fault_detail_seen(surface, backend, calls, monkeypatch, health)
+    detail = detail_seen(surface, backend, calls, monkeypatch, health)
 
     assert "may clear by itself" in detail
     assert "gripper_get_health again" in detail
     assert "ask for a recovery" in detail
+    assert CONTROLLER_REFUSAL in detail
 
 
 @pytest.mark.parametrize("surface", SURFACES)
@@ -625,17 +639,49 @@ def test_a_controller_fault_beside_a_gripper_fault_says_it_too(backend, calls, m
         controller_fault=sdk.ControllerFault.EmergencyStop,
     )
 
-    assert "may clear by itself" in fault_detail_seen(surface, backend, calls, monkeypatch, health)
+    assert "may clear by itself" in detail_seen(surface, backend, calls, monkeypatch, health)
 
 
 @pytest.mark.parametrize("surface", SURFACES)
 def test_a_gripper_fault_does_not_say_that_it_may_clear_by_itself(backend, calls, monkeypatch, surface):
     health = health_of(needs_recover=True, gripper_fault=sdk.GripperFault.InternalFault)
 
-    detail = fault_detail_seen(surface, backend, calls, monkeypatch, health)
+    detail = detail_seen(surface, backend, calls, monkeypatch, health)
 
     assert "may clear by itself" not in detail
     assert "ask for a recovery" in detail
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+@pytest.mark.parametrize(
+    ("health", "refusal"),
+    [
+        (health_of(needs_recover=True, gripper_fault=sdk.GripperFault.InternalFault), GRIPPER_REFUSAL),
+        (
+            health_of(has_major_fault=True, controller_fault=sdk.ControllerFault.EmergencyStop),
+            CONTROLLER_REFUSAL,
+        ),
+    ],
+    ids=["gripper-fault", "controller-fault"],
+)
+def test_a_latched_fault_leaves_the_recovery_to_the_user_instead_of_pointing_at_the_tool(
+    backend, calls, monkeypatch, surface, health, refusal
+):
+    detail = detail_seen(surface, backend, calls, monkeypatch, health)
+
+    assert refusal in detail
+    assert "gripper_recover" not in detail
+
+
+@pytest.mark.parametrize("surface", ["refused_motion", "health"])
+def test_a_gripper_that_is_not_active_leaves_the_activation_to_the_user_instead_of_pointing_at_the_tool(
+    backend, calls, monkeypatch, surface
+):
+    detail = detail_seen(surface, backend, calls, monkeypatch, health_of(active=False))
+
+    assert ACTIVATION_REFUSAL in detail
+    assert "ask for the activation" in detail
+    assert "gripper_activate" not in detail
 
 
 @pytest.mark.parametrize("surface", SURFACES)
@@ -644,71 +690,135 @@ def test_a_gripper_fault_does_not_say_that_it_may_clear_by_itself(backend, calls
     [
         health_of(needs_recover=True, gripper_fault=sdk.GripperFault.InternalFault),
         health_of(has_major_fault=True, controller_fault=sdk.ControllerFault.EmergencyStop),
+        health_of(active=False),
     ],
-    ids=["gripper-fault", "controller-fault"],
+    ids=["gripper-fault", "controller-fault", "not-active"],
 )
-def test_a_latched_fault_leaves_the_recovery_to_the_user_instead_of_pointing_at_the_tool(
-    backend, calls, monkeypatch, surface, health
-):
-    detail = fault_detail_seen(surface, backend, calls, monkeypatch, health)
-
-    assert "yourself" in detail
-    assert "gripper_recover" not in detail
-    assert "agree" not in detail
-
-
-@pytest.mark.parametrize("surface", ["refused_motion", "health"])
-def test_a_gripper_that_is_not_active_leaves_the_activation_to_the_user_instead_of_pointing_at_the_tool(
-    backend, calls, monkeypatch, surface
-):
-    detail = fault_detail_seen(surface, backend, calls, monkeypatch, health_of(active=False))
-
-    assert "yourself" in detail
-    assert "gripper_activate" not in detail
-    assert "agree" not in detail
+def test_no_detail_asks_for_an_agreement(backend, calls, monkeypatch, surface, health):
+    assert "agree" not in detail_seen(surface, backend, calls, monkeypatch, health)
 
 
 @pytest.fixture
 def unasked_backend(calls):
-    return SdkBackend("2f_85", PROFILE, lambda: GRIPPER, recover_unasked=True)
+    return backend_with(recover_unasked=True)
 
 
 @pytest.mark.parametrize("surface", SURFACES)
-def test_a_server_that_recovers_unasked_tells_claude_to_call_the_recovery_for_a_gripper_fault(
-    unasked_backend, calls, monkeypatch, surface
+@pytest.mark.parametrize("fault", ELIGIBLE_FAULTS)
+def test_a_server_that_recovers_unasked_tells_claude_to_call_the_recovery_for_a_fault_it_covers(
+    unasked_backend, calls, monkeypatch, surface, fault
 ):
-    health = health_of(needs_recover=True, gripper_fault=sdk.GripperFault.InternalFault)
+    health = health_of(needs_recover=True, gripper_fault=fault)
 
-    detail = fault_detail_seen(surface, unasked_backend, calls, monkeypatch, health)
+    detail = detail_seen(surface, unasked_backend, calls, monkeypatch, health)
 
-    assert "call gripper_recover" in detail
+    assert UNASKED_ADVICE in detail
     assert "without being asked" in detail
-    assert "may clear by itself" not in detail
-    assert "yourself" not in detail
+    assert "or to power-cycle the gripper" in detail
+    assert "Do not start" not in detail
     assert "ask for a recovery" not in detail
+    assert "may clear by itself" not in detail
 
 
 @pytest.mark.parametrize("surface", SURFACES)
-def test_a_server_that_recovers_unasked_still_removes_the_cause_of_a_controller_fault_first(
-    unasked_backend, calls, monkeypatch, surface
+@pytest.mark.parametrize("fault", ASK_FIRST_FAULTS)
+def test_a_server_that_recovers_unasked_still_leaves_the_recovery_to_the_user_for_a_fault_it_does_not_cover(
+    unasked_backend, calls, monkeypatch, surface, fault
 ):
-    health = health_of(has_major_fault=True, controller_fault=sdk.ControllerFault.EmergencyStop)
+    health = health_of(needs_recover=True, gripper_fault=fault)
 
-    detail = fault_detail_seen(surface, unasked_backend, calls, monkeypatch, health)
+    detail = detail_seen(surface, unasked_backend, calls, monkeypatch, health)
+
+    assert GRIPPER_REFUSAL in detail
+    assert "ask for a recovery" in detail
+    assert "gripper_recover" not in detail
+    assert "without being asked" not in detail
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+@pytest.mark.parametrize("gripper_fault", [sdk.GripperFault.None_, *ELIGIBLE_FAULTS])
+def test_a_server_that_recovers_unasked_still_leaves_the_recovery_of_a_controller_fault_to_the_user(
+    unasked_backend, calls, monkeypatch, surface, gripper_fault
+):
+    health = health_of(
+        has_major_fault=True, gripper_fault=gripper_fault, controller_fault=sdk.ControllerFault.EmergencyStop
+    )
+
+    detail = detail_seen(surface, unasked_backend, calls, monkeypatch, health)
 
     assert "may clear by itself" in detail
     assert "gripper_get_health again" in detail
-    assert "call gripper_recover" in detail
-    assert "never while the cause remains" in detail
-    assert "yourself" not in detail
+    assert CONTROLLER_REFUSAL in detail
+    assert "ask for a recovery" in detail
+    assert "gripper_recover" not in detail
+    assert "without being asked" not in detail
 
 
 def test_a_server_that_recovers_unasked_still_leaves_the_activation_to_the_user(unasked_backend, monkeypatch):
     monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of(active=False))
 
-    assert "yourself" in unasked_backend.health().detail
-    assert "gripper_activate" not in unasked_backend.health().detail
-    assert "yourself" in unasked_backend.move_to(40.0, 0.2, 150.0, 10.0).detail
+    for detail in (unasked_backend.health().detail, unasked_backend.move_to(40.0, 0.2, 150.0, 10.0).detail):
+        assert ACTIVATION_REFUSAL in detail
+        assert "gripper_activate" not in detail
+
+
+@pytest.mark.parametrize("result", [sdk.ActivationResult.Activated, sdk.ActivationResult.Timeout])
+def test_a_server_that_recovers_unasked_advises_one_recovery_and_then_the_ask_first_wording_until_a_motion_works(
+    unasked_backend, calls, monkeypatch, result
+):
+    calls.recovery = result
+    fault = health_of(needs_recover=True, gripper_fault=sdk.GripperFault.UnderVoltage)
+    monkeypatch.setattr(sdk, "get_health", lambda gripper: fault)
+
+    assert UNASKED_ADVICE in unasked_backend.health().detail
+    unasked_backend.recover()
+    after_the_recovery = [unasked_backend.health().detail, unasked_backend.move_to(0.0, 0.2, 150.0, 10.0).detail]
+
+    for detail in after_the_recovery:
+        assert GRIPPER_REFUSAL in detail
+        assert "without being asked" not in detail
+    monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of())
+    assert unasked_backend.move_to(0.0, 0.2, 150.0, 10.0).outcome == "reached"
+    monkeypatch.setattr(sdk, "get_health", lambda gripper: fault)
+    assert UNASKED_ADVICE in unasked_backend.health().detail
+
+
+def test_a_fault_that_returns_after_a_successful_recovery_and_a_motion_gets_the_ask_first_wording(
+    unasked_backend, calls, monkeypatch
+):
+    monkeypatch.setattr(sdk, "get_health", lambda gripper: health_of())
+    assert unasked_backend.recover().outcome == "recovered"
+    monkeypatch.setattr(
+        sdk,
+        "get_health",
+        lambda gripper: health_of(needs_recover=bool(calls.moves), gripper_fault=sdk.GripperFault.UnderVoltage),
+    )
+
+    motion = unasked_backend.move_to(0.0, 0.2, 150.0, 10.0)
+
+    assert motion.outcome == "incomplete"
+    assert GRIPPER_REFUSAL in motion.detail
+    assert "without being asked" not in motion.detail
+
+
+def test_the_ask_first_wording_after_a_recovery_belongs_to_the_backend_that_recovered(calls, monkeypatch):
+    first, second = backend_with(recover_unasked=True), backend_with(recover_unasked=True)
+    fault = health_of(needs_recover=True, gripper_fault=sdk.GripperFault.UnderVoltage)
+    monkeypatch.setattr(sdk, "get_health", lambda gripper: fault)
+
+    first.recover()
+
+    assert GRIPPER_REFUSAL in first.health().detail
+    assert UNASKED_ADVICE in second.health().detail
+
+
+@pytest.mark.parametrize("surface", ["refused_motion", "health"])
+def test_a_simulated_gripper_that_is_not_active_tells_claude_to_activate_it(calls, monkeypatch, surface):
+    detail = detail_seen(surface, backend_with(name="simulated"), calls, monkeypatch, health_of(active=False))
+
+    assert "call gripper_activate" in detail
+    assert "Do not start" not in detail
+    assert "ask for the activation" not in detail
 
 
 def test_the_real_recovery_of_the_sdk_completes_on_the_simulated_gripper():
@@ -761,6 +871,7 @@ def test_a_gripper_that_is_not_active_says_its_calibration_may_be_running(backen
 
     assert "still running" in detail
     assert "ask for the activation" in detail
+    assert ACTIVATION_REFUSAL in detail
 
 
 def test_a_stale_latched_fault_on_a_link_that_is_down_does_not_invite_a_recovery(backend, monkeypatch):
@@ -773,7 +884,8 @@ def test_a_stale_latched_fault_on_a_link_that_is_down_does_not_invite_a_recovery
     health = backend.health()
 
     assert (health.reachable, health.fault_needs_recover) == (False, True)
-    assert "can try to reset it" not in health.detail
+    assert "ask for a recovery" not in health.detail
+    assert "Do not start" not in health.detail
     assert "refused until the link is back" in health.detail
 
 
@@ -830,6 +942,7 @@ def test_a_motion_refused_on_a_link_that_is_down_does_not_invite_a_recovery_and_
     assert motion.outcome == "refused"
     assert "not reachable" in motion.detail
     assert "gripper_recover" not in motion.detail
+    assert "ask for a recovery" not in motion.detail
     assert "still in force" in motion.detail
 
 

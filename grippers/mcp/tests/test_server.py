@@ -63,7 +63,7 @@ def mcp(gripper):
 
 @pytest.fixture
 def tools(mcp):
-    return {tool.name: tool for tool in asyncio.run(mcp.list_tools())}
+    return tools_of(mcp)
 
 
 @pytest.fixture
@@ -125,7 +125,7 @@ WHEN_TO_CALL = ("Use it when", "Call it before", "Call this before", "call it on
 
 def test_every_tool_description_says_when_to_call_the_tool(tools):
     for name, tool in tools.items():
-        text = " ".join(tool.description.split())
+        text = words(tool.description)
         assert any(phrase in text for phrase in WHEN_TO_CALL), name
 
 
@@ -323,7 +323,7 @@ def test_the_instructions_say_what_a_stop_means_and_that_a_thin_part_goes_unseen
 
 def test_the_reads_say_they_move_nothing(tools):
     for name in ("gripper_get_state", "gripper_get_health"):
-        assert "moves nothing" in " ".join(tools[name].description.split()), name
+        assert "moves nothing" in words(tools[name].description), name
 
 
 def test_the_instructions_tell_the_caller_to_keep_hands_clear():
@@ -359,12 +359,31 @@ def test_the_mode_is_read_once_at_start_and_a_mistyped_value_never_stops_the_ser
 )
 def test_the_recovery_option_is_read_once_at_start_and_a_mistyped_value_leaves_it_off(monkeypatch, value, unasked):
     seen = []
-    monkeypatch.setenv("ROBOTIQ_GRIPPER_AUTO_RECOVER", value)
+    monkeypatch.delenv("ROBOTIQ_GRIPPER_SIMULATED", raising=False)
+    monkeypatch.setenv("ROBOTIQ_GRIPPER_RECOVER_UNASKED", value)
     monkeypatch.setattr(FastMCP, "run", lambda self, **options: seen.append(self.instructions))
 
     main()
 
-    assert seen == [INSTRUCTIONS + server.AUTO_RECOVER_NOTE if unasked else INSTRUCTIONS]
+    assert seen == [INSTRUCTIONS + server.RECOVER_UNASKED_NOTE if unasked else INSTRUCTIONS]
+
+
+def test_the_server_finds_and_configures_its_grippers_from_the_environment_it_started_with(monkeypatch):
+    services, discovered, configured = [], [], []
+    monkeypatch.setenv("ROBOTIQ_GRIPPER_RECOVER_UNASKED", "1")
+    monkeypatch.setattr(server, "discover_grippers", lambda environment: discovered.append(environment) or {})
+    monkeypatch.setattr(server, "configure", lambda environment, model, port: configured.append(environment))
+    monkeypatch.setattr(
+        server,
+        "build_mcp",
+        lambda service, **options: services.append(service) or SimpleNamespace(run=lambda **_: None),
+    )
+
+    main()
+    services[0].list_grippers()
+    services[0].configure("2f_85", None)
+
+    assert [environment["ROBOTIQ_GRIPPER_RECOVER_UNASKED"] for environment in (*discovered, *configured)] == ["1", "1"]
 
 
 def test_the_values_are_called_nominal_to_a_millimetre_or_two():
@@ -387,8 +406,8 @@ def test_the_instructions_leave_the_activation_and_the_recovery_to_the_user_who_
     assert "active=false in gripper_get_health" in INSTRUCTIONS
     assert "Call gripper_activate or gripper_recover only when the user's own message asks for it" in INSTRUCTIONS
     assert "sweep the fingers through their full range" in INSTRUCTIONS
-    assert "power-cycle the gripper" in INSTRUCTIONS
-    assert "agree" not in INSTRUCTIONS
+    assert INSTRUCTIONS.endswith("Otherwise say the user can ask for it.")
+    assert "power-cycle" not in INSTRUCTIONS
 
 
 def instructions_of(**options):
@@ -408,6 +427,8 @@ def test_only_a_simulated_server_tells_the_caller_that_nothing_real_moves():
 
     assert simulated.startswith(INSTRUCTIONS)
     assert f'backend="{SIMULATED_BACKEND}"' in simulated
+    assert "nothing real moves" in simulated
+    assert "skip the finger warnings and the wait for the user to ask for gripper_activate" in simulated
     assert "simulated" not in INSTRUCTIONS
 
 
@@ -422,7 +443,9 @@ def test_only_a_server_set_to_recover_unasked_tells_the_caller_it_may_call_the_r
     unasked = instructions_of(recover_unasked=True)
 
     assert unasked.startswith(INSTRUCTIONS)
-    assert "allows a recovery without being asked" in unasked
+    assert "Exception to the rule above, for gripper_recover only" in unasked
+    assert "allows a recovery without being asked, where gripper_get_health or a refusal says so" in unasked
+    assert "tell the user, call it once and read gripper_get_health again" in unasked
     assert "gripper_activate still waits for the user's request" in unasked
     assert instructions_of() == INSTRUCTIONS
     assert "without being asked" not in INSTRUCTIONS
@@ -430,12 +453,34 @@ def test_only_a_server_set_to_recover_unasked_tells_the_caller_it_may_call_the_r
 
 def test_a_simulated_server_says_nothing_of_recovering_unasked_since_it_never_faults():
     assert instructions_of(simulated=True, recover_unasked=True) == simulated_instructions()
+    assert descriptions_of(simulated=True, recover_unasked=True) == descriptions_of(simulated=True)
 
 
-def test_the_recovery_description_defers_to_the_instructions_of_a_server_that_recovers_unasked(tools):
-    description = " ".join(tools["gripper_recover"].description.split())
+def descriptions_of(**options):
+    mcp = build_mcp(service_of(MockGripperBackend()), **options)
+    return {name: words(tool.description) for name, tool in tools_of(mcp).items()}
 
-    assert "unless the server's instructions say that this server recovers without being asked" in description
+
+def words(text):
+    return " ".join(text.split())
+
+
+def tools_of(mcp):
+    return {tool.name: tool for tool in asyncio.run(mcp.list_tools())}
+
+
+def test_the_recovery_description_names_the_exception_only_on_a_server_that_recovers_unasked():
+    default = descriptions_of()["gripper_recover"]
+    unasked = descriptions_of(recover_unasked=True)["gripper_recover"]
+
+    assert "call it only when the user's own message asks for the recovery." in default
+    assert "without being asked" not in default
+    assert "call it only when the user's own message asks for the recovery, or when gripper_get_health" in unasked
+    assert "says that this server allows it without being asked." in unasked
+    assert (
+        "call it only when the user's own message asks for the recovery."
+        in descriptions_of(simulated=True)["gripper_recover"]
+    )
 
 
 def test_a_simulated_server_has_a_name_of_its_own():
@@ -443,7 +488,7 @@ def test_a_simulated_server_has_a_name_of_its_own():
 
 
 def test_the_listing_says_what_each_backend_means(tools):
-    description = " ".join(tools["gripper_list_grippers"].description.split())
+    description = words(tools["gripper_list_grippers"].description)
 
     assert f'"{REAL_BACKEND}"' in description
     assert f'"{SIMULATED_BACKEND}"' in description
@@ -581,16 +626,10 @@ def test_the_instructions_say_what_a_refusal_and_an_incomplete_motion_mean():
     assert "after incomplete they can still move" in INSTRUCTIONS
 
 
-def test_the_recovery_is_only_for_a_user_who_asked_for_it(tools):
-    description = " ".join(tools["gripper_recover"].description.split())
-    assert "only when the user's own message asks for the recovery" in description
-    assert "agree" not in description
+def test_no_text_for_the_model_asks_for_an_agreement(tools):
+    texts = [INSTRUCTIONS, tools["gripper_recover"].description, tools["gripper_activate"].description]
 
-
-def test_the_activation_is_only_for_a_user_who_asked_for_it(tools):
-    description = " ".join(tools["gripper_activate"].description.split())
-    assert "only when the user's own message asks for the activation" in description
-    assert "agree" not in description
+    assert not [text for text in texts if "agree" in text]
 
 
 @pytest.mark.parametrize(
@@ -606,13 +645,7 @@ def test_a_tool_called_without_effort_or_speed_sends_the_defaults(tool, argument
 
 
 def test_the_server_sends_its_instructions_to_the_client():
-    mcp = mcp_of(MockGripperBackend())
-
-    async def run():
-        async with Client(mcp) as client:
-            return client.instructions
-
-    assert asyncio.run(run()) == INSTRUCTIONS
+    assert instructions_of() == INSTRUCTIONS
 
 
 def test_every_argument_of_every_tool_is_described(tools):
@@ -708,11 +741,11 @@ def test_every_tool_name_the_texts_mention_is_a_tool_of_the_server(tools):
 
 
 def test_the_state_description_says_the_opening_is_null_until_the_gripper_is_activated(tools):
-    assert "not activated" in " ".join(tools["gripper_get_state"].description.split())
+    assert "not activated" in words(tools["gripper_get_state"].description)
 
 
 def test_the_recovery_description_names_the_three_ways_it_ends_incomplete(tools):
-    description = " ".join(tools["gripper_recover"].description.split())
+    description = words(tools["gripper_recover"].description)
 
     assert "link dropped before the fault could be read" in description
 
@@ -738,7 +771,7 @@ def test_the_configure_tool_is_neither_read_only_nor_destructive_and_can_be_repe
 
 
 def test_the_configure_tool_says_never_to_guess_and_that_it_sends_nothing_to_the_gripper(tools):
-    description = " ".join(tools["gripper_configure"].description.split())
+    description = words(tools["gripper_configure"].description)
 
     assert "never guess" in description
     assert "sends nothing to the gripper" in description
@@ -801,8 +834,28 @@ def test_activating_a_gripper_is_what_lets_the_next_motion_through():
 
 
 def test_the_activation_description_says_what_the_sweep_does_and_when_it_is_refused(tools):
-    description = " ".join(tools["gripper_activate"].description.split())
+    description = words(tools["gripper_activate"].description)
     assert "full range" in description
-    assert "empty and clear" in description
-    assert "ask for a recovery" in description
+    assert "call it only when the user's own message asks for the activation" in description
+    assert "tell them first that the fingers will sweep their full range and the jaws must be empty and clear" in (
+        description
+    )
+    assert "gripper_get_health says what can be done" in description
+    assert "ask for a recovery" not in description
     assert "do not call it again" in description
+
+
+def test_the_health_schema_does_not_send_the_caller_to_the_recovery_tool(tools):
+    schema = tools["gripper_get_health"].output_schema
+    description = schema["properties"]["fault_needs_recover"]["description"]
+
+    assert description == "A major fault is latched"
+    assert "gripper_recover" not in json.dumps(schema)
+
+
+def test_a_simulated_server_describes_the_activation_as_a_call_for_when_a_motion_is_refused():
+    description = descriptions_of(simulated=True)["gripper_activate"]
+
+    assert "call it when a motion is refused because the gripper is not active: nothing real moves." in description
+    assert "user's own message" not in description
+    assert "jaws must be empty" not in description

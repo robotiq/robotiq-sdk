@@ -59,7 +59,7 @@ variable name is not caught, and a real gripper is used if one is connected.
 
 The simulated gripper starts like one that was just powered: it is not active, so its first
 motion is refused until `gripper_activate` has run. The instructions of the simulated server tell
-Claude to call it without waiting for the user to ask, since no finger moves for real.
+the model to call it without waiting for the user to ask, since no finger moves for real.
 
 Keep the simulated server under its own name and do not allow-list its tools: a permission rule
 belongs to the server's name, so it would still apply if that name were later pointed at a real
@@ -83,7 +83,7 @@ variables below, or in the conversation, where Claude asks the user and calls
 | `ROBOTIQ_GRIPPER_MODEL` | `2f_85` or `2f_140`. The Hand-E names `hand_e`, `hand_e_100` and `hand_e_c10` are accepted and not tested. Without it, Claude asks which gripper the user has. |
 | `ROBOTIQ_GRIPPER_PORT` | Optional. The serial port of the gripper. Without it, the one FTDI USB serial port found is used; zero or several is an error that lists the ports and tells Claude to ask. Ignored when `ROBOTIQ_GRIPPER_SIMULATED` is `1`. |
 | `ROBOTIQ_GRIPPER_SIMULATED` | Optional. `1` for a simulated gripper, which uses no port (a port given to `gripper_configure` is neither checked nor stored) and still needs a model, from `ROBOTIQ_GRIPPER_MODEL` or `gripper_configure`; `0`, empty or unset for a real one. Any other value, and any other name that starts with `ROBOTIQ_GRIPPER_SIM`, is refused, so that a mistyped value or name never selects a real gripper by accident. |
-| `ROBOTIQ_GRIPPER_AUTO_RECOVER` | Optional, off by default. `1` lets Claude call `gripper_recover` without being asked when a major fault is latched, and tell the user; `0`, empty or unset keeps the recovery for a user who asks for it. Any other value is refused rather than read as off. Whoever runs the server makes this choice: a recovery releases whatever the gripper holds and sweeps the fingers. It does not cover `gripper_activate`, and it has no effect on the simulated server, which never faults. |
+| `ROBOTIQ_GRIPPER_RECOVER_UNASKED` | Optional, off by default. `1` lets the model call `gripper_recover` without being asked, after telling the user and once until a motion has completed, for the major gripper faults `UnderVoltage` and `BrakeProblem`. Any other major fault, and any controller fault such as an emergency stop, still wait for the user, and so does `gripper_activate`. `0`, empty or unset keeps the recovery for a user who asks for it. Any other value is refused rather than read as off, on the simulated server too. Whoever runs the server makes this choice: a recovery releases whatever the gripper holds and moves the fingers through their full range, so use it only where a person watches the gripper and can cut its 24 V supply. The simulated server ignores it, since it never faults. |
 
 A change to one of these variables applies once the server is reconnected (in Claude Code, run
 `/mcp`) or the client is restarted. `gripper_configure` accepts a serial port that the
@@ -101,8 +101,8 @@ Claude asks again unless the variables are set.
 | `gripper_get_state` | Opening in millimetres and the gripper's own object detection. |
 | `gripper_get_health` | Reachable, active, fault, and whether a recovery is needed. |
 | `gripper_open`, `gripper_close`, `gripper_move_to` | Move the fingers. Return an `outcome`: `reached`, `stopped_on_object`, `incomplete` or `refused`. |
-| `gripper_activate` | Activate a gripper that is not active: it calibrates by moving the fingers through their full range, so the jaws must be empty and clear. Claude calls it only when the user's own message asks for it. Refused while a major fault is latched. A gripper that is already active is left alone. |
-| `gripper_recover` | Reset a gripper that reports a latched major fault: it releases anything the gripper holds and sweeps the fingers. Claude calls it only when the user's own message asks for it. Refused when no fault is latched. |
+| `gripper_activate` | Activate a gripper that is not active: it calibrates by moving the fingers through their full range, so the jaws must be empty and clear. The model calls it only when the user's own message asks for it; the simulated server tells it to call it when a motion is refused. Refused while a major fault is latched. A gripper that is already active is left alone. |
+| `gripper_recover` | Reset a gripper that reports a latched major fault: it releases anything the gripper holds and sweeps the fingers. The model calls it only when the user's own message asks for it, except on a server run with `ROBOTIQ_GRIPPER_RECOVER_UNASKED=1` (see Configuration). Refused when no fault is latched. |
 
 ## Example prompts
 
@@ -116,15 +116,15 @@ Claude asks again unless the variables are set.
   activate the gripper: a motion on a gripper that is not active (after power-up, or
   after a 24 V cut) is refused, and `gripper_get_state` reports no opening, until
   `gripper_activate` has run its calibration, which moves the fingers through their
-  full range. The server's instructions tell Claude to call `gripper_activate`, and
+  full range. The server's instructions tell the model to call `gripper_activate`, and
   `gripper_recover` for a latched major fault, only when the user's own message asks
-  for it. Otherwise Claude reports the refusal, and the user can ask for it or
-  power-cycle the gripper. A server run with `ROBOTIQ_GRIPPER_AUTO_RECOVER=1` lets
-  Claude call `gripper_recover` itself for a major fault, after the cause of a controller
-  fault such as an emergency stop is removed and the health still reports it; the
-  activation still waits for the user. A server run with `ROBOTIQ_GRIPPER_SIMULATED=1`
-  drops the wait for the activation and the warnings about the fingers from its
-  instructions, since nothing real moves.
+  for it. Otherwise the model reports the refusal, and the user can ask for it; for a fault, the user
+  can also power-cycle the gripper, which then comes back not activated. A server run with
+  `ROBOTIQ_GRIPPER_RECOVER_UNASKED=1` lets the model call `gripper_recover` after telling the user,
+  once, for the major gripper faults `UnderVoltage` and `BrakeProblem`; any other major fault, and
+  any controller fault such as an emergency stop, still wait for the user, and so does the
+  activation. A server run with `ROBOTIQ_GRIPPER_SIMULATED=1` tells the model to call the activation
+  without waiting and drops the warnings about the fingers, since nothing real moves.
 - Opening, speed and effort are limited by the server whatever the model asks for:
   the opening to the model's range, the speed to the model's speed range (full
   speed when omitted), the effort to 0.0 to 1.0 (0.2 when omitted). Every clamp is
@@ -157,6 +157,7 @@ used.
 | The gripper model is not set | Claude asks which gripper the user has and calls `gripper_configure`. To set it once for every session, set `ROBOTIQ_GRIPPER_MODEL` in the server's configuration, then reconnect. |
 | `ROBOTIQ_GRIPPER_SIMULATED` is '…', which is neither 1 nor 0 | Set it to `1` for the simulation, or remove it for a real gripper, then reconnect. |
 | … looks like a mistyped `ROBOTIQ_GRIPPER_SIMULATED` | Correct the variable name, or remove it for a real gripper, then reconnect. |
+| `ROBOTIQ_GRIPPER_RECOVER_UNASKED` is '…', which is neither 1 nor 0 | Set it to `1` to let the model recover a faulted gripper without being asked, or remove it, then reconnect. The simulated server refuses a bad value too. |
 | No Robotiq gripper port was found | Plug in the gripper's USB cable, or give Claude the port: it calls `gripper_configure`. To set it for every session, set `ROBOTIQ_GRIPPER_PORT`. No gripper at hand? See [Try it without a gripper](#try-it-without-a-gripper). |
 | Several FTDI USB serial ports were found | Tell Claude which port is the gripper's: it calls `gripper_configure`. To set it for every session, set `ROBOTIQ_GRIPPER_PORT`. |
 | The port is in use by another program | Close the other MCP server, Robotiq tool or serial terminal. |
@@ -176,7 +177,8 @@ second without messages the gripper reports a minor communication fault that cle
 itself; what the fingers do is not documented here. This is
 not a safety-rated function: the user stays present and able to cut the power. The
 limits the server applies are the gripper's own range, not a safe bound for a given
-part. Keep the motion tools on ask-each-time in the client and do not allow-list them.
+part. Keep the motion tools, `gripper_activate` and `gripper_recover` on ask-each-time in the client and do
+not allow-list them.
 After a 24 V cut the gripper comes back not activated and does nothing by itself (seen on
 a 2F-85 after a short cut, with the server left running and no reconnect needed): motions
 are refused until the user asks for the activation (`gripper_activate`), which sweeps the
