@@ -18,7 +18,7 @@ def test_parse_version(text, version):
 
 @pytest.mark.parametrize("path, version", [
     ("bin/Master_hub_2.2.0.cyacd", (2, 2, 0)),
-    ("Master_hub_1.1.8.cyacd", (1, 1, 8)),
+    ("Master_hub_1.5.0.cyacd", (1, 5, 0)),
     ("Master_hub_latest.cyacd", None),
     ("Master_hub_2.2.0.hex", None),
     ("firmware.cyacd", None),
@@ -28,7 +28,7 @@ def test_firmware_version_from_path(path, version):
 
 
 def test_find_latest_firmware_ranks_versions_as_numbers_within_a_family(monkeypatch, tmp_path):
-    for name in ("Master_hub_1.1.8.cyacd", "Master_hub_1.1.10.cyacd", "Master_hub_1.2.cyacd",
+    for name in ("Master_hub_1.1.9.cyacd", "Master_hub_1.1.10.cyacd", "Master_hub_1.2.cyacd",
                  "Master_hub_2.2.0.cyacd", "Master_hub_2.10.0.cyacd", "Master_hub_9.9.9.hex"):
         (tmp_path / name).write_text("")
     monkeypatch.setattr(bh, "BIN_DIR", str(tmp_path))
@@ -38,16 +38,16 @@ def test_find_latest_firmware_ranks_versions_as_numbers_within_a_family(monkeypa
     assert bh.find_latest_firmware(3) is None
 
 
-def test_bin_ships_the_latest_firmware_of_each_family(monkeypatch):
+def test_bin_ships_the_latest_2_x_firmware_and_no_1_x_firmware(monkeypatch):
     monkeypatch.setattr(bh, "BIN_DIR", str(SHIPPED_BIN_DIR))
 
-    assert bh.find_latest_firmware(1) == str(SHIPPED_BIN_DIR / "Master_hub_1.1.8.cyacd")
+    assert bh.find_latest_firmware(1) is None
     assert bh.find_latest_firmware(2) == str(SHIPPED_BIN_DIR / "Master_hub_2.4.0.cyacd")
 
 
-@pytest.mark.parametrize("path", [SHIPPED_BIN_DIR / "Master_hub_1.1.8.cyacd", SHIPPED_BIN_DIR / "Master_hub_2.4.0.cyacd",
+@pytest.mark.parametrize("path", [SHIPPED_BIN_DIR / "Master_hub_2.4.0.cyacd", BIN_DIR / "Master_hub_1.5.0.cyacd",
                                   BIN_DIR / "Master_hub_2.2.0.cyacd"],
-                         ids=["shipped 1.1.8", "shipped 2.4.0", "test 2.x image"])
+                         ids=["shipped 2.4.0", "test 1.x image", "test 2.x image"])
 def test_firmware_parses_and_targets_the_master_hub_chip(path):
     firmware = bh.load_firmware(str(path))
 

@@ -63,9 +63,9 @@ def test_read_hub_device_info(hub, serial_device, info, status):
 
 
 @pytest.mark.parametrize("old_vid_pid, version, info, hw_rev", [
-    (True, b"1.1.8\x00", None, "2.1"),
+    (True, b"1.5.0\x00", None, "2.1"),
     (True, None, None, "2.1"),
-    (False, b"1.1.8\x00", None, "2.1"),
+    (False, b"1.5.0\x00", None, "2.1"),
     (False, b"2.2.0\x00", device_info(), "2.2"),
     (False, b"2.3.1\x00", device_info(hub_version=(2, 3, 0), finger_versions=((2, 3, 0), (2, 3, 0))), "2.3"),
     (False, b"2.3.1\x00", TH100032_DEVICE_INFO, "2.3"),

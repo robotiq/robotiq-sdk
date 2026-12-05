@@ -86,7 +86,7 @@ def test_non_ascii_serial_bytes_are_replaced():
 
 
 @pytest.mark.parametrize("version, supported", [
-    ("1.1.8", False), ("2.0.0", False), ("2.1.0", True), ("2.2.0\x00", True), ("", True), ("garbage", True)])
+    ("1.5.0", False), ("2.0.0", False), ("2.1.0", True), ("2.2.0\x00", True), ("", True), ("garbage", True)])
 def test_supports_devices_info_from_firmware_2_1_0(version, supported):
     assert supports_devices_info(version) is supported
 
