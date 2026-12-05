@@ -29,7 +29,7 @@ share the same hardware revision.
 
 | Hardware revision | Firmware | Latest |
 |---|---|---|
-| 2.1 | 1.x | 1.1.8 |
+| 2.1 | 1.x | not in this repository |
 | 2.2 | 2.x | 2.4.0 |
 | 2.3 | 2.x | 2.4.0 |
 
@@ -42,6 +42,10 @@ serial number.
 
 Don't flash firmware from the other family: the hub also reprograms its
 fingers with the firmware it carries.
+
+`bin/` holds no 1.x firmware: on a hub of hardware revision 2.1 the script
+flashes nothing and says so. Ask Robotiq support for the file, then pass it
+with `--firmware`.
 
 What each version changes is in [CHANGELOG.md](CHANGELOG.md).
 

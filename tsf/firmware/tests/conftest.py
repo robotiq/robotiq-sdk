@@ -33,12 +33,16 @@ def cyacd_text(rows, silicon_id=bh.JTAG_ID, silicon_revision=bh.DEVICE_REV):
     return "\n".join(lines) + "\n"
 
 
-# The tests flash a small generated 2.x image, from a copy of bin/ that holds it in place of the released one
+def test_image(seed):
+    return cyacd_text([(0, row, bytes((row * seed + i) & 0xFF for i in range(256))) for row in range(0x33, 0x43)])
+
+
+# The tests flash small generated images, one per firmware family, from a bin/ of their own: the shipped bin/
+# holds no 1.x firmware
 BIN_DIR = Path(tempfile.mkdtemp(prefix="tsf-firmware-bin-"))
 atexit.register(shutil.rmtree, BIN_DIR, ignore_errors=True)
-shutil.copy(SHIPPED_BIN_DIR / "Master_hub_1.1.8.cyacd", BIN_DIR)
-(BIN_DIR / "Master_hub_2.2.0.cyacd").write_text(cyacd_text(
-    [(0, row, bytes((row * 7 + i) & 0xFF for i in range(256))) for row in range(0x33, 0x43)]))
+(BIN_DIR / "Master_hub_1.5.0.cyacd").write_text(test_image(5))
+(BIN_DIR / "Master_hub_2.2.0.cyacd").write_text(test_image(7))
 
 
 @pytest.fixture(autouse=True)

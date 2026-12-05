@@ -668,7 +668,7 @@ def rerun_hint(firmware_file, sudo=False):
 
 
 def latest_firmware_per_revision(families):
-    """Lists the latest firmware in bin/ for each hardware revision, e.g. "2.1: bin/Master_hub_1.1.8.cyacd"."""
+    """Lists the latest firmware in bin/ for each hardware revision, e.g. "2.2 and 2.3: bin/Master_hub_2.4.0.cyacd"."""
     lines = []
     for family in sorted(families):
         firmware_file = find_latest_firmware(family)
@@ -756,8 +756,9 @@ def main():
             sys.exit(1)
         firmware_file = find_latest_firmware(FIRMWARE_FAMILY[hw_rev])
         if not firmware_file:
-            sys.stderr.write("Error: No {}.x firmware for hardware revision {} in {}. Nothing was flashed.\n".format(
-                FIRMWARE_FAMILY[hw_rev], hw_rev, os.path.abspath(BIN_DIR)))
+            sys.stderr.write("Error: No {}.x firmware for hardware revision {} in {}. Nothing was flashed.\n"
+                             "Ask Robotiq support for the file, then pass it with --firmware.\n".format(
+                                 FIRMWARE_FAMILY[hw_rev], hw_rev, os.path.abspath(BIN_DIR)))
             sys.exit(1)
         firmware_version = firmware_version_from_path(firmware_file)
         # Hubs can run builds newer than bin/: only downgrade one when the user names the file

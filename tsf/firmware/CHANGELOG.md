@@ -1,6 +1,7 @@
 # TSF-85 firmware changelog
 
 What each firmware version changes for a user of the sensor, newest first.
+It covers the 2.x firmware, for hardware revisions 2.2 and 2.3.
 The firmware to use depends on the hardware revision: see
 [Firmware compatibility](README.md#firmware-compatibility). `quick_connect`
 prints the version a connected sensor runs, and
@@ -30,7 +31,3 @@ production. Not in `bin/`.
 
 - The hub stores its hardware revision and the serial numbers of the hub
   and the fingers; `quick_connect` shows them.
-
-## 1.1.8
-
-The latest firmware for hardware revision 2.1.
