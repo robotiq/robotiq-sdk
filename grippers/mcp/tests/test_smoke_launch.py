@@ -152,9 +152,7 @@ def test_the_script_fails_at_once_when_the_command_exits_and_a_child_keeps_its_o
         "    time.sleep(0.05)\n"
     )
     command = (
-        "import subprocess, sys; "
-        f"subprocess.Popen([sys.executable, '-c', {lingering!r}, sys.argv[1]]); "
-        "sys.exit(3)"
+        f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {lingering!r}, sys.argv[1]]); sys.exit(3)"
     )
 
     try:
