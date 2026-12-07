@@ -11,7 +11,9 @@ on:
       os:
         description: The runners, as a JSON list.
         type: string
-        default: '["ubuntu-latest", "macos-latest", "windows-latest"]'
+        # No macOS: its runners are scarce and queue for minutes, so macOS
+        # runs once, on the dev/ aggregate (common.yml).
+        default: '["ubuntu-latest", "windows-latest"]'
       cmake-args:
         description: Extra arguments to the configure step.
         type: string

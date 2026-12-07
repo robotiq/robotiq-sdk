@@ -1,6 +1,6 @@
 ---
 name: release
-description: Cut a release of robotiq-sdk (robotiq/robotiq-sdk), the repository of the Robotiq SDKs (grippers/, tsf/). Use when asked to "release", "cut a release", "tag a new SDK version", "bump the version", "publish vX.Y.Z", or to re-pin robotiq-ros to a new robotiq-sdk tag. Walks through pre-flight, the semver choice from the diff of every SDK, the release PR, tag and GitHub release, the downstream re-pins and a final report, pausing for an explicit OK before anything public or hard to undo.
+description: Cut a release of robotiq-sdk (robotiq/robotiq-sdk), the repository of the Robotiq SDKs and tools (grippers/, tsf/ and the MCP server in grippers/mcp/). Use when asked to "release", "cut a release", "tag a new SDK version", "bump the version", "publish vX.Y.Z", or to re-pin robotiq-ros to a new robotiq-sdk tag. Walks through pre-flight, the semver choice from the diff of every SDK, the release PR, tag and GitHub release, the downstream re-pins and a final report, pausing for an explicit OK before anything public or hard to undo.
 ---
 
 # Releasing robotiq-sdk
@@ -8,8 +8,8 @@ description: Cut a release of robotiq-sdk (robotiq/robotiq-sdk), the repository 
 Do a release the same, safe way every time. Work through the steps in order; do not skip ahead. Everything is done with `git` and `gh`.
 
 Helper files in this directory:
-- `preflight.sh` — read-only report: last tag, CI on main, open PRs, PRs merged since the tag, public API diff of each SDK, build/CI input changes.
-- `bump.sh X.Y.Z` — local only: branch `release/vX.Y.Z` from `origin/main`, write `X.Y.Z` to the root `VERSION`, check the diff is 1 file/1 line, commit. Pushes nothing.
+- `preflight.sh` — read-only report: last tag, CI on main, open PRs, PRs merged since the tag, public API diff of each SDK and of the Python bindings, build/CI input changes.
+- `bump.sh X.Y.Z` — local only: branch `release/vX.Y.Z` from `origin/main`, write `X.Y.Z` to the root `VERSION` and to the `robotiq-grippers==` pin of `grippers/mcp/pyproject.toml`, check the diff is those 2 files/1 line each, commit. Pushes nothing.
 - `merge-ready.sh <pr> X.Y.Z` — read-only: names every blocker under the main ruleset; exit 0 = ready.
 - `tag-check.sh <pr> X.Y.Z [--verify]` — read-only: pre-tag checks and the exact commands to run; with `--verify`, post-publish checks (tag → merge commit, annotated, VERSION, release not a draft, CI of the tag run).
 - `release-pr-body.md` — body template of the release PR.
@@ -32,12 +32,12 @@ Mutating commands, and only these, need the confirmation described at each step:
 
 ## Facts about this repo
 
-- **One version for the whole repository**, in the root `VERSION` file (one `X.Y.Z` line). Every SDK's CMake reads it through `cmake/RobotiqSdkVersion.cmake`: `grippers/sdk_cpp` (`project(grippers ...)`, installed `grippers-config-version.cmake`) and `tsf/sdk_cpp` (`project(RobotiqTactileSensorSDK ...)`). Tag, `VERSION` and both projects must agree.
+- **One version for the whole repository**, in the root `VERSION` file (one `X.Y.Z` line). Every SDK's CMake reads it through `cmake/RobotiqSdkVersion.cmake`: `grippers/sdk_cpp` (`project(grippers ...)`, installed `grippers-config-version.cmake`) and `tsf/sdk_cpp` (`project(RobotiqTactileSensorSDK ...)`). Tag, `VERSION`, both projects and the `mcp` package (its version is read from `VERSION`, and it pins `robotiq-grippers==` to the same number) must agree.
 - **Versioning policy:** root README, "Versioning". Semantic versioning across the repository: a minor adds API to any SDK, a patch fixes bugs. A breaking change to a documented API is deprecated first and lands only in a **planned major release of the whole repository**. The grippers CMake package keeps `SameMajorVersion`.
 - **Tags:** `vX.Y.Z`, **always annotated**, on the **merge commit of the release PR on main**: `git tag -a vX.Y.Z <merge-commit> -m "robotiq-sdk X.Y.Z"`. `v1.0.0` to `v2.1.0` are TSF-85 releases from before the rename; `grippers-v1.0.0` to `grippers-v1.3.0` are the imported Robotiq/grippers releases. Neither series is ever moved or re-created. `preflight.sh` and `tag-check.sh` match `v[0-9]*` only, so the `grippers-v*` tags never count as the last release.
 - **GitHub release:** title `robotiq-sdk X.Y.Z`, target `main`, marked latest.
-- **Merges into main** are merge commits (`Merge pull request #N from ...`). The `main` ruleset requires a PR, 1 approving review, resolved review threads and the required status checks (`grippers-ci-gate`, `tsf-ci-gate`); query the live rules, do not rely on this list: `gh api repos/robotiq/robotiq-sdk/rulesets` (then `/rulesets/<id>`) and `gh pr checks <n>`.
-- **CI on tags:** `.github/workflows/grippers.yml` and `tsf.yml` both run on `v*` tags.
+- **Merges into main** are merge commits (`Merge pull request #N from ...`). The `main` ruleset requires a PR, 1 approving review, resolved review threads and the required status checks (`grippers-ci-gate`, `tsf-ci-gate`, and `mcp-ci-gate` once a maintainer has added it to the ruleset: until then a failing mcp test does not block a merge, so read `gh pr checks <n>`); query the live rules, do not rely on this list: `gh api repos/robotiq/robotiq-sdk/rulesets` (then `/rulesets/<id>`) and `gh pr checks <n>`.
+- **CI on tags:** `.github/workflows/common.yml`, `grippers.yml`, `tsf.yml`, `mcp.yml` and `publish.yml` all run on `v*` tags. `publish.yml` builds the wheels and starts the server from them; it publishes nothing.
 - **Downstream pins** (step 5):
   - `robotiq/robotiq-ros`: `grippers/robotiq_grippers_sdk_vendor/sdk_version` and `robotiq_tactile_sdk_vendor/sdk_version`, one line each holding the same robotiq-sdk tag. Its CONTRIBUTING says a release pins a tagged SDK release, and a maintainer moves the pin.
   - Other consumers pin a tag on their own side and say in their own repositories how to re-pin. Ask the user which of them this release concerns.
@@ -60,6 +60,8 @@ Principle: **a release is major only when a setup that worked on the previous re
 Inputs to go through, for each SDK:
 - **grippers:** the public header and data file diff (`preflight.sh --full-diff`; the documented API is `grippers/README.md` plus `Robotiq/gripper/`, `gripper.hpp` and the installed `sdk_cpp/data/device_profiles.json`, `detail/` is not public). In the data file, a renamed or removed `name` or field, a changed unit, or a `schema_version` change breaks its readers.
 - **tsf:** the C++ SDK headers (`tsf/sdk_cpp/*.h`), and the behaviour of the user-facing tools: the launchers, `quick_connect.py` and the web viewer options, the firmware flashing tool. preflight.sh lists the files of these tools that changed; what counts as documented is in the tsf READMEs.
+- **mcp:** the documented API of `grippers/mcp/README.md` ("Versioning"): tool names, their arguments, the `outcome` values, the result fields and the environment variables. preflight.sh shows the diff of `grippers/mcp/robotiq_mcp/server.py`, `models.py`, `backend.py` and `connection.py` (where the variables are read); a renamed or removed tool, argument, `outcome` value or field is a breaking change.
+- **python bindings:** `robotiq-grippers` (`grippers/sdk_python/`) is provisional (its README): any name may change in any release. Its API is the stubs in `robotiq_grippers/_core.pyi`, and it binds `Robotiq::detail`, so a header diff does not show a change to it. preflight.sh shows the diff of `robotiq_grippers/` and of `detail/`; read it, name a change in the release notes, and remember that the server (`mcp`) uses these names.
 - Every merged PR from step 1, and the build/CI inputs preflight lists (`VERSION`, `cmake/`, each `sdk_cpp/CMakeLists.txt`, `.github/`).
 
 - Additions only → **minor**.
@@ -83,7 +85,7 @@ git push -u origin release/vX.Y.Z
 gh pr create --base main --title "Release vX.Y.Z" --body-file <body>
 ```
 
-Before merging run `.claude/skills/release/merge-ready.sh <pr> X.Y.Z`. It names every blocker: state, approval, unresolved threads, failing or pending checks, behind main, more than one commit, diff not just the `VERSION` line, wrong `VERSION`. Exit 0 is required. If it blocks, report each blocker and stop; offer to wait. You cannot approve it yourself, and you leave resolving threads to the reviewers. Do not use `--admin`, do not change rules. If behind main: `git fetch && git rebase origin/main && git push --force-with-lease origin release/vX.Y.Z`, then wait for CI and re-run (if main changed an API, redo step 2). Never merge main into the branch. Re-run step 1 right before merging.
+Before merging run `.claude/skills/release/merge-ready.sh <pr> X.Y.Z`. It names every blocker: state, approval, unresolved threads, failing or pending checks, behind main, more than one commit, a diff that is not exactly the `VERSION` line and the `robotiq-grippers` pin of `grippers/mcp/pyproject.toml`, wrong `VERSION`, wrong pin. Exit 0 is required. If it blocks, report each blocker and stop; offer to wait. You cannot approve it yourself, and you leave resolving threads to the reviewers. Do not use `--admin`, do not change rules. If behind main: `git fetch && git rebase origin/main && git push --force-with-lease origin release/vX.Y.Z`, then wait for CI and re-run (if main changed an API, redo step 2). Never merge main into the branch. Re-run step 1 right before merging. `publish.yml` runs on the release PR too (it changes `VERSION`) and builds the Linux and Windows wheels there; merge-ready.sh blocks on any check of the head commit that is not green, so wait for them and re-run a cancelled one with `gh run rerun`. The macOS wheels are built on the tag. To see them before merging, run `gh workflow run publish.yml --ref release/vX.Y.Z`: its legs show on the head commit like the others.
 
 **Confirm the merge**, then `gh pr merge <n> --merge`.
 

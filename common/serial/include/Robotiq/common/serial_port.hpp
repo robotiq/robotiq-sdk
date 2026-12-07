@@ -25,7 +25,8 @@ public:
    SerialPort(const SerialPort&) = delete;
    SerialPort& operator=(const SerialPort&) = delete;
 
-   // Open \p port at \p baudrate, 8N1, no flow control, raw.
+   // Open \p port at \p baudrate, 8N1, no flow control, raw. An open port
+   // is closed first; a failed open leaves it closed.
    void open(const std::string& port, uint32_t baudrate);
 
    // Release the handle. Safe to call when already closed.
@@ -44,9 +45,11 @@ public:
    [[nodiscard]] size_t write(const uint8_t* data, size_t size, std::chrono::milliseconds timeout);
 
    // Block until the bytes written have left; false when the timeout passed
-   // first. It bounds the driver's output queue, not the final tcdrain(),
-   // and Windows leaves the whole wait to its driver. A zero timeout never
-   // times out.
+   // first. It bounds the driver's output queue, not the final tcdrain().
+   // On Windows it only checks the port is open, without waiting for the
+   // wire: write() already waited, within its timeout, for the driver to
+   // take the bytes, and FlushFileBuffers() would wait for a stalled device
+   // without bound. A zero timeout never times out.
    [[nodiscard]] bool drain(std::chrono::milliseconds timeout);
 
 private:

@@ -139,6 +139,11 @@ void configure(int fd, uint32_t baudrate)
    {
       fail("configuring the serial port", errno);
    }
+   // Bytes a device sent before this open would be parsed from mid-frame.
+   if(::tcflush(fd, TCIFLUSH) != 0)
+   {
+      fail("discarding stale input", errno);
+   }
 }
 
 // Both are conveniences rather than requirements of the link, and a
@@ -209,6 +214,7 @@ SerialPort::~SerialPort()
 
 void SerialPort::open(const std::string& port, uint32_t baudrate)
 {
+   close();
    // O_NONBLOCK also keeps the open itself from hanging on a modem line
    // waiting for carrier; the timing behaviour it gives read()/write()
    // is what the timeouts below are built on.
@@ -279,6 +285,8 @@ size_t SerialPort::read(uint8_t* data, size_t size, milliseconds timeout, ReadMo
       if(count > 0)
       {
          received += static_cast<size_t>(count);
+         // A 0 after this read is an empty buffer, not a hang-up.
+         polledReadable = false;
          if(mode == ReadMode::Some)
          {
             break;
@@ -350,23 +358,28 @@ size_t SerialPort::write(const uint8_t* data, size_t size, milliseconds timeout)
 
 bool SerialPort::drain(milliseconds timeout)
 {
+   if(_fd < 0)
+   {
+      fail("draining the serial port", EBADF);
+   }
    // tcdrain() alone has no deadline, and a pseudo-terminal drains only
    // as fast as its peer reads, so a stalled socat would hang it. The
    // output queue is watched against the deadline first; what tcdrain()
    // still waits for after that is the adapter's own FIFO.
 #ifdef TIOCOUTQ
-   const bool unbounded = timeout == milliseconds::zero();
-   const auto deadline = steady_clock::now() + timeout;
    const auto byteTime = std::chrono::microseconds(std::chrono::seconds(1)) * kWireBitsPerByte / _baudrate;
-   int queued = 0;
-   while(::ioctl(_fd, TIOCOUTQ, &queued) == 0 && queued > 0)
+   const auto queued = [this] {
+      int count = 0;
+      return ::ioctl(_fd, TIOCOUTQ, &count) == 0 ? count : -1;
+   };
+   if(!detail::waitForEmptyQueue(
+         queued,
+         byteTime,
+         timeout,
+         [] { return steady_clock::now(); },
+         [](std::chrono::nanoseconds wait) { std::this_thread::sleep_for(wait); }))
    {
-      const auto remaining = unbounded ? std::chrono::nanoseconds::max() : deadline - steady_clock::now();
-      if(remaining <= std::chrono::nanoseconds::zero())
-      {
-         return false;
-      }
-      std::this_thread::sleep_for(detail::drainWait(queued, byteTime, remaining));
+      return false;
    }
 #else
    (void)timeout;

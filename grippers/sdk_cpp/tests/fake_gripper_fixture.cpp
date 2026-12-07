@@ -50,6 +50,33 @@ void InstrumentedRegisterModel::setActivationHighButIncomplete()
    _activationDone = false;
 }
 
+void InstrumentedRegisterModel::setObjectAt(uint8_t position)
+{
+   _objectAt = position;
+}
+
+void InstrumentedRegisterModel::setOpeningBlockedAt(uint8_t position)
+{
+   _openingBlockedAt = position;
+}
+
+void InstrumentedRegisterModel::setNeverArrives()
+{
+   _neverArrives = true;
+}
+
+void InstrumentedRegisterModel::pinStatus(const GripperStatus& status)
+{
+   const std::lock_guard<std::mutex> lock(_pinMutex);
+   _pinnedStatus = status;
+}
+
+void InstrumentedRegisterModel::unpinStatus()
+{
+   const std::lock_guard<std::mutex> lock(_pinMutex);
+   _pinnedStatus.reset();
+}
+
 void InstrumentedRegisterModel::read(uint16_t address, uint16_t quantity, uint16_t* out) const
 {
    statusReads.fetch_add(1);
@@ -74,6 +101,40 @@ GripperStatus InstrumentedRegisterModel::processCommand(const GripperCommand& co
    // The model runs even while pinned: it is what tracks the rACT edge, so
    // skipping it would leave a stale edge behind once the pin is released.
    const GripperStatus modelled = RegisterModel::processCommand(command, currentStatus);
-   return pinnedStatus ? *pinnedStatus : modelled;
+   if(const std::optional<GripperStatus> pinned = pinnedStatus())
+   {
+      return *pinned;
+   }
+   return modelled.gripperStatus.goToEnabled() ? withObstacles(modelled, currentStatus) : modelled;
+}
+
+std::optional<GripperStatus> InstrumentedRegisterModel::pinnedStatus() const
+{
+   const std::lock_guard<std::mutex> lock(_pinMutex);
+   return _pinnedStatus;
+}
+
+GripperStatus InstrumentedRegisterModel::withObstacles(const GripperStatus& modelled,
+                                                       const GripperStatus& currentStatus) const
+{
+   GripperStatus obstructed = modelled;
+   const int objectAt = _objectAt;
+   const int openingBlockedAt = _openingBlockedAt;
+   if(_neverArrives)
+   {
+      fake::setObjectDetection(obstructed, ObjectDetection::Moving);
+      obstructed.position = currentStatus.position;
+   }
+   else if(objectAt != kNoObstacle && modelled.position > objectAt)
+   {
+      fake::setObjectDetection(obstructed, ObjectDetection::DetectedWhileClosing);
+      obstructed.position = static_cast<uint8_t>(objectAt);
+   }
+   else if(openingBlockedAt != kNoObstacle && modelled.position < openingBlockedAt)
+   {
+      fake::setObjectDetection(obstructed, ObjectDetection::DetectedWhileOpening);
+      obstructed.position = static_cast<uint8_t>(openingBlockedAt);
+   }
+   return obstructed;
 }
 } // namespace Robotiq::test

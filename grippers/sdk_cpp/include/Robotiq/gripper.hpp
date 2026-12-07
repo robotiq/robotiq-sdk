@@ -153,18 +153,29 @@ private:
 };
 
 //! \ingroup activation
+//! How long activate() and recoverFromFault() wait for the activation
+//! handshake unless told otherwise.
+inline constexpr std::chrono::seconds kDefaultActivationTimeout{15};
+
+//! \ingroup activation
 //! \brief Ensure the gripper is activated, blocking until it reports completion.
 //!
-//! A healthy, already-activated gripper is left undisturbed, and an
-//! activation already in progress is waited on rather than restarted.
-//! rGTO is cleared when the handshake runs.
+//! A healthy, already-activated gripper is left undisturbed
+//! (ActivationResult::AlreadyActive), and an activation already in progress
+//! is waited on rather than restarted. A latched major fault is not reset:
+//! the call reports ActivationResult::FaultLatched, and only
+//! recoverFromFault() clears it. When the handshake runs, rGTO is cleared
+//! and the calibration sweep moves the fingers through their full range.
+//! The call reports ActivationResult::Timeout without acting when the link
+//! does not come up in time, or when less than half of \p timeout remains
+//! once it is up and the handshake would have to run.
 //! \param gripper The gripper to activate.
 //! \param timeout How long to wait for the handshake to complete.
 //! \return ActivationResult
 //!
 //! \par Example
 //! \snippet gripper_events.cpp activation-recovery
-ActivationResult activate(Gripper& gripper, std::chrono::milliseconds timeout = std::chrono::seconds(15));
+ActivationResult activate(Gripper& gripper, std::chrono::milliseconds timeout = kDefaultActivationTimeout);
 
 //! \ingroup activation
 //! \brief Run the manual's fault-recovery handshake, unconditionally.
@@ -175,8 +186,10 @@ ActivationResult activate(Gripper& gripper, std::chrono::milliseconds timeout = 
 //!          range. rGTO is cleared, as for activate().
 //! \param gripper The gripper to recover.
 //! \param timeout How long to wait for the handshake to complete.
-//! \return Activated on success; Timeout if completion never arrived in time.
-ActivationResult recoverFromFault(Gripper& gripper, std::chrono::milliseconds timeout = std::chrono::seconds(15));
+//! \return Activated on success; Timeout if completion never arrived in
+//!         time, or if less than half of \p timeout remained once the link
+//!         was up, in which case nothing was sent.
+ActivationResult recoverFromFault(Gripper& gripper, std::chrono::milliseconds timeout = kDefaultActivationTimeout);
 } // namespace Robotiq
 
 // Last, because wait.hpp's templates need the complete Gripper; included at

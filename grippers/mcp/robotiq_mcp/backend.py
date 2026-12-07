@@ -1,0 +1,73 @@
+from dataclasses import dataclass
+from typing import Literal, Protocol, runtime_checkable
+
+REQUEST_STAYS = (
+    "If an earlier motion ended incomplete, its request is still in force and the SDK keeps sending it: this "
+    "refusal does not replace it, and the fingers may still move once the link returns, unless the gripper lost "
+    "its power, in which case it comes back not activated and does nothing by itself."
+)
+HEALTH_HOLDS_THE_ADVICE = "gripper_get_health says what can be done about the fault."
+RECOVERY_EFFECT = (
+    "releases anything the gripper holds and moves the fingers through their full range, so the jaws should be "
+    "cleared first if they can be"
+)
+Outcome = Literal["reached", "stopped_on_object", "incomplete", "refused"]
+RecoveryOutcome = Literal["recovered", "incomplete", "refused"]
+ActivationOutcome = Literal["activated", "incomplete", "refused"]
+
+
+@dataclass(frozen=True)
+class BackendState:
+    opening_mm: float | None
+    object_detected: bool | None
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class BackendMotion:
+    outcome: Outcome
+    final_opening_mm: float | None
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class BackendHealth:
+    reachable: bool
+    active: bool
+    fault: str | None
+    fault_needs_recover: bool
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class BackendRecovery:
+    outcome: RecoveryOutcome
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class BackendActivation:
+    outcome: ActivationOutcome
+    detail: str = ""
+
+
+@runtime_checkable
+class GripperBackend(Protocol):
+    name: str
+    model: str
+
+    def retire(self) -> bool: ...
+
+    def opening_range_mm(self) -> tuple[float, float]: ...
+
+    def speed_range_mm_s(self) -> tuple[float, float]: ...
+
+    def read_state(self) -> BackendState: ...
+
+    def move_to(self, opening_mm: float, effort: float, speed_mm_s: float, timeout_s: float) -> BackendMotion: ...
+
+    def health(self) -> BackendHealth: ...
+
+    def activate(self) -> BackendActivation: ...
+
+    def recover(self) -> BackendRecovery: ...

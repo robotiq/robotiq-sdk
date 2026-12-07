@@ -26,16 +26,19 @@ jobs:
       source: tsf/sdk_cpp
       cmake-args: -DTSF_BUILD_TESTS=ON
 
-  # The Python tools on the oldest Python the launchers accept and on a
-  # current one, on the three systems the launchers target (.sh, _mac.sh,
-  # .bat): byte-compile everything, run the web viewer on synthetic data
+  # The Python tools on a current Python on the three systems the launchers
+  # target (.sh, _mac.sh, .bat), and on the oldest Python they accept on
+  # Linux only: byte-compile everything, run the web viewer on synthetic data
   # (tools/smoke_web_viewer.py), then the unit tests.
   python:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        python: ['3.10', '3.13']
+        include:
+          - { os: ubuntu-latest, python: '3.10' }
+          - { os: ubuntu-latest, python: '3.13' }
+          - { os: windows-latest, python: '3.13' }
+          - { os: macos-latest, python: '3.13' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -55,13 +58,14 @@ jobs:
           python -m pytest sensor_quickstart/tests sensor_quickstart/calibration/static_signal_calibrator/tests -v
 
   # bootloader_host.py against a simulated hub (tsf/firmware/tests): no
-  # hardware, hidapi or pyserial needed.
+  # hardware, hidapi or pyserial needed. Each system and each Python once.
   firmware:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        python: ['3.10', '3.13']
+        include:
+          - { os: ubuntu-latest, python: '3.10' }
+          - { os: windows-latest, python: '3.13' }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

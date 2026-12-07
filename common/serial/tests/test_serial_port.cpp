@@ -11,7 +11,9 @@
 #include "comm_timeouts.hpp"
 #include "drain_wait.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <functional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -60,6 +62,80 @@ TEST(DrainWait, IsCappedWithoutADeadline)
    EXPECT_EQ(detail::drainWait(1280, kByteTime, std::chrono::nanoseconds::max()), detail::kMaxDrainPoll);
 }
 
+// A clock that advances only when the loop sleeps.
+class FakeDrainClock
+{
+public:
+   [[nodiscard]] std::chrono::steady_clock::time_point now() const { return _now; }
+
+   void sleep(std::chrono::nanoseconds wait)
+   {
+      _now += wait;
+      _longestSleep = std::max(_longestSleep, wait);
+   }
+
+   [[nodiscard]] std::chrono::nanoseconds slept() const { return _now - std::chrono::steady_clock::time_point(); }
+   [[nodiscard]] std::chrono::nanoseconds longestSleep() const { return _longestSleep; }
+
+private:
+   std::chrono::steady_clock::time_point _now;
+   std::chrono::nanoseconds _longestSleep{0};
+};
+
+bool waitForEmptyQueue(FakeDrainClock& clock, const std::function<int()>& queued, std::chrono::milliseconds timeout)
+{
+   return detail::waitForEmptyQueue(
+      queued,
+      kByteTime,
+      timeout,
+      [&] { return clock.now(); },
+      [&](std::chrono::nanoseconds wait) { clock.sleep(wait); });
+}
+
+TEST(WaitForEmptyQueue, GivesUpOnAStuckQueueAtTheDeadlineInShortSleeps)
+{
+   FakeDrainClock clock;
+
+   EXPECT_FALSE(waitForEmptyQueue(clock, [] { return 1280; }, 50ms));
+   EXPECT_EQ(clock.slept(), 50ms);
+   EXPECT_LE(clock.longestSleep(), detail::kMaxDrainPoll);
+}
+
+TEST(WaitForEmptyQueue, CapsTheLastSleepAtTheDeadline)
+{
+   FakeDrainClock clock;
+
+   // 4 bytes' time does not divide 50 ms: an uncapped last sleep overshoots.
+   EXPECT_FALSE(waitForEmptyQueue(clock, [] { return 4; }, 50ms));
+   EXPECT_EQ(clock.slept(), 50ms);
+}
+
+TEST(WaitForEmptyQueue, ReturnsOnceTheQueueEmpties)
+{
+   FakeDrainClock clock;
+   int polls = 0;
+
+   EXPECT_TRUE(waitForEmptyQueue(clock, [&] { return ++polls < 4 ? 4 : 0; }, 50ms));
+   EXPECT_EQ(clock.slept(), 3 * 4 * kByteTime);
+}
+
+TEST(WaitForEmptyQueue, WaitsWithoutBoundForAZeroTimeout)
+{
+   FakeDrainClock clock;
+   int polls = 0;
+
+   EXPECT_TRUE(waitForEmptyQueue(clock, [&] { return ++polls < 1000 ? 1280 : 0; }, 0ms));
+   EXPECT_LE(clock.longestSleep(), detail::kMaxDrainPoll);
+}
+
+TEST(WaitForEmptyQueue, StopsWhenTheQueueCannotBeRead)
+{
+   FakeDrainClock clock;
+
+   EXPECT_TRUE(waitForEmptyQueue(clock, [] { return -1; }, 50ms));
+   EXPECT_EQ(clock.slept(), 0ns);
+}
+
 using detail::CommTimeouts;
 using detail::commTimeouts;
 using detail::kMaxDword;
@@ -86,6 +162,12 @@ TEST(SerialPort, OpeningAMissingPortNamesIt)
    EXPECT_THAT(
       [&] { port.open(kMissingPort, 115200); },
       ThrowsMessage<SerialError>(StrEq("no serial port named '" + kMissingPort + "' (is the device connected?)")));
+}
+
+TEST(SerialPort, DrainRaisesOnAPortNeverOpened)
+{
+   SerialPort port;
+   EXPECT_THAT([&] { (void)port.drain(10ms); }, ThrowsMessage<SerialError>(HasSubstr("draining the serial port")));
 }
 
 TEST(SerialPort, CloseIsSafeOnAPortNeverOpened)
@@ -134,6 +216,17 @@ protected:
    SerialPort _port;
 };
 
+TEST_F(PtySerialPort, OpenDiscardsInputSentBeforeIt)
+{
+   ASSERT_TRUE(_peer.send({0xAA, 0xBB}));
+   ASSERT_THAT(read(1, 10s), ElementsAre(0xAA));
+   _port.close();
+
+   _port.open(_peer.slavePath(), 115200);
+
+   EXPECT_THAT(read(1, 0ms), IsEmpty());
+}
+
 TEST_F(PtySerialPort, AZeroTimeoutReadTakesOnlyWhatIsBuffered)
 {
    ASSERT_TRUE(_peer.send({0xAA, 0xBB, 0xCC}));
@@ -160,6 +253,42 @@ TEST_F(PtySerialPort, ReadWaitsForBytesThatHaveNotArrivedYet)
    }
 }
 
+TEST_F(PtySerialPort, ReadCollectsChunksThatArriveWhileItWaits)
+{
+   // Unlike ReadWaitsForBytesThatHaveNotArrivedYet, read() polls before the
+   // first chunk, so a stale readable flag would fail the dry read between
+   // chunks.
+   for(int round = 0; round < 16; ++round)
+   {
+      std::thread peer([this] {
+         std::this_thread::sleep_for(5ms);
+         EXPECT_TRUE(_peer.send({0x09, 0x03}));
+         std::this_thread::sleep_for(5ms);
+         EXPECT_TRUE(_peer.send({0x06, 0x11}));
+      });
+      std::vector<uint8_t> frame;
+      EXPECT_NO_THROW(frame = read(4, 10s));
+      peer.join();
+
+      ASSERT_THAT(frame, ElementsAre(0x09, 0x03, 0x06, 0x11));
+   }
+}
+
+TEST_F(PtySerialPort, OpeningAnOpenPortReopensIt)
+{
+   _port.open(_peer.slavePath(), 115200);
+   ASSERT_TRUE(_peer.send({0xAA}));
+
+   EXPECT_THAT(read(1, 10s), ElementsAre(0xAA));
+}
+
+TEST_F(PtySerialPort, AFailedReopenLeavesThePortClosed)
+{
+   EXPECT_THROW(_port.open(kMissingPort, 115200), SerialError);
+
+   EXPECT_THROW((void)_port.drain(10s), SerialError);
+}
+
 TEST_F(PtySerialPort, ReadReturnsWhatArrivedByItsTimeout)
 {
    const auto start = std::chrono::steady_clock::now();
@@ -181,6 +310,21 @@ TEST_F(PtySerialPort, ReadRaisesWhenThePeerHangsUp)
    EXPECT_THAT([&] { (void)read(64, 500ms); },
                ThrowsMessage<SerialError>(
                   AnyOf(HasSubstr("waiting for serial input"), HasSubstr("reading from the serial port"))));
+}
+
+TEST_F(PtySerialPort, ReadRaisesWhenThePeerHangsUpAfterAChunk)
+{
+   ASSERT_TRUE(_peer.send({0x09, 0x03}));
+   ASSERT_THAT(read(1, 10s), ElementsAre(0x09));
+   // The pause lets read() take 0x03 and wait before the hang-up; it raises
+   // whichever comes first.
+   std::thread peer([this] {
+      std::this_thread::sleep_for(20ms);
+      _peer.hangUp();
+   });
+
+   EXPECT_THROW((void)read(4, 10s), SerialError);
+   peer.join();
 }
 
 TEST_F(PtySerialPort, ReadSomeReturnsWhatIsBufferedWithoutWaitingForTheFullCount)
