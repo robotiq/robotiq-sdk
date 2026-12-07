@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-import robotiq_grippers as rg
+from robotiq_mcp import _core as rg
 
 
 @pytest.fixture

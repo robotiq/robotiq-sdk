@@ -95,7 +95,7 @@ def _stage(target):
     shutil.copy(REPOSITORY / "VERSION", target / "VERSION")
     licenses = target / "licenses"
     licenses.mkdir()
-    shutil.copy(GRIPPERS / "LICENSE", target / "LICENSE")
+    shutil.copy(GRIPPERS / "LICENSE", licenses / "grippers-sdk-LICENSE")
     shutil.copy(GRIPPERS / "sdk_cpp" / "third_party" / "nanomodbus" / "LICENSE", licenses / "nanomodbus-LICENSE")
     shutil.copy(_nanobind_licence(), licenses / "nanobind-LICENSE")
     (licenses / "robin-map-LICENSE").write_text(_robin_map_licence(), encoding="utf-8")
@@ -128,3 +128,4 @@ def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
 
 def build_sdist(sdist_directory, config_settings=None):
     return _build(_skb.build_sdist, sdist_directory, config_settings)
+    return name

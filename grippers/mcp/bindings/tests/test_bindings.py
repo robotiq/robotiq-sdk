@@ -6,13 +6,12 @@ import sys
 
 import pytest
 
-import robotiq_grippers as rg
-from robotiq_grippers import _core
+from robotiq_mcp import _core as rg
 
 
 def device_profiles():
     here = pathlib.Path(__file__).resolve()
-    for root in (here.parents[2] / "sdk_cpp", here.parents[1] / "grippers" / "sdk_cpp"):
+    for root in (here.parents[3] / "sdk_cpp", here.parents[2] / "grippers" / "sdk_cpp"):
         data = root / "data" / "device_profiles.json"
         if data.is_file():
             return data
@@ -107,14 +106,6 @@ def test_other_errors_are_not_gripper_errors():
     with pytest.raises(TypeError) as raised:
         rg.profile_named(None)
     assert not isinstance(raised.value, rg.GripperError)
-
-
-def test_every_public_name_of_the_module_is_exported():
-    public = {name for name in dir(_core) if not name.startswith("_")}
-    assert public - {"open", "close"} == set(rg.__all__)
-    assert all(hasattr(rg, name) for name in rg.__all__)
-    assert rg.open is _core.open
-    assert rg.close is _core.close
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a pty")

@@ -3,9 +3,9 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
-import robotiq_grippers as sdk
 from fakes.locks import HANG_CAP_S
 
+from robotiq_mcp import _core as sdk
 from robotiq_mcp import sdk_backend
 from robotiq_mcp.backend import RECOVERY_EFFECT, GripperBackend
 from robotiq_mcp.defaults import GRIPPER_NAME

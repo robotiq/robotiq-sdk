@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Fail if a robotiq-grippers wheel lacks something a published one needs.
+"""Fail if a robotiq-mcp wheel lacks something a published one needs.
 
 A wheel must be tagged cp312-abi3 and hold a stable-ABI module (a
 version-specific one is tagged abi3 and then fails to import on other
-Pythons), the stubs and py.typed, the licence texts of the SDK and of what is
+Pythons), the server and the stubs of the module, the licence texts of the SDK and of what is
 linked into the module, and the metadata the package index and the plugin
 directory show. A Windows wheel must also carry the C++ runtime (msvcp140.dll),
 which a customer's PC may not have. The platform tag is not checked.
@@ -16,29 +16,43 @@ import re
 import sys
 import zipfile
 
-PACKAGE_FILES = ("__init__.py", "_core.pyi", "py.typed")
-LICENCES = ("LICENSE", "nanobind-LICENSE", "nanomodbus-LICENSE", "robin-map-LICENSE")
-MODULE = re.compile(r"robotiq_grippers/_core(\.abi3\.so|\.pyd)")
+PACKAGE = "robotiq_mcp"
+PACKAGE_FILES = ("__init__.py", "server.py", "_core.pyi")
+SDK_LICENCE = "grippers-sdk-LICENSE"
+SDK_NOTICE = "PickNik, Inc."
+LICENCES = ("LICENSE", SDK_LICENCE, "nanobind-LICENSE", "nanomodbus-LICENSE", "robin-map-LICENSE")
+MODULE = re.compile(rf"{PACKAGE}/_core(\.abi3\.so|\.pyd)")
 TAG = "-cp312-abi3-"
 WINDOWS_TAG = "-win_amd64"
-CPP_RUNTIME = re.compile(r"robotiq_grippers\.libs/msvcp140.*\.dll", re.IGNORECASE)
+CPP_RUNTIME = re.compile(rf"{PACKAGE}\.libs/msvcp140.*\.dll", re.IGNORECASE)
 METADATA = ("License-Expression: BSD-3-Clause AND MIT", "Project-URL: Homepage", "Project-URL: Issues", "Author-Email:")
+
+
+def licence_entry(names, name):
+    suffixes = (f".dist-info/licenses/{name}", f".dist-info/licenses/licenses/{name}")
+    return next((entry for entry in names if entry.endswith(suffixes)), None)
 
 
 def problems(names, metadata):
     found = []
     if not any(MODULE.fullmatch(name) for name in names):
-        found.append("no stable-ABI module robotiq_grippers/_core.abi3.so (or _core.pyd)")
+        found.append(f"no stable-ABI module {PACKAGE}/_core.abi3.so (or _core.pyd)")
     for name in PACKAGE_FILES:
-        if f"robotiq_grippers/{name}" not in names:
-            found.append(f"robotiq_grippers/{name} is missing")
+        if f"{PACKAGE}/{name}" not in names:
+            found.append(f"{PACKAGE}/{name} is missing")
     for name in LICENCES:
-        if not any(entry.endswith((f".dist-info/licenses/{name}", f".dist-info/licenses/licenses/{name}")) for entry in names):
+        if licence_entry(names, name) is None:
             found.append(f"the licence text {name} is missing from the dist-info")
     for line in METADATA:
         if line not in metadata:
             found.append(f"the metadata has no '{line}'")
     return found
+
+
+def notice_problems(sdk_licence):
+    if sdk_licence is None or SDK_NOTICE in sdk_licence:
+        return []
+    return [f"the licence text {SDK_LICENCE} does not carry the notice of {SDK_NOTICE}"]
 
 
 def tag_problems(filename):
@@ -48,7 +62,7 @@ def tag_problems(filename):
 def runtime_problems(filename, names):
     if WINDOWS_TAG not in filename or any(CPP_RUNTIME.fullmatch(name) for name in names):
         return []
-    return ["no robotiq_grippers.libs/msvcp140*.dll: a PC without the Visual C++ Redistributable could not import it"]
+    return [f"no {PACKAGE}.libs/msvcp140*.dll: a PC without the Visual C++ Redistributable could not import it"]
 
 
 def main(paths):
@@ -57,8 +71,11 @@ def main(paths):
         with zipfile.ZipFile(path) as wheel:
             names = wheel.namelist()
             metadata = next((wheel.read(n).decode() for n in names if n.endswith(".dist-info/METADATA")), "")
+            sdk_licence_entry = licence_entry(names, SDK_LICENCE)
+            sdk_licence = None if sdk_licence_entry is None else wheel.read(sdk_licence_entry).decode()
         filename = pathlib.Path(path).name
-        for problem in tag_problems(filename) + problems(names, metadata) + runtime_problems(filename, names):
+        found = tag_problems(filename) + problems(names, metadata) + notice_problems(sdk_licence)
+        for problem in found + runtime_problems(filename, names):
             print(f"{filename}: {problem}", file=sys.stderr)
             failed = True
     return 1 if failed else 0

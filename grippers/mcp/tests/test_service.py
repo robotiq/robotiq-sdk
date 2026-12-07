@@ -2,11 +2,11 @@ import threading
 from datetime import UTC, datetime
 
 import pytest
-import robotiq_grippers as sdk
 from fakes.gripper import MockGripperBackend
 from fakes.locks import HANG_CAP_S
 from fastmcp.exceptions import ToolError
 
+from robotiq_mcp import _core as sdk
 from robotiq_mcp import discovery
 from robotiq_mcp.backend import BackendHealth, BackendMotion, BackendState
 from robotiq_mcp.defaults import GRIPPER_NAME, REAL_BACKEND, SIMULATED_BACKEND

@@ -275,7 +275,7 @@ def check(headers, src_dir, not_exposed_file):
         if conditional:
             problems.append(
                 f"{name}: {conditional}: a preprocessor conditional in a binding source: the check cannot tell which "
-                "branch is compiled, so it cannot tell what is bound; keep conditionals out of src/*.cpp or teach "
+                "branch is compiled, so it cannot tell what is bound; keep conditionals out of bindings/src/*.cpp or teach "
                 "check_parity.py"
             )
     not_exposed = read_not_exposed(pathlib.Path(not_exposed_file))
@@ -291,7 +291,7 @@ def check(headers, src_dir, not_exposed_file):
     for function in sorted(public):
         if binding_spelling(function) not in bound and function not in not_exposed:
             problems.append(
-                f"{function}: no binding (expected {expected_binding(function)} in src/*.cpp) "
+                f"{function}: no binding (expected {expected_binding(function)} in bindings/src/*.cpp) "
                 "and not listed in not_exposed.txt"
             )
     for entry in sorted(not_exposed):
@@ -339,7 +339,7 @@ def main():
     root = here.parent
     include = root.parent / "sdk_cpp" / "include" / "Robotiq"
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--src", default=root / "src", type=pathlib.Path)
+    parser.add_argument("--src", default=root / "bindings" / "src", type=pathlib.Path)
     parser.add_argument("--not-exposed", default=here / "not_exposed.txt", type=pathlib.Path)
     args = parser.parse_args()
     problems = check(public_headers(include), args.src, args.not_exposed)

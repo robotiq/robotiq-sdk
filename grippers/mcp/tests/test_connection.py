@@ -4,9 +4,9 @@ import sys
 from types import SimpleNamespace
 
 import pytest
-import robotiq_grippers as sdk
 from fastmcp.exceptions import ToolError
 
+from robotiq_mcp import _core as sdk
 from robotiq_mcp import connection
 from robotiq_mcp.connection import MODELS, TESTED_MODELS, UNTESTED_MODELS, configure, discover, open_gripper
 from robotiq_mcp.defaults import GRIPPER_NAME, REAL_BACKEND, SIMULATED_BACKEND
