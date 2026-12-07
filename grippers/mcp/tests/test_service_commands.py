@@ -4,7 +4,7 @@ import pytest
 from fakes.gripper import INACTIVE, LATCHED, LATCHED_BUT_UNREACHABLE, MockGripperBackend, instant, service_of
 from fakes.locks import HANG_CAP_S
 
-from robotiq_mcp.backend import BackendHealth
+from robotiq_mcp.backend import HEALTH_HOLDS_THE_ADVICE, BackendHealth
 from robotiq_mcp.defaults import GRIPPER_NAME
 
 
@@ -192,13 +192,14 @@ def test_an_activation_is_refused_when_the_gripper_cannot_be_reached():
     assert "still in force" in result.detail
 
 
-def test_an_activation_is_refused_while_a_major_fault_is_latched_and_points_to_the_recovery():
+def test_an_activation_is_refused_while_a_major_fault_is_latched_and_points_to_the_health_not_the_recovery():
     gripper = MockGripperBackend(health=LATCHED)
 
     result = service_of(gripper).activate(GRIPPER_NAME)
 
     assert (result.outcome, gripper.activations) == ("refused", 0)
-    assert "gripper_recover" in result.detail
+    assert HEALTH_HOLDS_THE_ADVICE in result.detail
+    assert "gripper_recover" not in result.detail
 
 
 def test_an_activation_waits_for_a_motion_under_way(blocked_motion, lock_watch):

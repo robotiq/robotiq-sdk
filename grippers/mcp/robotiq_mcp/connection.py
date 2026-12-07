@@ -149,7 +149,7 @@ def discover(
     if profile is None:
         raise DiscoveryError(UNKNOWN_MODEL.format(model=model))
     if simulation_requested(environment):
-        return SdkBackend(model, profile, sdk.make_fake_gripper, name=SIMULATED_BACKEND)
+        return SdkBackend(model, profile, sdk.make_fake_gripper, simulated=True)
     open_it = open_port or open_gripper
     find_ports = list_ports or comports
     snapshot = dict(environment)

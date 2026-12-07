@@ -60,7 +60,7 @@ Principle: **a release is major only when a setup that worked on the previous re
 Inputs to go through, for each SDK:
 - **grippers:** the public header and data file diff (`preflight.sh --full-diff`; the documented API is `grippers/README.md` plus `Robotiq/gripper/`, `gripper.hpp` and the installed `sdk_cpp/data/device_profiles.json`, `detail/` is not public). In the data file, a renamed or removed `name` or field, a changed unit, or a `schema_version` change breaks its readers.
 - **tsf:** the C++ SDK headers (`tsf/sdk_cpp/*.h`), and the behaviour of the user-facing tools: the launchers, `quick_connect.py` and the web viewer options, the firmware flashing tool. preflight.sh lists the files of these tools that changed; what counts as documented is in the tsf READMEs.
-- **mcp:** the documented API of `grippers/mcp/README.md` ("Versioning"): tool names, their arguments, the `outcome` values, the result fields and the two environment variables. preflight.sh shows the diff of `grippers/mcp/robotiq_mcp/server.py`, `models.py` and `backend.py`; a renamed or removed tool, argument, `outcome` value or field is a breaking change.
+- **mcp:** the documented API of `grippers/mcp/README.md` ("Versioning"): tool names, their arguments, the `outcome` values, the result fields and the environment variables. preflight.sh shows the diff of `grippers/mcp/robotiq_mcp/server.py`, `models.py`, `backend.py` and `connection.py` (where the variables are read); a renamed or removed tool, argument, `outcome` value or field is a breaking change.
 - Every merged PR from step 1, and the build/CI inputs preflight lists (`VERSION`, `cmake/`, each `sdk_cpp/CMakeLists.txt`, `.github/`).
 
 - Additions only → **minor**.

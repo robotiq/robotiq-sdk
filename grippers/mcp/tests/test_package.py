@@ -62,6 +62,10 @@ def test_the_readme_states_the_values_the_code_uses():
     assert all(name in readme for name in (*TESTED_MODELS, MODEL_VARIABLE, PORT_VARIABLE, SIMULATED_VARIABLE))
 
 
+def test_the_readme_says_to_keep_the_activation_and_the_recovery_on_ask_each_time():
+    assert "`gripper_activate` and `gripper_recover` on ask-each-time" in readme_text()
+
+
 def test_the_documented_simulation_command_selects_the_simulation():
     command = next(
         line for line in README_PATH.read_text().splitlines() if line.startswith("claude mcp add robotiq-simulated")

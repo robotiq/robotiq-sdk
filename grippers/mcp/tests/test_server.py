@@ -24,13 +24,24 @@ from fastmcp.exceptions import ToolError
 from pydantic import TypeAdapter, ValidationError
 
 from robotiq_mcp import __version__, server
-from robotiq_mcp.backend import BackendState
+from robotiq_mcp.backend import RECOVERY_EFFECT, BackendState
 from robotiq_mcp.defaults import DEFAULT_EFFORT, GRIPPER_NAME, REAL_BACKEND, SIMULATED_BACKEND
 from robotiq_mcp.discovery import discover_grippers
 from robotiq_mcp.errors import DiscoveryError
 from robotiq_mcp.models import GripperConfiguration, GripperMotionResult
-from robotiq_mcp.sdk_backend import SdkBackend
-from robotiq_mcp.server import INSTRUCTIONS, Finite, build_mcp, main
+from robotiq_mcp.sdk_backend import NOT_ACTIVE_MOTION, SdkBackend
+from robotiq_mcp.server import (
+    ACTIVATE_WHEN,
+    ACTIVATE_WHEN_SIMULATED,
+    ASK_FIRST,
+    INSTRUCTIONS,
+    OBJECT_STAYS_IN_THE_JAWS,
+    RECOVER_WHEN,
+    SIMULATED_NOTE,
+    Finite,
+    build_mcp,
+    main,
+)
 from robotiq_mcp.service import GripperService
 
 EXPECTED_TOOLS = {
@@ -63,7 +74,7 @@ def mcp(gripper):
 
 @pytest.fixture
 def tools(mcp):
-    return {tool.name: tool for tool in asyncio.run(mcp.list_tools())}
+    return tools_of(mcp)
 
 
 @pytest.fixture
@@ -125,7 +136,7 @@ WHEN_TO_CALL = ("Use it when", "Call it before", "Call this before", "call it on
 
 def test_every_tool_description_says_when_to_call_the_tool(tools):
     for name, tool in tools.items():
-        text = " ".join(tool.description.split())
+        text = words(tool.description)
         assert any(phrase in text for phrase in WHEN_TO_CALL), name
 
 
@@ -323,7 +334,7 @@ def test_the_instructions_say_what_a_stop_means_and_that_a_thin_part_goes_unseen
 
 def test_the_reads_say_they_move_nothing(tools):
     for name in ("gripper_get_state", "gripper_get_health"):
-        assert "moves nothing" in " ".join(tools[name].description.split()), name
+        assert "moves nothing" in words(tools[name].description), name
 
 
 def test_the_instructions_tell_the_caller_to_keep_hands_clear():
@@ -369,25 +380,28 @@ def test_the_instructions_tell_the_caller_to_ask_when_a_named_gripper_is_not_lis
     assert "ask which one they mean" in INSTRUCTIONS
 
 
-def test_the_instructions_tell_the_caller_to_ask_before_activating_a_gripper():
+def test_the_instructions_leave_the_activation_and_the_recovery_to_the_user_who_asks_for_them():
     assert "active=false in gripper_get_health" in INSTRUCTIONS
-    assert "gripper_activate" in INSTRUCTIONS
-    assert "sweeps the fingers through their full range" in INSTRUCTIONS
-    assert "ask before calling it" in INSTRUCTIONS
+    assert ASK_FIRST in INSTRUCTIONS
+    assert "power-cycle" not in INSTRUCTIONS
 
 
-def simulated_instructions():
+def instructions_of(simulated=False):
     async def run():
-        async with Client(build_mcp(service_of(MockGripperBackend()), simulated=True)) as client:
+        async with Client(build_mcp(service_of(MockGripperBackend()), simulated)) as client:
             return client.instructions
 
     return asyncio.run(run())
 
 
+def simulated_instructions():
+    return instructions_of(simulated=True)
+
+
 def test_only_a_simulated_server_tells_the_caller_that_nothing_real_moves():
     simulated = simulated_instructions()
 
-    assert simulated.startswith(INSTRUCTIONS)
+    assert simulated == INSTRUCTIONS + SIMULATED_NOTE
     assert f'backend="{SIMULATED_BACKEND}"' in simulated
     assert "simulated" not in INSTRUCTIONS
 
@@ -397,12 +411,25 @@ def test_the_instructions_of_both_servers_fit_the_limit_of_older_clients():
     assert len(simulated_instructions()) <= 2048
 
 
+def descriptions_of(simulated=False):
+    mcp = build_mcp(service_of(MockGripperBackend()), simulated)
+    return {name: words(tool.description) for name, tool in tools_of(mcp).items()}
+
+
+def words(text):
+    return " ".join(text.split())
+
+
+def tools_of(mcp):
+    return {tool.name: tool for tool in asyncio.run(mcp.list_tools())}
+
+
 def test_a_simulated_server_has_a_name_of_its_own():
     assert mcp_of(MockGripperBackend()).name != build_mcp(service_of(MockGripperBackend()), simulated=True).name
 
 
 def test_the_listing_says_what_each_backend_means(tools):
-    description = " ".join(tools["gripper_list_grippers"].description.split())
+    description = words(tools["gripper_list_grippers"].description)
 
     assert f'"{REAL_BACKEND}"' in description
     assert f'"{SIMULATED_BACKEND}"' in description
@@ -528,7 +555,7 @@ def test_the_tools_over_the_sdk_backend_on_the_simulated_gripper():
     closed = call(mcp, "gripper_close", gripper_name=GRIPPER_NAME)
     refusal = call(mcp, "gripper_recover", gripper_name=GRIPPER_NAME)
 
-    assert refused_move.outcome == "refused" and "gripper_activate" in refused_move.detail
+    assert refused_move.outcome == "refused" and NOT_ACTIVE_MOTION in refused_move.detail
     assert activated.outcome == "activated"
     assert (moved.outcome, moved.achieved_opening_mm) == ("reached", pytest.approx(40.0, abs=1.0))
     assert (closed.outcome, closed.object_detected) == ("reached", False)
@@ -540,8 +567,10 @@ def test_the_instructions_say_what_a_refusal_and_an_incomplete_motion_mean():
     assert "after incomplete they can still move" in INSTRUCTIONS
 
 
-def test_the_recovery_is_only_for_a_user_who_asked_or_agreed(tools):
-    assert "asked for the recovery or agreed" in tools["gripper_recover"].description
+def test_no_text_for_the_model_asks_for_an_agreement(tools):
+    texts = [INSTRUCTIONS, tools["gripper_recover"].description, tools["gripper_activate"].description]
+
+    assert not [text for text in texts if "agree" in text]
 
 
 @pytest.mark.parametrize(
@@ -557,13 +586,7 @@ def test_a_tool_called_without_effort_or_speed_sends_the_defaults(tool, argument
 
 
 def test_the_server_sends_its_instructions_to_the_client():
-    mcp = mcp_of(MockGripperBackend())
-
-    async def run():
-        async with Client(mcp) as client:
-            return client.instructions
-
-    assert asyncio.run(run()) == INSTRUCTIONS
+    assert instructions_of() == INSTRUCTIONS
 
 
 def test_every_argument_of_every_tool_is_described(tools):
@@ -659,13 +682,21 @@ def test_every_tool_name_the_texts_mention_is_a_tool_of_the_server(tools):
 
 
 def test_the_state_description_says_the_opening_is_null_until_the_gripper_is_activated(tools):
-    assert "not activated" in " ".join(tools["gripper_get_state"].description.split())
+    assert "not activated" in words(tools["gripper_get_state"].description)
 
 
 def test_the_recovery_description_names_the_three_ways_it_ends_incomplete(tools):
-    description = " ".join(tools["gripper_recover"].description.split())
+    description = words(tools["gripper_recover"].description)
 
     assert "link dropped before the fault could be read" in description
+
+
+def test_the_recovery_description_says_what_the_user_is_told_before_it_and_about_an_object_left_in_the_jaws(tools):
+    description = words(tools["gripper_recover"].description)
+
+    assert RECOVERY_EFFECT in description
+    assert RECOVER_WHEN in description
+    assert OBJECT_STAYS_IN_THE_JAWS in description
 
 
 def test_the_result_says_that_a_refused_motion_still_carries_a_target_nothing_was_sent_for():
@@ -689,7 +720,7 @@ def test_the_configure_tool_is_neither_read_only_nor_destructive_and_can_be_repe
 
 
 def test_the_configure_tool_says_never_to_guess_and_that_it_sends_nothing_to_the_gripper(tools):
-    description = " ".join(tools["gripper_configure"].description.split())
+    description = words(tools["gripper_configure"].description)
 
     assert "never guess" in description
     assert "sends nothing to the gripper" in description
@@ -752,8 +783,19 @@ def test_activating_a_gripper_is_what_lets_the_next_motion_through():
 
 
 def test_the_activation_description_says_what_the_sweep_does_and_when_it_is_refused(tools):
-    description = " ".join(tools["gripper_activate"].description.split())
+    description = words(tools["gripper_activate"].description)
     assert "full range" in description
-    assert "empty and clear" in description
-    assert "gripper_recover" in description
+    assert ACTIVATE_WHEN in description
+    assert "gripper_recover" not in description
     assert "do not call it again" in description
+
+
+def test_the_health_schema_does_not_send_the_caller_to_the_recovery_tool(tools):
+    assert "gripper_recover" not in json.dumps(tools["gripper_get_health"].output_schema)
+
+
+def test_a_simulated_server_describes_the_activation_as_a_call_for_when_a_motion_is_refused():
+    description = descriptions_of(simulated=True)["gripper_activate"]
+
+    assert ACTIVATE_WHEN_SIMULATED in description
+    assert ACTIVATE_WHEN not in description
