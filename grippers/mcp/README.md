@@ -2,17 +2,21 @@
 
 MCP server that lets Claude open, close, move, read and recover a Robotiq 2F
 gripper over a serial port (RS-485), usually through a USB adapter. It speaks MCP over
-stdio and drives it through the
-`robotiq-grippers` Python bindings of the SDK (`grippers/sdk_python`).
+stdio and drives it through
+compiled Python bindings of the SDK, which the package carries as a private module
+(`grippers/mcp/bindings`).
 
 No gripper at hand? See [Try it without a gripper](#try-it-without-a-gripper).
 
 ## Requirements
 
-- Linux. The bindings are built and tested on Linux only so far.
+- Linux, macOS or Windows. CI builds the package and starts the server with a simulated gripper on all
+  three (macOS on release tags and once a week, not on pull requests). A real gripper has been tried on
+  Linux only: finding the port, the `COM` names, the busy and permission messages and the FTDI lookup
+  are untried on macOS and Windows.
 - Python 3.12 or later.
-- Until `robotiq-grippers` is published: `uv`, a C++ toolchain and CMake 3.26 or later,
-  to build it from `grippers/sdk_python`.
+- Until the first release is published: `uv`, a C++ toolchain and CMake 3.26 or later,
+  to build the package from this repository.
 
 ## Try it in Claude Code
 
@@ -22,12 +26,12 @@ From the root of the repository:
 claude mcp add robotiq -e ROBOTIQ_GRIPPER_MODEL=2f_85 -- uv run --directory grippers/mcp robotiq-mcp
 ```
 
-`robotiq-grippers` is pinned to the repository's version, the same one as this
-package. It is not published yet, so `grippers/mcp/pyproject.toml` also points `uv` at
-`grippers/sdk_python` by path (`[tool.uv.sources]`), which it builds with a C++
-toolchain. Once the package is published, the path source is dropped and the pin
-stays. The first start builds the bindings, which takes about a minute: run
-`uv sync --directory grippers/mcp` once beforehand so that the client does not wait for it.
+The first start builds the bindings, which are part of this package, with a C++
+toolchain. It takes about a minute: run `uv sync --directory grippers/mcp` once
+beforehand so that the client does not wait for it. Later starts reuse the build, and
+`uv run` rebuilds it after a change to the C++ sources, to the SDK or to `VERSION`.
+If the module file was deleted (`git clean -x` does it), `uv run` does not notice:
+run it once with `--reinstall-package robotiq-mcp`.
 
 ## Try it without a gripper
 
@@ -37,7 +41,7 @@ says nothing about how a real gripper moves, grips or releases, and it is not a 
 a test on one.
 
 From the root of the repository (the same `uv` and C++ toolchain as above are needed until
-`robotiq-grippers` is published):
+the first release is published):
 
 ```
 claude mcp add robotiq-simulated -e ROBOTIQ_GRIPPER_MODEL=2f_85 -e ROBOTIQ_GRIPPER_SIMULATED=1 -- uv run --directory grippers/mcp robotiq-mcp
@@ -69,8 +73,9 @@ What the simulation does not show: it has no travel time, so every motion ends a
 quarter of a second whatever the speed and the effort; nothing in it stands between the fingers
 or raises a fault, so `stopped_on_object` does not occur and `gripper_recover` is refused; and
 openings come back rounded the way the gripper's registers round them (asking for 40 mm
-reports about 40.07 mm). It runs on Linux and on macOS (arm64): the launch test that drives it
-through the installed command runs on Linux in CI. Windows has not been tried.
+reports about 40.07 mm). It runs on Linux, macOS and Windows: the launch test that drives it
+through the installed command runs on Linux in CI, and the wheel workflow starts the simulated
+server from the wheel on all three systems.
 
 ## Configuration
 
@@ -195,7 +200,8 @@ Contact: support@robotiq.com.
 The version is the repository's `VERSION`. What counts as the documented API: the tool
 names and their arguments, the `outcome` values, the result field names, the `backend`
 values `sdk` and `simulated`, and the environment variables. The wording of the
-descriptions and of `detail` is for the model, not for parsers.
+descriptions and of `detail` is for the model, not for parsers. The compiled bindings
+the package carries (`robotiq_mcp._core`) are private to it and not part of this API.
 
 ## License
 

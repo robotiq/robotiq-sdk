@@ -1,6 +1,7 @@
 # 1. nanobind for the Python bindings of the grippers SDK
 
-Status: accepted
+Status: accepted. Where the module lives and how it ships is decided in
+[ADR 2](0002-ship-the-bindings-inside-the-mcp-wheel.md).
 
 ## Context
 
@@ -14,9 +15,9 @@ with one `pip install` on Linux, Windows and macOS.
   `std::chrono` and `std::optional` directly, and builds against the stable
   ABI, so one `abi3` wheel per operating system and architecture serves every
   Python from 3.12.
-- **scikit-build-core** builds the wheel. `grippers/sdk_python/CMakeLists.txt`
+- **scikit-build-core** builds the wheel of the server. `grippers/mcp/CMakeLists.txt`
   adds the SDK with `add_subdirectory`, from `../sdk_cpp` in the repository and
-  from the staged copy in an sdist, and links it statically, so a wheel is one
+  from the staged copy in an sdist, and links it statically, so the module is one
   compiled file. The version is read from the repository's `VERSION` file.
 - **A small build backend stages the sources.** The project needs files outside
   its folder (the SDK, `cmake/`, `common/`, `VERSION`, the licences), and
@@ -26,7 +27,8 @@ with one `pip install` on Linux, Windows and macOS.
   matches one built from the repository. The licence texts come from their
   sources at build time (the SDK's `LICENSE`, nanomodbus's, and nanobind's and
   robin-map's from the installed nanobind), so nothing is copied into the
-  repository to drift. Editable installs are not supported.
+  repository to drift. An editable install builds the same way and leaves the
+  module in the source tree.
 - **No code generator.** One binding file per group of closely related SDK
   headers (the exceptions, and the connection settings, each share one), written
   by hand. A binding holds no logic and invents no default: the only defaults are
@@ -40,16 +42,14 @@ with one `pip install` on Linux, Windows and macOS.
   any release until its public control API is designed. The parity check scans
   those headers along with the public ones, so a change is a compile or parity
   failure in the same repository, whose version the wheel follows.
-- **The package is provisional as a whole.** It is the surface one consumer, the
+- **The module is private to the server.** It is the surface one consumer, the
   MCP server, needs, not the Python API of the SDK, and its control functions
-  are the ones the public control API will replace. The MCP server's tools are
-  the stable contract: the server is the one place that adapts when this package
-  changes, and it pins the exact wheel version, since the public headers that
-  decide the version bump leave out `Robotiq/detail/`. The wheel is not published
-  to a public index while its control functions are the `Robotiq::detail` ones,
-  because a wheel published under the repository's `VERSION` would commit the
-  project to them. A change to the signature of one of them is mirrored in the
-  bindings by hand. `speed` and `effort` are both `double`, the Python names come
+  are the ones the public control API will replace. It ships inside the server's
+  wheel as `robotiq_mcp._core` and is not published under a name of its own
+  ([ADR 2](0002-ship-the-bindings-inside-the-mcp-wheel.md)). The MCP server's tools are the stable contract: the
+  server is the one place that adapts when the module changes, and the public
+  headers that decide the version bump leave out `Robotiq/detail/`. A change to
+  the signature of one of them is mirrored in the bindings by hand. `speed` and `effort` are both `double`, the Python names come
   from `nb::arg`, and the fake gripper ignores both, so a test reads the declared
   order of `speed`, `effort` and `timeout` from `Robotiq/detail/control.hpp` and
   fails when it moves.
@@ -71,9 +71,6 @@ with one `pip install` on Linux, Windows and macOS.
   `recoverFromFault` is `recover_from_fault`), and `std::chrono` durations are
   `datetime.timedelta`. A C++ enum value called `None` is `None_` in Python, since
   `None` is a keyword there.
-- **`open` and `close` are public but not in `__all__`.** They are imported with
-  `as` so that type checkers treat them as exported, and left out of `__all__` so
-  that `from robotiq_grippers import *` does not shadow the builtin `open`.
 - **The motion functions take their options as keywords.** After the profile,
   `speed`, `effort` and `timeout` are keyword-only, so the plain numbers
   cannot be swapped by position. `speed` and `effort` are required, as in C++: a
@@ -94,8 +91,8 @@ with one `pip install` on Linux, Windows and macOS.
   a major fault, so reading a fault must never raise. The codes the manual leaves
   undefined are `Reserved1`, `Reserved2`, ... members, provisional until C++ names
   them.
-- **The stub is generated and checked.** `robotiq_grippers/_core.pyi` comes from
-  `python -m nanobind.stubgen -m robotiq_grippers._core -P` (the `-P` keeps the
+- **The stub is generated and checked.** `robotiq_mcp/_core.pyi` comes from
+  `python -m nanobind.stubgen -m robotiq_mcp._core -P` (the `-P` keeps the
   `None_` members, which the generator treats as private), and CI regenerates it
   and compares it with the committed file.
 - **A parity check keeps the bindings complete.** `tools/check_parity.py` lists
@@ -107,15 +104,14 @@ with one `pip install` on Linux, Windows and macOS.
 
 - A new public C++ function forces a decision in the same change: bind it, or
   say in `not_exposed.txt` that it stays out.
-- Every wheel holds the licence texts of the SDK and of what is linked into the
+- Every wheel of the server holds the licence texts of the SDK and of what is linked into the
   module, as the licences of nanobind, robin-map and nanomodbus require for a
   binary, and declares them as `BSD-3-Clause AND MIT`. `tools/check_wheel.py`
   checks this, the stable-ABI module and the metadata in CI.
-- `publish.yml` builds the Linux, Windows and macOS wheels; their publication is
-  a separate, later step. The public headers decide the version bump, and a
-  change to `Robotiq/detail/` or to the Python API is invisible in their diff, so
-  the release preflight also shows the diff of `robotiq_grippers/` and of
-  `Robotiq/detail/` since the last tag.
+- `publish.yml` builds the server's wheels for Linux, Windows and macOS; their
+  publication is a separate, later step. The public headers decide the version
+  bump, and a change to `Robotiq/detail/` is invisible in their diff, so the
+  release preflight also shows its diff since the last tag.
 - The process image (`getStatus`, `setCommand`, `waitForExchange`) is not
   exposed: Python gets the high-level control functions of the SDK instead.
 

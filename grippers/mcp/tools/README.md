@@ -1,24 +1,25 @@
-# sdk_python/tools
+# mcp/tools
 
-Two checks keep the Python package in step with the SDK. Both use only the
-standard library, so CI runs them with the runner's `python3`, each after its
-own tests (job `python-bindings` in `.github/workflows/grippers.yml`, which
-runs from `grippers/`). From the repository root, as in `../README.md`:
+Two checks keep the compiled bindings of the server in step with the SDK, and
+the wheel that carries them fit to ship. Both use only the standard library, so
+CI runs them with the runner's `python3`, each after its own tests (job
+`python-bindings` in `.github/workflows/grippers.yml`, which runs from
+`grippers/`). From the repository root, as in `../bindings/README.md`:
 
 ```sh
-python3 grippers/sdk_python/tools/test_check_parity.py
-python3 grippers/sdk_python/tools/check_parity.py
-python3 grippers/sdk_python/tools/test_check_wheel.py
-python3 grippers/sdk_python/tools/check_wheel.py dist/*.whl
+python3 grippers/mcp/tools/test_check_parity.py
+python3 grippers/mcp/tools/check_parity.py
+python3 grippers/mcp/tools/test_check_wheel.py
+python3 grippers/mcp/tools/check_wheel.py dist/*.whl
 ```
 
-`dist/` comes from `python -m build --outdir dist ./grippers/sdk_python`.
+`dist/` comes from `python -m build --outdir dist ./grippers/mcp`.
 Building the wheel, running pytest and regenerating the stubs are in
-`../README.md`.
+`../bindings/README.md`.
 
 ## check_parity.py
 
-Fails when a public C++ function has neither a binding in `src/*.cpp` nor an
+Fails when a public C++ function has neither a binding in `bindings/src/*.cpp` nor an
 entry in `not_exposed.txt`.
 
 **What is read.** Every header under `sdk_cpp/include/Robotiq/` except
@@ -49,7 +50,7 @@ its own name. A bound enum that no header declares fails.
 **Unreadable input fails.** A header whose braces or parentheses do not balance
 is refused by path, because the functions after the mismatch would not be read.
 A preprocessor conditional (`#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`,
-`#endif`) in a `src/*.cpp` file is refused by file name, because the check
+`#endif`) in a `bindings/src/*.cpp` file is refused by file name, because the check
 cannot tell which branch is compiled; the other preprocessor lines are skipped.
 
 **What it does not check.** Signatures: an overload that is not bound is not
@@ -59,7 +60,7 @@ of the binding, not by the C++ function it binds, so
 `defMotion(m, "open", &detail::close, ...)` pass; only an enum member is paired
 with its enumerator. Data members: only functions are required. The other
 direction: nothing says a binding has a C++ counterpart. Which files CMake
-compiles: every `src/*.cpp` is read as text.
+compiles: every `bindings/src/*.cpp` is read as text.
 
 ### not_exposed.txt
 
@@ -72,10 +73,10 @@ function) and on one that names no function (renamed or removed).
 ## check_wheel.py
 
 Fails when a wheel lacks something a published one needs: the `cp312-abi3` tag,
-a stable-ABI module (`_core.abi3.so` or `_core.pyd`), the stubs and `py.typed`,
-the licence texts of the SDK and of what is linked into the module, and the
+a stable-ABI module (`_core.abi3.so` or `_core.pyd`), the server and the stubs of
+the module, the licence texts of the SDK and of what is linked into the module, and the
 metadata the package index and the plugin directory show. A `win_amd64` wheel
-must also hold `robotiq_grippers.libs/msvcp140*.dll`: the module is built
+must also hold `robotiq_mcp.libs/msvcp140*.dll`: the module is built
 against the dynamic C++ runtime, and `delvewheel` (the repair step of
 cibuildwheel on Windows) copies the DLL into the wheel so that a PC without the
 Visual C++ Redistributable can import it. It does not check the platform tag:
@@ -87,3 +88,5 @@ and that belongs with publication.
 `test_check_parity.py` runs the tool on temporary copies of the real binding
 sources with one binding broken, so a regression of the tool shows against the
 real tree. `test_check_wheel.py` builds small wheels in a temporary directory.
+`test_editable_wheel.py` tests, on a small wheel and without compiling, the
+rewrite that `_backend/editable_wheel.py` does for an editable install.
