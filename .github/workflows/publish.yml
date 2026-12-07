@@ -69,6 +69,13 @@ jobs:
           python -m pip install build
           python -m build --sdist --outdir dist/grippers ./grippers/sdk_python
           python -m build --outdir dist/mcp ./grippers/mcp
+      - name: Check that the sdist of the server does not carry tools/
+        run: |
+          files=$(tar -tzf dist/mcp/robotiq_mcp-*.tar.gz)
+          if grep -q '^[^/]*/tools/' <<< "$files"; then
+            echo "::error::the sdist of the server carries tools/, which is not part of the package"
+            exit 1
+          fi
       - name: Choose the legs of the wheel job
         id: legs
         run: |
