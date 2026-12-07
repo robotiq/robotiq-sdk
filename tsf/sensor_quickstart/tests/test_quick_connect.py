@@ -38,7 +38,7 @@ def test_connect_reads_the_firmware_version_then_the_device_info(monkeypatch, ca
     assert "Finger 0 TSF-85  hardware revision 2.3.1" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("version", ["1.1.8", "2.0.0"])
+@pytest.mark.parametrize("version", ["1.5.0", "2.0.0"])
 def test_does_not_ask_firmware_before_2_1_0_for_the_device_info(version, capsys):
     port = FakeSerial()
     monitor = connected_monitor(version, port)

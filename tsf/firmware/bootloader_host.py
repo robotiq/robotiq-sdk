@@ -78,8 +78,9 @@ FIRMWARE_FAMILY = {
 HW_REV_HINT = ("On older units, the two digits after the dash of a finger label give the hardware revision: "
                "TSF140-21xxx is 2.1, TSF140-22xxx is 2.2, TSF85-23xxx is 2.3. Otherwise ask Robotiq support, "
                "with the hub serial number.")
+NO_FIRMWARE_IN_BIN = "no {}.x firmware in bin/: ask Robotiq support for the file"
 
-# The hub takes a while to reset after USB_COMMAND_ENTER_BOOTLOADER: 2 s to 22 s measured on hubs running 2.2.0
+# The bootloader enumerates in under a second on a port of the computer; up to more than 100 s was measured behind a USB hub
 BOOTLOADER_WAIT_TIMEOUT = 30
 
 
@@ -668,13 +669,14 @@ def rerun_hint(firmware_file, sudo=False):
 
 
 def latest_firmware_per_revision(families):
-    """Lists the latest firmware in bin/ for each hardware revision, e.g. "2.1: bin/Master_hub_1.1.8.cyacd"."""
+    """Lists the latest firmware in bin/ for each hardware revision, e.g. "2.2 and 2.3: bin/Master_hub_2.4.0.cyacd".
+
+    A family with no file in bin/ keeps its line, so the list never shows only the firmware of the other family."""
     lines = []
     for family in sorted(families):
+        revisions = " and ".join(rev for rev in sorted(FIRMWARE_FAMILY) if FIRMWARE_FAMILY[rev] == family)
         firmware_file = find_latest_firmware(family)
-        if firmware_file:
-            revisions = " and ".join(rev for rev in sorted(FIRMWARE_FAMILY) if FIRMWARE_FAMILY[rev] == family)
-            lines.append("  {}: {}".format(revisions, firmware_file))
+        lines.append("  {}: {}".format(revisions, firmware_file or NO_FIRMWARE_IN_BIN.format(family)))
     return "\n".join(lines)
 
 
@@ -748,16 +750,13 @@ def main():
             available = latest_firmware_per_revision([running_version[0]] if running_version
                                                      else set(FIRMWARE_FAMILY.values()))
             sys.stderr.write("Error: Unknown hardware revision. Nothing was flashed. If you know it, pass the firmware "
-                             "made for it with --firmware and --force{}\n{}\n".format(
-                                 ":\n" + available if available
-                                 else " (none in {} yet: ask Robotiq support for the file).".format(
-                                     os.path.abspath(BIN_DIR)),
-                                 HW_REV_HINT))
+                             "made for it with --firmware and --force:\n{}\n{}\n".format(available, HW_REV_HINT))
             sys.exit(1)
         firmware_file = find_latest_firmware(FIRMWARE_FAMILY[hw_rev])
         if not firmware_file:
-            sys.stderr.write("Error: No {}.x firmware for hardware revision {} in {}. Nothing was flashed.\n".format(
-                FIRMWARE_FAMILY[hw_rev], hw_rev, os.path.abspath(BIN_DIR)))
+            sys.stderr.write("Error: No {}.x firmware for hardware revision {} in {}. Nothing was flashed.\n"
+                             "Ask Robotiq support for the file, then pass it with --firmware.\n".format(
+                                 FIRMWARE_FAMILY[hw_rev], hw_rev, os.path.abspath(BIN_DIR)))
             sys.exit(1)
         firmware_version = firmware_version_from_path(firmware_file)
         # Hubs can run builds newer than bin/: only downgrade one when the user names the file
