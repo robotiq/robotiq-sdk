@@ -21,6 +21,7 @@ import time
 TIMEOUT_SECONDS = 300
 POLL_SECONDS = 1
 EXIT_WAIT_SECONDS = 5
+SHUTDOWN_WAIT_SECONDS = 10
 EXPECTED_TOOLS = {"gripper_list_grippers", "gripper_move_to"}
 ENVIRONMENT = {"ROBOTIQ_GRIPPER_MODEL": "2f_85", "ROBOTIQ_GRIPPER_SIMULATED": "1"}
 PROTOCOL_VERSION = "2025-06-18"
@@ -130,7 +131,7 @@ def stop(server):
     except OSError:
         pass
     try:
-        server.wait(timeout=10)
+        server.wait(timeout=SHUTDOWN_WAIT_SECONDS)
     except subprocess.TimeoutExpired:
         server.kill()
         server.wait()
