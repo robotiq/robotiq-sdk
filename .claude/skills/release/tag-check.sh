@@ -19,7 +19,7 @@ if [ "${3:-}" = --verify ]; then
   [ "$(git cat-file -t "$t")" = tag ] || fail "$t is not annotated"
   gh release view "$t" --json isDraft,isPrerelease,name -q '"release: \(.name) draft=\(.isDraft) prerelease=\(.isPrerelease)"'
   [ "$(gh release view "$t" --json isDraft -q .isDraft)" = false ] || fail "release is a draft"
-  # The tag push runs CI too (common.yml, grippers.yml, tsf.yml, mcp.yml and publish.yml, tags v*). A cancelled or failed run needs a look.
+  # The tag push runs CI too (the workflows listed under "CI on tags" in SKILL.md). A cancelled or failed run needs a look.
   echo "CI runs on the tag:"
   gh run list --branch "$t" -L 10 --json name,status,conclusion,url \
     -q '.[]|"  \(.conclusion // .status)\t\(.name)\t\(.url)"'
