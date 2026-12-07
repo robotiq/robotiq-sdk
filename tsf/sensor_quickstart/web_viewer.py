@@ -1,6 +1,10 @@
 """
 Web-based visualization server for Robotiq Tactile Sensor data.
 Serves a real-time dashboard via WebSocket + HTTP.
+
+It also runs with no tactile sensor at all (monitor=None, quick_connect.py
+--no-tsf): the page then shows only the gripper, its controls and the
+force/torque sensor if there is one.
 """
 
 import asyncio
@@ -572,7 +576,8 @@ def _fft_magnitudes(real_data):
 
 class WebViewer:
     def __init__(self, monitor, port=8080, ft_source=None, gripper=None):
-        self.monitor = monitor
+        self.monitor = monitor  # None: no tactile sensor, gripper only
+        self.tactile = monitor is not None
         self.port = port
         self.ft_source = ft_source
         self.gripper = gripper  # a GripperController, or None for no controls
@@ -601,6 +606,10 @@ class WebViewer:
         self.client_rates[websocket] = BROADCAST_HZ
         self._had_client = True
         try:
+            # What this viewer has, before any data: the page lays itself out
+            # for the gripper alone without first drawing empty pads.
+            await websocket.send(json.dumps({"type": "config",
+                                             "tactile": self.tactile}))
             async for message in websocket:
                 msg = json.loads(message)
                 if msg.get("type") == "tab_change":
@@ -646,8 +655,13 @@ class WebViewer:
 
     def tab_message(self, tab):
         """The payload for one tab: only what that view actually draws."""
-        msg = {"type": "data", "tab": tab}
-        if tab == "overview":
+        msg = {"type": "data", "tab": tab, "tactile": self.tactile}
+        if tab == "overview" and not self.tactile:
+            # The gripper alone: no pads, traces or fingertip angles to send.
+            msg["wrench"], msg["wrenchError"] = self.buffer.get_wrench_snapshot()
+            msg["ftOrigin"] = FT_ORIGIN_MM
+            msg["gripper"] = self.gripper.snapshot() if self.gripper else None
+        elif tab == "overview":
             values, max_ranges = self.buffer.get_static_snapshot()
             tip_angles, tip_valid = self.buffer.get_tip_snapshot()
             msg["static"] = values
@@ -686,7 +700,8 @@ class WebViewer:
             interval = 1.0 / max(self.client_rates.values(), default=BROADCAST_HZ)
             try:
                 now = time.monotonic()
-                if now - last_diag >= 5.0:
+                # All about the tactile streams: nothing to say without them.
+                if self.tactile and now - last_diag >= 5.0:
                     last_diag = now
                     b = self.buffer
                     with b._lock:
@@ -770,7 +785,10 @@ class WebViewer:
             # gets "connection refused" and never retries.
             if open_browser:
                 webbrowser.open(f"http://localhost:{self.port}")
-            await asyncio.gather(self.broadcast_loop(), self.fft_loop())
+            loops = [self.broadcast_loop()]
+            if self.tactile:
+                loops.append(self.fft_loop())
+            await asyncio.gather(*loops)
 
 
 # Such as /vendor/plotly-2.35.0.min.js.
@@ -807,20 +825,22 @@ class ViewerHTTPServer(ThreadingHTTPServer):
 
 def run_web_viewer(monitor, port=8080, ft_source=None, open_browser=True,
                    static_floor=None, gripper=None):
+    """Serve the viewer. monitor=None runs it without a tactile sensor."""
     viewer = WebViewer(monitor, port, ft_source, gripper)
     if static_floor is not None:
         viewer.buffer.static_floor = static_floor
 
-    # Seed buffer baseline from the calibration done in main()
-    for f in range(NUM_FINGERS):
-        viewer.buffer.baseline[f] = list(monitor.baseline[f])
+    if monitor is not None:
+        # Seed buffer baseline from the calibration done in main()
+        for f in range(NUM_FINGERS):
+            viewer.buffer.baseline[f] = list(monitor.baseline[f])
 
-    serial_thread = threading.Thread(
-        target=monitor.read_serial_data,
-        args=(viewer.serial_callback,),
-        daemon=True
-    )
-    serial_thread.start()
+        serial_thread = threading.Thread(
+            target=monitor.read_serial_data,
+            args=(viewer.serial_callback,),
+            daemon=True
+        )
+        serial_thread.start()
 
     if ft_source is not None:
         def read_ft():

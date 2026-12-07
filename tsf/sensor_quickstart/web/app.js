@@ -77,13 +77,41 @@ function connect() {
     };
     ws.onmessage = (event) => {
         const msg = JSON.parse(event.data);
-        if (msg.type === 'data') handleData(msg);
+        if (msg.type === 'config') applyConfig(msg);
+        else if (msg.type === 'data') handleData(msg);
         else if (msg.type === 'fft') renderFFT(msg.fft);
     };
 }
 
 function send(msg) {
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+}
+
+// --- Gripper only (no tactile sensor) ---
+
+// The server says on connect whether it has a tactile sensor. Without one
+// (quick_connect.py --no-tsf) the page is just the gripper: the pads, the
+// traces and the Dynamic and IMU tabs have nothing to show and are hidden.
+let tactile = true;
+const PAGE_TITLE = { true: 'Robotiq Tactile Sensor Viewer', false: 'Robotiq Gripper Viewer' };
+
+function applyConfig(config) {
+    tactile = config.tactile !== false;
+    document.body.classList.toggle('no-tactile', !tactile);
+    document.title = PAGE_TITLE[tactile];
+    document.querySelector('header h1').textContent = PAGE_TITLE[tactile];
+    if (!tactile) {
+        if (activeTab !== 'overview') switchTab('overview');
+        // The pads and traces were built at load, before the server said;
+        // hidden for good now, and Plotly cannot resize a hidden plot.
+        document.querySelectorAll('#tab-overview .pad-cell .js-plotly-plot, '
+                                  + '#tab-overview .trace-cell .js-plotly-plot')
+                .forEach(el => {
+                    Plotly.purge(el);
+                    el.classList.remove('js-plotly-plot');  // out of resizeAllPlots
+                });
+    }
+    scheduleResize();
 }
 
 // --- Data Handling (just render server snapshots directly) ---
@@ -101,13 +129,20 @@ function handleData(msg) {
             renderOrientation(msg.orientationSeen);
             // A status with no wrench still means a sensor was found (zeroing,
             // gone quiet, failed); neither at all means there is none.
-            document.getElementById('ft-note').hidden = !(msg.wrench || msg.wrenchError);
+            const ftPresent = !!(msg.wrench || msg.wrenchError);
+            document.getElementById('ft-note').hidden = !ftPresent;
+            document.body.classList.toggle('ft-present', ftPresent);
             // Shown while the sensor reads, or is taking its zero; hidden when
             // there is no sensor, or it failed or went quiet.
             document.getElementById('zero-wrench').hidden =
                 !(msg.wrench || msg.wrenchError?.startsWith('zeroing'));
             if (gripper) {
-                gripper.renderGripper(msg.tipAngle, msg.tipAngleValid, msg.gripper?.position ?? null);
+                // No fingertip IMUs without the sensor: the fingertips are
+                // drawn at rest, and only the opening moves.
+                if (tactile)
+                    gripper.renderGripper(msg.tipAngle, msg.tipAngleValid, msg.gripper?.position ?? null);
+                else
+                    gripper.renderGripper([0, 0], null, msg.gripper?.position ?? null);
                 gripper.renderWrench(msg.wrench, msg.wrenchError, msg.ftOrigin);
             }
             break;

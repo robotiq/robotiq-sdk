@@ -578,3 +578,48 @@ body.gripper-ctl-on:not(.gripper-on) .gc-state { order: 3; flex-basis: 100%; }
 /* Smaller charts for dynamic FFT and IMU (4 charts visible at once) */
 #tab-dynamic .chart-container > div { height: 280px; }
 #tab-imu .chart-container > div { height: 260px; }
+
+/* Gripper only (no tactile sensor) ------------------------------------------ */
+
+/* quick_connect.py --no-tsf: nothing from the sensor to show, so the gripper
+   column is the whole page -- the 3D view on top, its controls beneath. Kept
+   last so these win over the layouts above at equal specificity. */
+body.no-tactile .col-head:not(.gripper-head),
+body.no-tactile .pad-cell,
+body.no-tactile .pad-controls,
+body.no-tactile .trace-cell,
+body.no-tactile .tactile-only,
+body.no-tactile #tip-readout-0,
+body.no-tactile #tip-readout-1,
+body.no-tactile #orientation-detected,
+body.no-tactile nav.tabs { display: none; }
+
+/* Only the force/torque readout is left: centre it under the gripper. */
+body.no-tactile #gripper-readout { justify-content: center; }
+
+/* And with no force/torque sensor either, nothing at all: the readout would
+   only say "no sensor", and the bar under it would be empty. */
+body.no-tactile:not(.ft-present) #wrench-readout,
+body.no-tactile:not(.ft-present) #orientation-bar { display: none; }
+
+body.no-tactile .overview-grid {
+    grid-template-columns: minmax(240px, 1000px);
+    grid-template-rows: auto minmax(260px, 1fr) auto;
+    justify-content: center;
+}
+
+body.no-tactile .gripper-head,
+body.no-tactile .gripper-cell,
+body.no-tactile .gripper-control { grid-column: 1; }
+
+body.no-tactile.gripper-on .gripper-cell { grid-row: 2; }
+body.no-tactile .gripper-control { grid-row: 3; }
+
+/* The 3D view off: just the sliders, at a width that suits them. */
+body.no-tactile:not(.gripper-on) .overview-grid {
+    grid-template-columns: minmax(240px, 420px);
+    grid-template-rows: auto auto;
+    align-content: start;
+}
+
+body.no-tactile:not(.gripper-on) .gripper-control { grid-row: 2; }

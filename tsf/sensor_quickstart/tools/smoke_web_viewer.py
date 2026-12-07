@@ -10,9 +10,13 @@ sensor, then checks what a browser needs:
 - the viewer exits with code 0 once the last client disconnects, and prints
   no traceback along the way.
 
+With --no-tsf it runs the gripper-only viewer instead (`--sim --no-tsf`):
+the websocket must then say there is no tactile sensor, and stream the
+simulated gripper's status with no pad data.
+
 Exits 0 when all of that holds, 1 otherwise. Run from anywhere:
 
-    python3 tools/smoke_web_viewer.py
+    python3 tools/smoke_web_viewer.py [--no-tsf]
 """
 
 import json
@@ -165,7 +169,34 @@ def check_frames(ws_url):
     raise AssertionError(f"no tactile data on every finger within {FRAME_TIMEOUT_S:.0f} s")
 
 
+def check_gripper_frames(ws_url):
+    """Gripper only: no tactile sensor announced, gripper status streamed."""
+    deadline = time.monotonic() + FRAME_TIMEOUT_S
+    config = None
+    with open_websocket(ws_url, deadline) as ws:
+        while time.monotonic() < deadline:
+            try:
+                msg = json.loads(ws.recv(timeout=max(0.1, deadline - time.monotonic())))
+            except TimeoutError:
+                break
+            if msg.get("type") == "config":
+                config = msg
+                if msg.get("tactile") is not False:
+                    raise AssertionError(f"config says tactile={msg.get('tactile')!r}")
+                continue
+            if msg.get("type") != "data":
+                continue
+            if config is None:
+                raise AssertionError("a data frame came before the config")
+            if "static" in msg or "dynamic" in msg:
+                raise AssertionError("tactile data in a gripper-only frame")
+            if msg.get("gripper"):
+                return
+    raise AssertionError(f"no gripper status within {FRAME_TIMEOUT_S:.0f} s")
+
+
 def main():
+    gripper_only = "--no-tsf" in sys.argv[1:]
     port = free_port_pair()
     base = f"http://127.0.0.1:{port}"
     # BROWSER=true: never open a browser. UTF-8: the viewer prints dashes,
@@ -177,7 +208,8 @@ def main():
     # what it printed.
     log = tempfile.TemporaryFile()
     viewer = subprocess.Popen(
-        [sys.executable, "quick_connect.py", "--sim", "--port", str(port)],
+        [sys.executable, "quick_connect.py", "--sim", "--port", str(port)]
+        + (["--no-tsf"] if gripper_only else []),
         cwd=QUICKSTART, env=env, stdout=log, stderr=subprocess.STDOUT)
 
     def output():
@@ -189,8 +221,12 @@ def main():
         files = check_assets(page, base)
         print(f"page and {len(files)} files: HTTP 200 ({', '.join(files)})")
 
-        check_frames(f"ws://127.0.0.1:{port + 1}")
-        print("websocket: tactile data on every finger")
+        if gripper_only:
+            check_gripper_frames(f"ws://127.0.0.1:{port + 1}")
+            print("websocket: no tactile sensor, gripper status streamed")
+        else:
+            check_frames(f"ws://127.0.0.1:{port + 1}")
+            print("websocket: tactile data on every finger")
 
         viewer.wait(timeout=EXIT_TIMEOUT_S)
         if viewer.returncode != 0:

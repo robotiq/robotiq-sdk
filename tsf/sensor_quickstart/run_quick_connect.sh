@@ -36,9 +36,42 @@ done
 # nothing -- which it always would. Scanned out of all the arguments rather
 # than just $1 so it works wherever it is written on the line.
 SIM=0
+# --no-tsf drives the gripper alone: the sensor's udev rules and device scan
+# are skipped, and only access to the serial ports is checked.
+NO_TSF=0
+# --web: with no sensor the viewer runs with the gripper alone, so a missing
+# sensor is no reason to stop and ask.
+WEB=0
 for arg in "$@"; do
     if [ "$arg" = "--sim" ]; then SIM=1; fi
+    if [ "$arg" = "--no-tsf" ]; then NO_TSF=1; fi
+    if [ "$arg" = "--web" ]; then WEB=1; fi
 done
+
+# The gripper's USB/RS485 adapter shows up as /dev/ttyUSB* (or ttyACM*),
+# owned by a group -- dialout on Debian and Ubuntu, uucp on Arch -- that the
+# user has to be in. Only warns: the viewer then says it found no gripper.
+check_serial_access() {
+    local dev found=0
+    shopt -s nullglob
+    for dev in /dev/ttyUSB* /dev/ttyACM*; do
+        found=1
+        if [ -r "$dev" ] && [ -w "$dev" ]; then
+            echo -e "${GREEN}✓ ${dev} is accessible${NC}"
+        else
+            local group
+            group="$(stat -c %G "$dev")"
+            echo -e "${YELLOW}Warning: no access to ${dev} (group ${group}).${NC}"
+            echo "  Fix it once with:  sudo usermod -aG ${group} \$USER"
+            echo "  then log out and back in."
+        fi
+    done
+    shopt -u nullglob
+    if [ "$found" = "0" ]; then
+        echo -e "${YELLOW}Warning: no USB serial adapter found (/dev/ttyUSB*, /dev/ttyACM*).${NC}"
+        echo "  Check that the gripper's USB/RS485 adapter is plugged in."
+    fi
+}
 
 # Colors for output
 GREEN='\033[0;32m'
@@ -255,6 +288,10 @@ install_requirements
 if [ "$SIM" = "1" ]; then
 echo ""
 echo "Simulation mode: skipping sensor permissions and device detection."
+elif [ "$NO_TSF" = "1" ]; then
+echo ""
+echo "Gripper only: skipping the tactile sensor setup."
+check_serial_access
 else
 
 echo ""
@@ -277,7 +314,11 @@ echo ""
 echo "[3/3] Finding sensor devices..."
 sensor_devices=($(find_sensor_devices))
 
-if ((${#sensor_devices[@]} == 0)); then
+if ((${#sensor_devices[@]} == 0)) && [ "$WEB" = "1" ]; then
+    echo ""
+    echo -e "${YELLOW}No tactile sensor detected: the viewer will run with the gripper only.${NC}"
+    check_serial_access
+elif ((${#sensor_devices[@]} == 0)); then
     echo ""
     echo -e "${YELLOW}=========================================="
     echo "Warning: No sensor devices detected"
