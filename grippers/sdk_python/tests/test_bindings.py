@@ -9,7 +9,14 @@ import pytest
 import robotiq_grippers as rg
 from robotiq_grippers import _core
 
-DEVICE_PROFILES = pathlib.Path(__file__).parents[2] / "sdk_cpp" / "data" / "device_profiles.json"
+
+def device_profiles():
+    here = pathlib.Path(__file__).resolve()
+    for root in (here.parents[2] / "sdk_cpp", here.parents[1] / "grippers" / "sdk_cpp"):
+        data = root / "data" / "device_profiles.json"
+        if data.is_file():
+            return data
+    raise FileNotFoundError("device_profiles.json is not in the repository nor in the sdist next to these tests")
 
 
 def test_a_fake_gripper_needs_no_argument_and_comes_up_operational():
@@ -52,7 +59,7 @@ def test_profile_named_returns_none_for_an_unknown_name():
 
 
 def test_profile_names_lists_the_shipped_profiles_in_the_order_of_the_data_file():
-    shipped = [entry["name"] for entry in json.loads(DEVICE_PROFILES.read_text())["profiles"]]
+    shipped = [entry["name"] for entry in json.loads(device_profiles().read_text())["profiles"]]
 
     assert rg.profile_names() == shipped
 

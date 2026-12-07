@@ -84,6 +84,26 @@ class Tag(unittest.TestCase):
             self.assertEqual(1, len(cw.tag_problems(name)), name)
 
 
+class Runtime(unittest.TestCase):
+    WINDOWS = "robotiq_grippers-3.2.0-cp312-abi3-win_amd64.whl"
+    VENDORED = "robotiq_grippers.libs/msvcp140-0123abcd.dll"
+
+    def test_a_windows_wheel_that_carries_the_cpp_runtime_passes(self):
+        self.assertEqual([], cw.runtime_problems(self.WINDOWS, [*GOOD, self.VENDORED]))
+
+    def test_a_windows_wheel_without_the_cpp_runtime_is_refused(self):
+        found = cw.runtime_problems(self.WINDOWS, GOOD)
+        self.assertEqual(1, len(found))
+        self.assertIn("msvcp140", found[0])
+
+    def test_the_runtime_of_another_package_does_not_count(self):
+        self.assertEqual(1, len(cw.runtime_problems(self.WINDOWS, [*GOOD, "other.libs/msvcp140-0123abcd.dll"])))
+
+    def test_the_other_platforms_need_no_cpp_runtime(self):
+        for platform in ("manylinux_2_28_x86_64", "macosx_11_0_arm64", "macosx_11_0_x86_64"):
+            self.assertEqual([], cw.runtime_problems(f"robotiq_grippers-3.2.0-cp312-abi3-{platform}.whl", GOOD))
+
+
 class Main(unittest.TestCase):
     def wheel(self, directory, names, metadata, filename="robotiq_grippers-3.2.0-cp312-abi3-linux_x86_64.whl"):
         path = pathlib.Path(directory) / filename
@@ -111,6 +131,15 @@ class Main(unittest.TestCase):
             path = self.wheel(tmp, GOOD, METADATA, "robotiq_grippers-3.2.0-cp312-cp312-linux_x86_64.whl")
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(1, cw.main([path]))
+
+    def test_a_windows_wheel_without_the_cpp_runtime_exits_one_and_names_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.wheel(tmp, GOOD, METADATA, Runtime.WINDOWS)
+            captured = io.StringIO()
+            with contextlib.redirect_stderr(captured):
+                status = cw.main([path])
+        self.assertEqual(1, status)
+        self.assertIn("msvcp140", captured.getvalue())
 
     def test_one_bad_wheel_among_several_fails_the_run(self):
         with tempfile.TemporaryDirectory() as tmp:
