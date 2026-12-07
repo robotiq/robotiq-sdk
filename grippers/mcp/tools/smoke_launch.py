@@ -6,6 +6,11 @@ starts with a simulated 2F-85, so no gripper and no serial port are needed. The 
 lists the tools, asks for the grippers and for the health of the first one, then closes the server's input. It
 reads nothing but the standard library, so it runs outside the server's environment, on Linux, macOS and Windows.
 
+It speaks the protocol by hand instead of using the client of the server's own library, for two reasons. A launcher
+that writes to stdout before the server speaks (`uvx` does while it installs) is named at once, with the line it
+wrote, where that client ends in a timeout with an empty message. And a client from another library cannot share a
+mistake with the server.
+
     python3 tools/smoke_launch.py -- uvx --find-links dist robotiq-mcp==X.Y.Z
 """
 
