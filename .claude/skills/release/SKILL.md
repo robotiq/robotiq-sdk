@@ -11,7 +11,7 @@ Helper files in this directory:
 - `preflight.sh` — read-only report: last tag, CI on main, open PRs, PRs merged since the tag, public API diff of each SDK and of `Robotiq/detail/`, build/CI input changes.
 - `bump.sh X.Y.Z` — local only: branch `release/vX.Y.Z` from `origin/main`, write `X.Y.Z` to the root `VERSION`, check the diff is that one line, commit. Pushes nothing.
 - `merge-ready.sh <pr> X.Y.Z` — read-only: names every blocker under the main ruleset; exit 0 = ready.
-- `tag-check.sh <pr> X.Y.Z [--verify]` — read-only: pre-tag checks and the exact commands to run; with `--verify`, post-publish checks (tag → merge commit, annotated, VERSION, release not a draft, CI of the tag run).
+- `tag-check.sh <pr> X.Y.Z [--verify]` — read-only: pre-tag checks and the exact commands to run; with `--verify`, post-publish checks (tag → merge commit, annotated, VERSION, release not a draft, CI of the tag run, the `publish` run finished green, `robotiq-mcp` X.Y.Z listed on PyPI). Exit 2 means the `publish` run has not finished.
 - `release-pr-body.md` — body template of the release PR.
 - `release-notes.md` — GitHub release notes template (format of v3.0.0).
 
@@ -19,13 +19,13 @@ The scripts never push, tag or publish; they print the commands, and the confirm
 
 ## Safety rules (always)
 
-1. **Never push a tag or publish a GitHub release without an explicit OK from the user in this conversation**, given after you showed the exact commands and the notes. An OK for the release PR is not an OK for the tag.
+1. **Never push a tag or publish a GitHub release without an explicit OK from the user in this conversation**, given after you showed the exact commands and the notes. An OK for the release PR is not an OK for the tag. The tag starts the upload of `robotiq-mcp` to PyPI, where a file can never be replaced or deleted for reuse: say so when you ask.
 2. **Never use `--admin`, never bypass or edit branch rules/rulesets**, never disable a check, never dismiss a review or resolve a thread on someone's behalf to get unblocked.
 3. **Never force-push `main`.** The only force-push allowed is `--force-with-lease` on the `release/vX.Y.Z` branch (or a downstream pin branch) after a rebase.
 4. **Never merge `main` into a branch** (no "Merge branch 'main' into ..." commits, no GitHub "update branch"). Rebase: `git rebase origin/main`.
 5. If the release PR is blocked by policy (missing review, unresolved threads, failing or pending checks, out of date), **say so, name the blocker, and wait**. Do not work around it.
 6. Stop and ask when anything is unexpected (red main, odd tag, dirty tree, version already bumped, an unknown commit on the release branch). Do not improvise.
-7. Dry run: if the user says "dry run" / "test the skill", do the read-only parts (steps 1, 2, the drafts of 3, 4, 5; `merge-ready.sh` and `tag-check.sh` against past release PRs) and print the commands you *would* run. Create nothing: no branch push, no PR, no tag, no release.
+7. Dry run: if the user says "dry run" / "test the skill", do the read-only parts (steps 1, 2, the drafts of 3, 4, 5; `merge-ready.sh` and `tag-check.sh` against past release PRs) and print the commands you *would* run. `tag-check.sh --verify` fails on a release from before the first upload, at the `publish` run or at PyPI: that is expected. Create nothing: no branch push, no PR, no tag, no release.
 8. Public texts (PR, release notes, commits) name no Jira ticket; link GitHub issues.
 
 Mutating commands, and only these, need the confirmation described at each step: `git push` (branch or tag), `gh pr create`, `gh pr merge`, `gh release create`, and the downstream PRs/MRs.
@@ -37,7 +37,7 @@ Mutating commands, and only these, need the confirmation described at each step:
 - **Tags:** `vX.Y.Z`, **always annotated**, on the **merge commit of the release PR on main**: `git tag -a vX.Y.Z <merge-commit> -m "robotiq-sdk X.Y.Z"`. `v1.0.0` to `v2.1.0` are TSF-85 releases from before the rename; `grippers-v1.0.0` to `grippers-v1.3.0` are the imported Robotiq/grippers releases. Neither series is ever moved or re-created. `preflight.sh` and `tag-check.sh` match `v[0-9]*` only, so the `grippers-v*` tags never count as the last release.
 - **GitHub release:** title `robotiq-sdk X.Y.Z`, target `main`, marked latest.
 - **Merges into main** are merge commits (`Merge pull request #N from ...`). The `main` ruleset requires a PR, 1 approving review, resolved review threads and the required status checks (`grippers-ci-gate`, `tsf-ci-gate`, and `mcp-ci-gate` once a maintainer has added it to the ruleset: until then a failing mcp test does not block a merge, so read `gh pr checks <n>`); query the live rules, do not rely on this list: `gh api repos/robotiq/robotiq-sdk/rulesets` (then `/rulesets/<id>`) and `gh pr checks <n>`.
-- **CI on tags:** `.github/workflows/common.yml`, `grippers.yml`, `tsf.yml`, `mcp.yml` and `publish.yml` all run on `v*` tags. `publish.yml` builds the wheels and starts the server from them; it publishes nothing.
+- **CI on tags:** `.github/workflows/common.yml`, `grippers.yml`, `tsf.yml`, `mcp.yml` and `publish.yml` all run on `v*` tags. `publish.yml` builds the wheels and starts the server from them; on a tag it then uploads `robotiq-mcp` (the sdist and the wheels) to PyPI once a reviewer of the `pypi` environment approves, and starts the server from PyPI on Linux, Windows and macOS. A hand run with `-f upload=testpypi` does the same on TestPyPI (`testpypi` environment), with a version that TestPyPI has not seen: `gh workflow run publish.yml --ref <branch> -f upload=testpypi -f version=X.Y.Z`.
 - **Downstream pins** (step 5):
   - `robotiq/robotiq-ros`: `grippers/robotiq_grippers_sdk_vendor/sdk_version` and `robotiq_tactile_sdk_vendor/sdk_version`, one line each holding the same robotiq-sdk tag. Its CONTRIBUTING says a release pins a tagged SDK release, and a maintainer moves the pin.
   - Other consumers pin a tag on their own side and say in their own repositories how to re-pin. Ask the user which of them this release concerns.
@@ -97,7 +97,11 @@ Draft the notes from `release-notes.md`: a section per product that changed (TSF
 
 Show the user the tag, the commit it points to, the printed commands and the notes. **Ask for an explicit OK to push the tag and publish.** Only after it, run the printed commands (`git tag -a`, `git push origin vX.Y.Z`, `gh release create --verify-tag --latest`). Never `git push --tags`; never move or delete an existing tag.
 
-Verify: `.claude/skills/release/tag-check.sh <pr> X.Y.Z --verify` (tag → merge commit, annotated, `VERSION` == tag, release not a draft) and `gh release view vX.Y.Z`. It also lists the CI runs of the tag push: re-run a cancelled job (`gh run rerun`), and report a real failure to the user. On any failed check stop and report; do not delete/retag without a new explicit OK.
+The tag push starts the `publish` run. It stops at the job `upload to pypi` until a reviewer of the `pypi` environment approves; you cannot approve, so tell the user that the run waits for them (`gh run list --workflow publish.yml --branch vX.Y.Z`) and wait. Do not re-run the upload job: a file already on PyPI is never replaced, so a re-run stops at the first file that exists.
+
+Verify: `.claude/skills/release/tag-check.sh <pr> X.Y.Z --verify` (tag → merge commit, annotated, `VERSION` == tag, release not a draft, the `publish` run green, the sdist and a wheel for each platform of `robotiq-mcp` X.Y.Z on PyPI) and `gh release view vX.Y.Z`. It exits 2 while the `publish` run is waiting for the approval or still running: run it again when the run has ended. It also lists the CI runs of the tag push: re-run a cancelled job other than the upload (`gh run rerun`), and report a real failure to the user. On any failed check stop and report; do not delete/retag without a new explicit OK.
+
+If the `upload to pypi` job failed, or `--verify` fails on PyPI after a green run, stop and report which files PyPI holds (`https://pypi.org/pypi/robotiq-mcp/X.Y.Z/json`). Whether to finish by hand from the artifacts of the run or to release a new patch version is the user's call. If only a `verify` job failed, the upload is done and stays: report it, and a new patch version is the fix.
 
 ## Step 5 — Downstream (optional)
 
@@ -105,6 +109,7 @@ Many releases do not affect a given consumer; a re-pin costs a PR, a CI run and 
 
 - **robotiq-ros** (both SDKs): `gh pr list -R robotiq/robotiq-ros --state open --json number,title,headRefName,body`, and look for mentions of the SDK, `sdk_version`, "waiting on"/"depends on the SDK", an SDK commit pin, or a symbol added in this release. Re-pin only when a ROS PR waits on the release or a change affects behaviour the ROS driver or the tactile node relies on. To re-pin: from the latest `origin/main` of robotiq-ros (its own clone/worktree), set **both** `sdk_version` files to `vX.Y.Z` (one line each; a release pins a tag, never a branch or SHA), following its CONTRIBUTING. Reuse an existing re-pin PR if there is one; rebase on latest main (`--force-with-lease`; never merge main in). **Confirm with the user** before pushing or opening the PR, then check `gh pr checks <n> -R robotiq/robotiq-ros` and report failures. Do not merge anything in robotiq-ros.
 - **Other consumers**: ask the user whether any needs this release. Re-pin only when one needs a change in it, following that repository's own re-pin notes, and **confirm with the user** before pushing or opening anything there.
+- **The plugin** that starts the server with `uvx robotiq-mcp==X.Y.Z` pins that version in its own repository. Re-pin it only once `tag-check.sh --verify` exits 0, that is once the version is on PyPI and the `verify` jobs are green; a pin that names a version PyPI does not hold breaks every user of the plugin. **Confirm with the user** before pushing or opening anything there.
 
 Not re-pinned → report "<consumer>: not re-pinned, not affected" and leave it out of the report's Links and Left to do.
 

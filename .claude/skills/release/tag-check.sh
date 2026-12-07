@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Read-only checks around the tag of release PR <n>.
 # Usage: tag-check.sh <pr> X.Y.Z            before tagging: checks, then prints the commands
-#        tag-check.sh <pr> X.Y.Z --verify   after publishing: tag, release, VERSION and tag CI
+#        tag-check.sh <pr> X.Y.Z --verify   after publishing: tag, release, VERSION, tag CI, the publish run and PyPI
+#   --verify exits 2 while the publish run is waiting for the approval of the pypi environment or still running.
+#   PYPI_URL (default https://pypi.org) names the index whose JSON API lists the files of the version.
 set -euo pipefail
 n=${1:?usage: tag-check.sh <pr> X.Y.Z [--verify]}; v=${2:?}; t=v$v
 cd "$(git rev-parse --show-toplevel)"
@@ -25,7 +27,30 @@ if [ "${3:-}" = --verify ]; then
     -q '.[]|"  \(.conclusion // .status)\t\(.name)\t\(.url)"'
   gh run list --branch "$t" -L 10 --json conclusion,status -q '[.[]|select(.status!="completed" or .conclusion!="success")]|length' \
     | grep -qx 0 || echo "WARNING: tag CI is not all green: re-run a cancelled job (gh run rerun), report a real failure to the user"
-  echo "OK: $t -> $M, annotated, VERSION $v, release published"; exit 0
+  publish=$(gh run list --workflow publish.yml --branch "$t" --event push -L 1 --json status,conclusion,url \
+    -q '.[0]|select(.)|"\(.status)|\(.conclusion)|\(.url)"')
+  [ -n "$publish" ] || fail "no run of publish.yml on $t"
+  IFS='|' read -r status conclusion url <<< "$publish"
+  echo "publish run: $status $conclusion $url"
+  if [ "$status" != completed ]; then
+    echo "PENDING: the publish run has not finished (a reviewer of the pypi environment must approve the upload); run this again when it has" >&2; exit 2
+  fi
+  [ "$conclusion" = success ] || fail "the publish run did not succeed: $url"
+  files=$(curl -fsS "${PYPI_URL:-https://pypi.org}/pypi/robotiq-mcp/$v/json" | jq -r '.urls[].filename') || fail "robotiq-mcp $v is not on PyPI"
+  grep -qx "robotiq_mcp-$v.tar.gz" <<< "$files" || fail "PyPI holds no sdist of robotiq-mcp $v"
+  platform_list=$(git show "$t:.github/workflows/publish.yml" | sed -n "/<<'JSON'/,/^ *JSON\$/p" | sed '1d;$d' | jq -r 'map(.wheel_platforms) | join(" ")')
+  [ -n "$platform_list" ] || fail "publish.yml at $t names no wheel platforms"
+  read -ra platforms <<< "$platform_list"
+  for platform in "${platforms[@]}"; do
+    found=0
+    while read -r file; do
+      case $file in *-abi3-$platform*.whl) found=1 ;; esac
+    done <<< "$files"
+    [ "$found" = 1 ] || fail "PyPI holds no wheel for $platform of robotiq-mcp $v"
+  done
+  echo "PyPI holds robotiq-mcp $v:"
+  while read -r file; do echo "  $file"; done <<< "$files"
+  echo "OK: $t -> $M, annotated, VERSION $v, release published, robotiq-mcp $v on PyPI"; exit 0
 fi
 
 git rev-parse -q --verify "refs/tags/$t" >/dev/null && fail "tag $t already exists"
