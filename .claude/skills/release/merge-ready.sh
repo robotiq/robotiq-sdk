@@ -25,9 +25,8 @@ failing=$(gh api "repos/robotiq/robotiq-sdk/commits/$head/check-runs" --paginate
 git fetch --quiet origin "$head"
 [ "$(git rev-list --count "$head..origin/main")" = 0 ] || no "branch is behind origin/main: git rebase origin/main && git push --force-with-lease"
 [ "$(git rev-list --count "origin/main..$head")" = 1 ] || no "branch has $(git rev-list --count "origin/main..$head") commits, expected 1"
-[ "$(git diff --numstat origin/main "$head")" = "$(printf '1\t1\tVERSION\n1\t1\tgrippers/mcp/pyproject.toml')" ] || no "diff is not exactly the VERSION line and the robotiq-grippers pin of grippers/mcp/pyproject.toml"
+[ "$(git diff --numstat origin/main "$head")" = "$(printf '1\t1\tVERSION')" ] || no "diff is not exactly the VERSION line"
 [ "$(git show "$head:VERSION" | tr -d '\r')" = "$v" ] || no "VERSION is not $v"
-git show "$head:grippers/mcp/pyproject.toml" | grep -Fq "\"robotiq-grippers==$v\"" || no "grippers/mcp/pyproject.toml does not pin robotiq-grippers==$v"
 
 [ $block = 0 ] && echo "READY: gh pr merge $n --merge"
 exit $block

@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
 # Prepare the release commit locally: branch release/vX.Y.Z from origin/main,
-# write X.Y.Z to the root VERSION file and to the robotiq-grippers pin of
-# grippers/mcp/pyproject.toml, and commit. Pushes nothing.
+# write X.Y.Z to the root VERSION file, and commit. Pushes nothing.
 # Usage: [TRAILER="Co-Authored-By: ..."] bump.sh X.Y.Z
 set -euo pipefail
 v=${1:?usage: bump.sh X.Y.Z}
 [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not X.Y.Z: $v" >&2; exit 1; }
 cd "$(git rev-parse --show-toplevel)"
 F=VERSION
-PIN_FILE=grippers/mcp/pyproject.toml
 [ -z "$(git status --porcelain)" ] || { echo "working tree not clean: use a fresh worktree" >&2; exit 1; }
 git fetch --quiet origin
 cur=$(git show origin/main:$F | tr -d '\r' | sed -n '/^[0-9]*\.[0-9]*\.[0-9]*$/p')
@@ -27,8 +25,7 @@ trap undo EXIT
 git switch -q -c "release/v$v" --no-track origin/main
 made=1
 printf '%s\n' "$v" > $F
-sed -i.bak -E "s/\"robotiq-grippers==[0-9]+\.[0-9]+\.[0-9]+\"/\"robotiq-grippers==$v\"/" $PIN_FILE && rm -f $PIN_FILE.bak
-[ "$(git diff --numstat)" = "$(printf '1\t1\t%s\n1\t1\t%s' $F $PIN_FILE)" ] || { echo "unexpected diff:" >&2; git diff --stat >&2; exit 1; }
+[ "$(git diff --numstat)" = "$(printf '1\t1\t%s' $F)" ] || { echo "unexpected diff:" >&2; git diff --stat >&2; exit 1; }
 if [ -n "${TRAILER:-}" ]; then git commit -q -am "chore(release): $v" -m "$TRAILER"
 else git commit -q -am "chore(release): $v"; fi
 made=0

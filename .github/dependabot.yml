@@ -1,24 +1,11 @@
 version: 2
 updates:
-  # The robotiq-grippers pin moves with VERSION in the release commit, never on its own: it names a version
-  # of this repository that may not be published yet.
   - package-ecosystem: pip
     directory: /grippers/mcp
     schedule:
       interval: monthly
     commit-message:
       prefix: build(mcp)
-    groups:
-      pip:
-        patterns: ['*']
-    ignore:
-      - dependency-name: robotiq-grippers
-  - package-ecosystem: pip
-    directory: /grippers/sdk_python
-    schedule:
-      interval: monthly
-    commit-message:
-      prefix: build(python)
     groups:
       pip:
         patterns: ['*']
