@@ -199,7 +199,7 @@ def test_the_script_fails_unless_the_one_gripper_is_simulated(grippers):
 @pytest.mark.parametrize(
     "answer",
     [
-        {"result": {"isError": True, "content": []}},
+        {"result": {"isError": True, "content": [], **HEALTH}},
         {"result": {"structuredContent": {"reachable": False}}},
         {"result": {}},
     ],
@@ -275,9 +275,10 @@ def test_the_script_kills_a_command_that_ignores_the_closing_of_its_input():
         stdin = types.SimpleNamespace(close=lambda: None)
 
         def wait(self, timeout=None):
-            if not self.killed:
-                raise subprocess.TimeoutExpired("command", timeout)
-            return -9
+            if self.killed:
+                return -9
+            assert timeout is not None, "waited without a bound for a command that does not exit"
+            raise subprocess.TimeoutExpired("command", timeout)
 
         def kill(self):
             self.killed = True
