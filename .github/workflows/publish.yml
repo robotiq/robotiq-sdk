@@ -32,7 +32,7 @@ permissions:
 
 # A new push to a pull request replaces the run it started before; a tag, the weekly run and a hand run are never cancelled.
 concurrency:
-  group: publish-${{ github.event_name }}-${{ github.ref }}
+  group: publish-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
