@@ -80,9 +80,9 @@ metadata the package index and the plugin directory show. A `win_amd64` wheel
 must also hold `robotiq_mcp.libs/msvcp140*.dll`: the module is built
 against the dynamic C++ runtime, and `delvewheel` (the repair step of
 cibuildwheel on Windows) copies the DLL into the wheel so that a PC without the
-Visual C++ Redistributable can import it. It does not check the platform tag:
-a plain Linux build is tagged `linux_x86_64`, which a package index rejects,
-and that belongs with publication.
+Visual C++ Redistributable can import it. Alone it does not check the platform
+tag: a plain Linux build is tagged `linux_x86_64`, which a package index
+rejects, and `--platforms` below is what names the tags to expect.
 
 `--platforms "TAG TAG"` checks the set of wheels that a build of
 `.github/workflows/publish.yml` must have made: one wheel for each platform tag
