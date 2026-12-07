@@ -141,7 +141,20 @@ def test_unknown_revision_says_when_bin_has_no_firmware_of_the_running_family(hu
     code, err = run()
 
     assert code == 1
-    assert "--firmware and --force (none in {} yet: ask Robotiq support for the file).".format(bin_without_2_x) in err
+    assert "  2.2 and 2.3: no 2.x firmware in bin/: ask Robotiq support for the file" in err
+    assert "1.5.0" not in err
+    assert_nothing_flashed(hub)
+
+
+def test_hub_in_bootloader_lists_the_family_the_shipped_bin_has_no_firmware_for(monkeypatch, hub, run):
+    monkeypatch.setattr(bh, "BIN_DIR", str(SHIPPED_BIN_DIR))
+    in_bootloader(hub)
+
+    code, err = run()
+
+    assert code == 1
+    assert "  2.1: no 1.x firmware in bin/: ask Robotiq support for the file" in err
+    assert "  2.2 and 2.3: " + str(SHIPPED_BIN_DIR) in err
     assert_nothing_flashed(hub)
 
 
