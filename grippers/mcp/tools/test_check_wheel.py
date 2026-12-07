@@ -7,6 +7,7 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -29,14 +30,24 @@ GOOD = [
 ]
 SDK_LICENCE = "BSD 3-Clause License\n\nCopyright (c) 2026, ROBOTIQ\nCopyright (c) 2023, PickNik, Inc.\n"
 METADATA = (
-    "License-Expression: BSD-3-Clause AND MIT\nProject-URL: Homepage, x\nProject-URL: Issues, y\n"
+    "Version: 3.2.0\nLicense-Expression: BSD-3-Clause AND MIT\nProject-URL: Homepage, x\nProject-URL: Issues, y\n"
     "Author-Email: Robotiq <a@b>\n"
 )
 PY = cw.python_tag()
 
 
-def wheel_name(platform="linux_x86_64", python=PY, abi="abi3"):
-    return f"robotiq_mcp-3.2.0-{python}-{abi}-{platform}.whl"
+def wheel_name(platform="linux_x86_64", python=PY, abi="abi3", version="3.2.0"):
+    return f"robotiq_mcp-{version}-{python}-{abi}-{platform}.whl"
+
+
+def write_sdist(directory, version="3.2.0", pkg_info=None):
+    path = pathlib.Path(directory) / f"robotiq_mcp-{version}.tar.gz"
+    data = (pkg_info or f"Metadata-Version: 2.4\nName: robotiq-mcp\nVersion: {version}\n").encode()
+    with tarfile.open(path, "w:gz") as archive:
+        member = tarfile.TarInfo(f"robotiq_mcp-{version}/PKG-INFO")
+        member.size = len(data)
+        archive.addfile(member, io.BytesIO(data))
+    return str(path)
 
 
 def write_wheel(directory, names, metadata, filename=wheel_name(), sdk_licence=SDK_LICENCE):
@@ -217,6 +228,76 @@ class WheelSet(unittest.TestCase):
         self.assertIn(f"{PY}-abi3", found[0])
 
 
+class ReleaseSet(unittest.TestCase):
+    SDIST = "robotiq_mcp-3.2.0.tar.gz"
+    WHEELS = [wheel_name("manylinux_2_28_x86_64"), wheel_name("win_amd64")]
+
+    def test_the_sdist_and_the_wheels_of_the_version_pass(self):
+        self.assertEqual([], cw.release_problems([self.SDIST, *self.WHEELS], "3.2.0"))
+
+    def test_a_missing_sdist_is_named(self):
+        found = cw.release_problems(self.WHEELS, "3.2.0")
+        self.assertEqual(1, len(found))
+        self.assertIn(self.SDIST, found[0])
+
+    def test_a_second_copy_of_the_sdist_is_refused(self):
+        found = cw.release_problems([self.SDIST, self.SDIST, *self.WHEELS], "3.2.0")
+        self.assertTrue(any("2" in problem and self.SDIST in problem for problem in found), found)
+
+    def test_no_wheel_is_refused(self):
+        found = cw.release_problems([self.SDIST], "3.2.0")
+        self.assertEqual(1, len(found))
+        self.assertIn("no wheel", found[0])
+
+    def test_a_wheel_of_another_version_is_named(self):
+        other = wheel_name("macosx_11_0_arm64", version="3.1.0")
+        found = cw.release_problems([self.SDIST, *self.WHEELS, other], "3.2.0")
+        self.assertEqual(1, len(found))
+        self.assertIn(other, found[0])
+
+    def test_an_sdist_of_another_version_is_named_and_the_sdist_is_missing(self):
+        other = "robotiq_mcp-3.1.0.tar.gz"
+        found = cw.release_problems([other, *self.WHEELS], "3.2.0")
+        self.assertEqual(2, len(found))
+        self.assertTrue(any(other in problem for problem in found), found)
+        self.assertTrue(any(self.SDIST in problem for problem in found), found)
+
+    def test_a_version_that_only_starts_like_the_release_is_another_version(self):
+        other = wheel_name("macosx_11_0_arm64", version="3.2.0.post1")
+        found = cw.release_problems([self.SDIST, *self.WHEELS, other], "3.2.0")
+        self.assertTrue(any(other in problem for problem in found), found)
+
+    def test_a_file_that_is_neither_is_named(self):
+        found = cw.release_problems([self.SDIST, *self.WHEELS, "notes.txt"], "3.2.0")
+        self.assertEqual(1, len(found))
+        self.assertIn("notes.txt", found[0])
+
+    def test_the_metadata_names_the_version(self):
+        self.assertEqual([], cw.version_problems(METADATA, "3.2.0"))
+        found = cw.version_problems(METADATA.replace("Version: 3.2.0", "Version: 3.1.0"), "3.2.0")
+        self.assertEqual(1, len(found))
+        self.assertIn("3.2.0", found[0])
+
+    def test_a_metadata_without_a_version_line_is_refused(self):
+        self.assertEqual(1, len(cw.version_problems("Name: robotiq-mcp\n", "3.2.0")))
+
+    def test_the_metadata_of_an_sdist_is_its_pkg_info(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_sdist(tmp)
+            self.assertEqual([], cw.version_problems(cw.sdist_metadata(path, "3.2.0"), "3.2.0"))
+
+    def test_an_sdist_that_cannot_be_read_or_has_no_pkg_info_has_no_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            empty = pathlib.Path(tmp) / "empty.tar.gz"
+            empty.write_bytes(b"")
+            other_folder = write_sdist(tmp, version="3.1.0")
+            self.assertEqual("", cw.sdist_metadata(str(empty), "3.2.0"))
+            self.assertEqual("", cw.sdist_metadata(other_folder, "3.2.0"))
+
+    def test_a_version_line_of_another_field_does_not_count(self):
+        self.assertEqual(1, len(cw.version_problems("Requires-Python: >=3.12\nMetadata-Version: 3.2.0\n", "3.2.0")))
+
+
 class Main(unittest.TestCase):
     wheel = staticmethod(write_wheel)
 
@@ -300,6 +381,68 @@ class Main(unittest.TestCase):
         self.assertEqual(1, status)
         self.assertIn("msvcp140", captured.getvalue())
 
+    def release(self, directory, metadata=METADATA):
+        wheels = [
+            self.wheel(directory, GOOD, metadata, wheel_name(platform)) for platform in WheelSet.MACOS
+        ]
+        return [write_sdist(directory), *wheels]
+
+    def test_a_release_of_an_sdist_and_its_wheels_exits_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(0, cw.main(self.release(tmp), WheelSet.MACOS, "3.2.0"))
+
+    def test_a_release_checks_the_wheels_for_the_platforms_but_not_the_sdist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = self.release(tmp)
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(1, cw.main(paths, ("win_amd64",), "3.2.0"))
+
+    def test_a_release_without_its_sdist_exits_one_and_names_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            captured = io.StringIO()
+            with contextlib.redirect_stderr(captured):
+                status = cw.main(self.release(tmp)[1:], WheelSet.MACOS, "3.2.0")
+        self.assertEqual(1, status)
+        self.assertIn(ReleaseSet.SDIST, captured.getvalue())
+
+    def test_a_release_of_another_version_exits_one_before_any_file_is_opened(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(1, cw.main(["dist/robotiq_mcp-3.1.0.tar.gz", "dist/*.whl"], (), "3.2.0"))
+
+    def test_a_wheel_whose_metadata_says_another_version_exits_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = self.release(tmp, metadata=METADATA.replace("Version: 3.2.0", "Version: 3.1.0"))
+            captured = io.StringIO()
+            with contextlib.redirect_stderr(captured):
+                status = cw.main(paths, WheelSet.MACOS, "3.2.0")
+        self.assertEqual(1, status)
+        self.assertIn("3.2.0", captured.getvalue())
+
+    def test_an_sdist_whose_metadata_says_another_version_exits_one_and_names_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = self.release(tmp)
+            paths[0] = write_sdist(tmp, pkg_info="Name: robotiq-mcp\nVersion: 3.1.0\n")
+            captured = io.StringIO()
+            with contextlib.redirect_stderr(captured):
+                status = cw.main(paths, WheelSet.MACOS, "3.2.0")
+        self.assertEqual(1, status)
+        self.assertIn(f"{ReleaseSet.SDIST}: ", captured.getvalue())
+
+    def test_an_sdist_with_nothing_in_it_exits_one_and_names_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = self.release(tmp)
+            pathlib.Path(paths[0]).write_bytes(b"")
+            captured = io.StringIO()
+            with contextlib.redirect_stderr(captured):
+                status = cw.main(paths, WheelSet.MACOS, "3.2.0")
+        self.assertEqual(1, status)
+        self.assertIn(f"{ReleaseSet.SDIST}: ", captured.getvalue())
+
+    def test_without_a_release_the_version_is_not_looked_at(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.wheel(tmp, GOOD, METADATA.replace("Version: 3.2.0", "Version: 3.1.0"))
+            self.assertEqual(0, cw.main([path]))
+
     def test_one_bad_wheel_among_several_fails_the_run(self):
         with tempfile.TemporaryDirectory() as tmp:
             good = self.wheel(tmp, GOOD, METADATA)
@@ -368,6 +511,19 @@ class Command(unittest.TestCase):
         self.assertEqual(1, done.returncode)
         self.assertIn("macosx_11_0_x86_64", done.stderr)
 
+    def test_a_release_is_one_version_and_its_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [write_sdist(tmp)] + [write_wheel(tmp, GOOD, METADATA, wheel_name(p)) for p in self.PLATFORMS.split()]
+            done = self.run_tool("--release", "3.2.0", "--platforms", self.PLATFORMS, *paths)
+            other = self.run_tool("--release", "3.3.0", "--platforms", self.PLATFORMS, *paths)
+        self.assertEqual((0, ""), (done.returncode, done.stderr))
+        self.assertEqual(1, other.returncode)
+        self.assertIn("robotiq_mcp-3.3.0.tar.gz", other.stderr)
+
+    def test_a_release_must_be_three_numbers(self):
+        for version in ("3.2", "v3.2.0", "3.2.0rc1", ""):
+            self.assertEqual(2, self.run_tool("--release", version, "x.whl").returncode, version)
+
     def test_no_wheel_is_a_usage_error(self):
         self.assertEqual(2, self.run_tool().returncode)
 
@@ -380,8 +536,19 @@ class Command(unittest.TestCase):
                     self.assertEqual(2, done.returncode)
                     self.assertIn("--platforms", done.stderr)
 
-    def test_the_python_tag_is_refused_together_with_a_wheel_or_with_platforms(self):
-        for arguments in (("--python-tag", "x.whl"), ("--python-tag", "--platforms", self.PLATFORMS)):
+    def test_a_release_without_platforms_is_a_usage_error_and_no_file_is_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [write_sdist(tmp)] + [write_wheel(tmp, GOOD, METADATA, wheel_name(p)) for p in self.PLATFORMS.split()]
+            done = self.run_tool("--release", "3.2.0", *paths)
+        self.assertEqual(2, done.returncode)
+        self.assertIn("--platforms", done.stderr)
+
+    def test_the_python_tag_is_refused_together_with_a_wheel_platforms_or_a_release(self):
+        for arguments in (
+            ("--python-tag", "x.whl"),
+            ("--python-tag", "--platforms", self.PLATFORMS),
+            ("--python-tag", "--release", "3.2.0"),
+        ):
             with self.subTest(arguments):
                 done = self.run_tool(*arguments)
                 self.assertEqual((2, ""), (done.returncode, done.stdout))

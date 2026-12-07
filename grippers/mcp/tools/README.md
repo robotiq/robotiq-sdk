@@ -92,6 +92,13 @@ the wheels. `--python-tag` prints the Python that `wheel.py-api` names (for
 example `cp312`), which the workflow gives cibuildwheel to build for, so that
 Python is written in `pyproject.toml` only.
 
+`--release X.Y.Z` checks the files that are about to be published, the sdist
+and the wheels together (`dist/*`): exactly one `robotiq_mcp-X.Y.Z.tar.gz`, at
+least one wheel of that version, no other file, and `Version: X.Y.Z` in the
+metadata of every wheel. A stale file left in the folder, or a build of
+another version, stops the run before anything is uploaded. It combines with
+`--platforms`, which then counts the wheels only.
+
 ## Tests
 
 `test_check_parity.py` runs the tool on temporary copies of the real binding
