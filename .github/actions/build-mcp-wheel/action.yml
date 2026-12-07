@@ -1,7 +1,7 @@
-name: Build the bindings wheel
+name: Build the server wheel
 description: >
-  Builds the sdist of grippers/sdk_python, then the wheel from it, the way the
-  grippers workflow tests it. Needs python3.12 on the PATH (actions/setup-python)
+  Builds the sdist of grippers/mcp, then the wheel from it, which carries the
+  compiled bindings, the way the grippers workflow tests it. Needs python3.12 on the PATH (actions/setup-python)
   and a checkout of the repository.
 
 inputs:
@@ -19,4 +19,4 @@ runs:
         OUTPUT_DIRECTORY: ${{ inputs.output-directory }}
       run: |
         python3.12 -m pip install build
-        python3.12 -m build --outdir "$OUTPUT_DIRECTORY" ./grippers/sdk_python
+        python3.12 -m build --outdir "$OUTPUT_DIRECTORY" ./grippers/mcp

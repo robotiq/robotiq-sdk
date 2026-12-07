@@ -200,7 +200,7 @@ jobs:
 
       - name: clang-format check
         run: |
-          git ls-files ':(glob)sdk_cpp/include/**/*.hpp' ':(glob)sdk_cpp/src/**/*.[ch]pp' ':(glob)sdk_cpp/tests/**/*.[ch]pp' ':(glob)sdk_cpp/examples/**/*.cpp' ':(glob)sdk_python/src/**/*.[ch]pp' \
+          git ls-files ':(glob)sdk_cpp/include/**/*.hpp' ':(glob)sdk_cpp/src/**/*.[ch]pp' ':(glob)sdk_cpp/tests/**/*.[ch]pp' ':(glob)sdk_cpp/examples/**/*.cpp' ':(glob)mcp/bindings/src/**/*.[ch]pp' \
             | xargs clang-format --dry-run --Werror
 
       # Runs the generator with the runner's Python directly: CMake leaves the
@@ -241,8 +241,9 @@ jobs:
         run: python3 tools/check_doc_groups.py
         working-directory: grippers/sdk_cpp
 
-  # The Python bindings: the wheel built from the sdist, tested on two Pythons, and the checks on the stubs and on the
-  # parity with the C++ headers. Linux only: Windows and macOS wheels and publication come later (ADR 0001).
+  # The compiled bindings of the MCP server (mcp/bindings): the server's wheel built from its sdist, the bindings
+  # tested on two Pythons, and the checks on the stubs and on the parity with the C++ headers. Linux only here:
+  # publish.yml builds the wheels of the three systems.
   python-bindings:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -258,30 +259,39 @@ jobs:
             3.13
             3.12
       - name: Test the parity check
-        run: python3 sdk_python/tools/test_check_parity.py
+        run: python3 mcp/tools/test_check_parity.py
       - name: Test the wheel check
-        run: python3 sdk_python/tools/test_check_wheel.py
+        run: python3 mcp/tools/test_check_wheel.py
+      - name: Test the editable build
+        run: python3 mcp/tools/test_editable_wheel.py
       - name: Check every public function is bound or listed as not exposed
-        run: python3 sdk_python/tools/check_parity.py
+        run: python3 mcp/tools/check_parity.py
       - name: Build the sdist, then the wheel from it
-        uses: ./.github/actions/build-bindings-wheel
+        uses: ./.github/actions/build-mcp-wheel
         with:
           output-directory: grippers/dist
       - name: Check the wheel
-        run: python3 sdk_python/tools/check_wheel.py dist/*.whl
+        run: python3 mcp/tools/check_wheel.py dist/*.whl
       - name: Test the wheel on Python 3.12 and 3.13
         run: |
           for py in python3.12 python3.13; do
             "$py" -m venv "$RUNNER_TEMP/venv-$py"
             "$RUNNER_TEMP/venv-$py/bin/pip" install pytest dist/*.whl
-            timeout 300 "$RUNNER_TEMP/venv-$py/bin/pytest" sdk_python/tests
+            timeout 300 "$RUNNER_TEMP/venv-$py/bin/pytest" mcp/bindings/tests
           done
       - name: Check the stubs against the module
         run: |
-          nanobind=$(python3.12 -c "import tomllib; print(next(r for r in tomllib.load(open('sdk_python/pyproject.toml', 'rb'))['build-system']['requires'] if r.startswith('nanobind')))")
+          nanobind=$(python3.12 -c "import tomllib; print(next(r for r in tomllib.load(open('mcp/pyproject.toml', 'rb'))['build-system']['requires'] if r.startswith('nanobind')))")
           "$RUNNER_TEMP/venv-python3.12/bin/pip" install "$nanobind"
-          "$RUNNER_TEMP/venv-python3.12/bin/python" -m nanobind.stubgen -m robotiq_grippers._core -P -q -o "$RUNNER_TEMP/_core.pyi"
-          diff "$RUNNER_TEMP/_core.pyi" sdk_python/robotiq_grippers/_core.pyi
+          "$RUNNER_TEMP/venv-python3.12/bin/python" -m nanobind.stubgen -m robotiq_mcp._core -P -q -o "$RUNNER_TEMP/_core.pyi"
+          diff "$RUNNER_TEMP/_core.pyi" mcp/robotiq_mcp/_core.pyi
+      - name: Install the server editable and start it from another folder
+        run: |
+          python3.12 -m venv "$RUNNER_TEMP/venv-editable"
+          "$RUNNER_TEMP/venv-editable/bin/pip" install -e ./mcp
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/venv-editable/bin/python" -c "import robotiq_mcp._core"
+          python3.12 "$GITHUB_WORKSPACE/grippers/mcp/tools/smoke_launch.py" -- "$RUNNER_TEMP/venv-editable/bin/robotiq-mcp"
 
   coverage:
     runs-on: ubuntu-latest
@@ -327,8 +337,8 @@ jobs:
   #                   code fences against tagged source
   #   coverage        gcovr report
   #   api-docs        Doxygen build (WARN_AS_ERROR)
-  #   python-bindings wheel from the sdist, pytest on the fake gripper, stubs,
-  #                   parity check
+  #   python-bindings the server's wheel from its sdist, the bindings tested on
+  #                   the fake gripper, stubs, parity check
   grippers-ci-gate:
     if: always()
     needs: [build-and-test, arm, install, lint, coverage, api-docs, python-bindings]
