@@ -235,3 +235,45 @@ jobs:
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           repository-url: https://test.pypi.org/legacy/
+
+  verify:
+    needs: [sdists, upload]
+    if: needs.sdists.outputs.target != 'none'
+    name: verify (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.sdists.outputs.matrix) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      # The index may take a minute to list what was just uploaded, so a launch that fails is tried again for ten
+      # minutes. uv keeps the page of a package for as long as the index allows (ten minutes on PyPI), so each try
+      # asks for a fresh page of robotiq-mcp. On a rehearsal the best version of PyPI and TestPyPI wins. TestPyPI
+      # holds other names too, so a dependency can come from it; the job has no secret.
+      - name: Start the server with uvx from the package index, without building anything
+        env:
+          VERSION: ${{ needs.sdists.outputs.version }}
+          TARGET: ${{ needs.sdists.outputs.target }}
+          PYTHONS: ${{ matrix.uvx_pythons }}
+        run: |
+          python -m pip install -c .github/release-tools/requirements.txt uv
+          index=()
+          if [[ $TARGET == testpypi ]]; then
+            index=(--index https://test.pypi.org/simple/ --index-strategy unsafe-best-match)
+          fi
+          for python in $PYTHONS; do
+            deadline=$((SECONDS + 600))
+            until python grippers/mcp/tools/smoke_launch.py -- uvx --no-build --refresh-package robotiq-mcp --python "$python" "${index[@]}" "robotiq-mcp==$VERSION"; do
+              [[ $SECONDS -lt $deadline ]] || { echo "::error::robotiq-mcp==$VERSION does not start on $python from the package index"; exit 1; }
+              sleep 30
+            done
+          done
