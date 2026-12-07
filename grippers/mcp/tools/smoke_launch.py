@@ -156,7 +156,7 @@ def main(command):
             check(server, lines)
         except SmokeFailure as error:
             failure = error
-        except (KeyError, TypeError, AttributeError, IndexError) as error:
+        except (KeyError, TypeError, AttributeError) as error:
             failure = SmokeFailure(f"an answer of the command does not have the expected shape: {error!r}")
         finally:
             stop(server)

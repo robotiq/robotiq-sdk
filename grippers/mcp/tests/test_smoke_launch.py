@@ -251,6 +251,36 @@ def test_the_script_fails_cleanly_on_an_answer_with_neither_a_result_nor_an_erro
     assert "Traceback" not in done.stderr
 
 
+def test_the_script_fails_cleanly_when_the_command_closes_its_input_before_it_answers():
+    answer = (
+        "import json, os, sys; sys.stdin.readline(); os.close(0); "
+        "print(json.dumps({'jsonrpc': '2.0', 'id': 1, 'result': {'serverInfo': {'name': 'f', 'version': '1'}}}), "
+        "flush=True)"
+    )
+
+    done = smoke(sys.executable, "-c", answer)
+
+    assert done.returncode == 1
+    assert "before it answered tools/list" in done.stderr
+    assert "Traceback" not in done.stderr
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {"tools/list": [{"result": {"tools": [1]}}]},
+        {"tools/call:gripper_list_grippers": [{"result": {"structuredContent": None}}]},
+        {"tools/call:gripper_get_health": [{"result": {"structuredContent": None}}]},
+    ],
+)
+def test_the_script_fails_cleanly_on_each_kind_of_unexpected_shape(answers):
+    done = smoke(*serving(**answers))
+
+    assert done.returncode == 1
+    assert "does not have the expected shape" in done.stderr
+    assert "Traceback" not in done.stderr
+
+
 def test_the_script_fails_cleanly_and_shows_the_error_output_when_the_answer_has_an_unexpected_shape():
     answer = (
         "import json, sys; print('warned', file=sys.stderr); sys.stdin.readline(); "
