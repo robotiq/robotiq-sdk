@@ -429,6 +429,8 @@ CAD files in [calibration_accessories/Calibration_socks_full_pad/](calibration_a
 </table>
 
 Calibration socks distribute the load on the taxels much better.
+A fixture that spreads the load evenly over the whole pad, whatever the
+small tilt between the pads, was not tried yet.
 
 #### 2.6.2 Socks used as a jig for a two-finger line indenter
 
@@ -546,6 +548,17 @@ curve towards them. Leave them out in three steps:
    at least 5 counts, so that a near-perfect fit does not leave out good
    points. Leave out the points more than $4\sigma$ from the curve.
 3. Fit the curve again to the points that are left.
+
+Most points left out this way are at low speed. There, the grip force of the
+gripper repeats less well from one grip to the next, and the steep start of
+the curve turns this force scatter into a large count scatter. These points
+are left out rather than kept with a lower weight: a force the gripper
+cannot repeat is not a good reference.
+
+A fit is not used when its free-fit $K$ is outside 0.5 to 20 N or its
+$C_{max}$ outside 100 to 3000 counts: these ranges keep out awkward fits. The
+taxel then gets the median parameters of its pad, like a taxel with too few
+points.
 
 <p align="center">
   <img src="images/fit-outliers.png" width="900" alt="Finger 0 taxel 13: first fit, gap of each point to it, the ±4σ limit of 60 counts, 9 points left out and the final fit">

@@ -217,8 +217,9 @@ pad,taxel,A,Cmax,K,f_min,f_max,S_m2,S_m1,S_p1,S_p2
 | `f_min`, `f_max` | Lowest and highest force per taxel among the points used in the fit, in N: the range where the formula is measured. Outside it, the formula is extrapolated |
 | `S_m2`, `S_m1`, `S_p1`, `S_p2` | Load spread: the share of the count of the taxel 2 rows up, 1 up, 1 down, 2 down (same column) that this taxel also reads. Median of count ratios over the line grips where the loaded taxel reads more than 100 counts. Zeros for a full-pad session, which cannot measure it. Removed before the formula: [calibration.md](../calibration.md), section 2.12 |
 
-A taxel with fewer than 6 points gets the median Cmax, K, f_min and f_max of
-its pad's fitted taxels, so the file always has 56 rows. The report and the
+A taxel with fewer than 6 points, or with an awkward fit (free-fit K outside 0.5
+to 20 N, or Cmax outside 100 to 3000 counts), gets the median Cmax, K, f_min and f_max of its pad's fitted taxels, so
+the file always has 56 rows. The report and the
 Results tab list these taxels. When leaving a taxel's outliers out would leave
 fewer than 6 points, its outliers are kept and it is fitted on all its points.
 

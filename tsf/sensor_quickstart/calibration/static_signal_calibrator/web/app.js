@@ -36,7 +36,8 @@ function connect() {
       fillProfiles(m.profile); estimate();
       for (const ev of m.events) applyEvent(ev);
       S.state = m.state;
-      fillFormFromState(true);
+      // the form is filled from the last session once per page load: a reconnect keeps what was typed
+      fillFormFromState(!S.helloSeen); S.helloSeen = true;
     } else if (m.type === "tick") {
       for (const ev of m.events) applyEvent(ev);
       S.state = m.state;
@@ -289,9 +290,18 @@ function renderOperator() {
   $("opStep").textContent = step; $("opMsg").textContent = msg;
   if (a.dataset.html !== btns) {
     a.innerHTML = btns; a.dataset.html = btns;
-    const on = (id, f) => { const el = $(id); if (el) el.onclick = f; };
+    // the buttons are rebuilt in place when the phase changes: a click in the
+    // first 0.6 s is dropped, so a click meant for "Pause" cannot land on "Start L(n+1)"
+    const built = Date.now();
+    const on = (id, f) => { const el = $(id); if (el) el.onclick = () => { if (Date.now() - built > 600) f(); }; };
     on("aGo", () => send("continue"));
-    on("aRedoL", () => send("redo_line"));
+    on("aRedoL", () => {
+      // a whole line of grips is discarded: ask first
+      const name = st.phase === "waiting" ? p.previous : p.redo;
+      const key = q => q == null ? "full pad" : Number.isInteger(q) ? "L" + q : `L${Math.floor(q)}-${Math.ceil(q)}`;
+      const n = activeGrips().filter(g => key(g.position) === name).length;
+      if (!n || confirm(`Redo ${name}: its ${n} recorded grip${n > 1 ? "s are" : " is"} discarded. Continue?`)) send("redo_line");
+    });
     on("aPause", () => { S.pausing = true; send("pause"); });
     on("aResume", () => { S.pausing = false; send("resume"); });
     on("aRedo", () => send("redo_last"));
@@ -389,7 +399,7 @@ function drawCountTime() {
   if (grip && grip.t_contact) { ctx.fillStyle = "rgba(76,175,80,.16)"; const e = grip.t_open || st.now; ctx.fillRect(X(grip.t_contact - t0), box.T, X(e - t0) - X(grip.t_contact - t0), box.H); ctx.fillStyle = css("--ok"); ctx.font = "10.5px " + css("--sans"); ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.fillText("gOBJ = 2", X(grip.t_contact - t0) + 4, box.T + 1); }
   ctx.strokeStyle = css("--fg"); ctx.lineWidth = 1.5; ctx.beginPath();
   L.pos.forEach((p, i) => { const x = X(p[0] - t0), y = Y(p[1]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke();
-  $("ctSub").textContent = grip ? `grip ${grip.index + 1} · ${posName(grip.position)} · rSP ${grip.speed} · count above the grip's baseline` : "last grip · count above the grip's baseline";
+  $("ctSub").textContent = grip ? `grip ${grip.index} · ${posName(grip.position)} · rSP ${grip.speed} · count above the grip's baseline` : "last grip · count above the grip's baseline";
 }
 
 function fitQuick(pts) {          // live preview only; the real fit runs at the end
@@ -445,7 +455,7 @@ function renderLog() {
   const med = (g, pad) => median(loadedOf(g.position).map(t => g.hold[pad * 28 + t]));
   $("log").innerHTML = rows.map(g => {
     const chk = g.discarded ? `<span class="chipwarn">Redone</span>` : g.flags.length ? `<span class="${g.ok ? "chipwarn" : "chipbad"}">${esc(g.flags.join("; "))}</span>` : `<span class="chipok">OK</span>`;
-    return `<tr class="${g.discarded ? "gone" : ""}"><td class="num">${g.index + 1}</td><td>${posName(g.position)}</td><td class="n">${g.rep + 1}/${reps}</td><td class="n">${g.speed}</td><td class="n">${g.grip_force.toFixed(1)}</td><td class="n">${g.force_per_taxel.toFixed(1)}</td><td class="n">${g.contact_gpo ?? "–"}</td><td class="n">${g.hold.length ? Math.round(med(g, 0)) : "–"}</td><td class="n">${g.hold.length ? Math.round(med(g, 1)) : "–"}</td><td class="n">${g.drift > 0 ? "+" : ""}${Math.round(g.drift)}</td><td>${chk}</td></tr>`;
+    return `<tr class="${g.discarded ? "gone" : ""}"><td class="num" title="raw/grip_${String(g.index).padStart(3, "0")}_tsf.csv">${g.index}</td><td>${posName(g.position)}</td><td class="n">${g.rep + 1}/${reps}</td><td class="n">${g.speed}</td><td class="n">${g.grip_force.toFixed(1)}</td><td class="n">${g.force_per_taxel.toFixed(1)}</td><td class="n">${g.contact_gpo ?? "–"}</td><td class="n">${g.hold.length ? Math.round(med(g, 0)) : "–"}</td><td class="n">${g.hold.length ? Math.round(med(g, 1)) : "–"}</td><td class="n">${g.drift > 0 ? "+" : ""}${Math.round(g.drift)}</td><td>${chk}</td></tr>`;
   }).join("");
 }
 
@@ -728,7 +738,8 @@ async function loadSession(name, fresh = true) {
     try {
       const fits = [Array(28).fill(null), Array(28).fill(null)];
       for (const r of parseCsv(await (await fetch(base + "fits.csv", { cache: "no-store" })).text()))
-        if (r.Cmax !== "") fits[+r.pad][+r.taxel] = { Cmax: +r.Cmax, K: +r.K, K_free: r.K_free === "" ? null : +r.K_free, f_min: 0, f_max: 0 };
+        if (r.Cmax !== "") fits[+r.pad][+r.taxel] = { Cmax: +r.Cmax, K: +r.K, K_free: r.K_free === "" ? null : +r.K_free, f_min: 0, f_max: 0,
+          filled: r.filled === undefined ? undefined : r.filled === "1" };
       D.fits = fits;
     } catch (e) { D.fits = null; }
   }
@@ -737,14 +748,15 @@ async function loadSession(name, fresh = true) {
       const fits = [Array(28).fill(null), Array(28).fill(null)];
       for (const r of parseCsv(await (await fetch(base + encodeURIComponent(s.calibration), { cache: "no-store" })).text())) {
         const old = D.fits && D.fits[+r.pad][+r.taxel];
-        fits[+r.pad][+r.taxel] = { Cmax: +r.Cmax, K: +r.K, K_free: old ? old.K_free : null, f_min: +r.f_min, f_max: +r.f_max, S: spreadOf(r) };
+        fits[+r.pad][+r.taxel] = { Cmax: +r.Cmax, K: +r.K, K_free: old ? old.K_free : null, f_min: +r.f_min, f_max: +r.f_max, S: spreadOf(r), filled: old ? old.filled : undefined };
       }
       D.fits = fits; D.cal = fits; D.calName = s.calibration;
     } catch (e) { D.fits = null; }
   }
-  // a taxel without kept points of its own got the pad median in the calibration file
+  // filled (the pad median in the calibration file): as fits.csv says; older sessions without
+  // that column fall back on "no kept point" (the server also fills taxels with too few points)
   if (D.fits) for (const pad of [0, 1]) for (let t = 0; t < 28; t++) {
-    const f = D.fits[pad][t]; if (f) f.filled = !D.pts.some(p => p.pad === pad && p.taxel === t && !p.out);
+    const f = D.fits[pad][t]; if (f && f.filled === undefined) f.filled = !D.pts.some(p => p.pad === pad && p.taxel === t && !p.out);
   }
   D.name = name;
   D.positions = [...new Set(D.pts.map(p => p.position))];

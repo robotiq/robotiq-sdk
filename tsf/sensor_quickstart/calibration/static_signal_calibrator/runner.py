@@ -287,14 +287,22 @@ class Runner:
         return True
 
     def _start_session(self, cfg):
-        timing = {k: float(cfg.get(k, an.DEFAULT_TIMING[k])) for k in an.DEFAULT_TIMING}
+        def num(key, default, kind=float):
+            # a value sent by the page; anything not a finite number takes the default
+            try:
+                v = kind(cfg.get(key, default))
+                return v if math.isfinite(v) and v >= 0 else default
+            except (TypeError, ValueError, OverflowError):
+                return default
+        timing = {k: num(k, an.DEFAULT_TIMING[k]) for k in an.DEFAULT_TIMING}
         # the baseline time out is set on the page: from the minimum wait to 60 s
         timing["wait_max_s"] = max(timing["wait_min_s"], min(60.0, timing["wait_max_s"]))
         self.cfg = {"socks": "full" if cfg.get("socks") == "full" else "line",
-                    "repeats": max(1, min(50, int(cfg.get("repeats", 10)))),
+                    "repeats": max(1, min(50, num("repeats", 10, int))),
                     "sensor": an.clean_name(cfg.get("sensor") or getattr(self.tsf, "sensor", "")) or "TSF",
                     "fingers": [an.clean_name(f) for f in
-                                (cfg.get("fingers") or list(getattr(self.tsf, "fingers", ["", ""])))[:2]],
+                                (list(cfg.get("fingers") if isinstance(cfg.get("fingers"), list) and cfg.get("fingers")
+                                      else getattr(self.tsf, "fingers", None) or []) + ["", ""])[:2]],
                     "gripper_serial": an.clean_name(cfg.get("gripper_serial")),
                     "force_profile": getattr(self.force_table, "name", None),
                     **timing}
@@ -340,7 +348,14 @@ class Runner:
         (self.out_dir / "session.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
 
     def _run_plan(self, cfg):
-        self._start_session(cfg)
+        try:
+            self._start_session(cfg)
+        except Exception as exc:
+            # nothing recorded yet: report it, and leave the previous session's files as they are
+            traceback.print_exc()
+            self.phase = "error"
+            self.prompt = {"kind": "error", "text": f"The session could not start ({type(exc).__name__}: {exc})."}
+            return
         plan = self.plan_list()
         try:
             self.pos_index = 0
@@ -425,7 +440,7 @@ class Runner:
         """The sweep(s) on one sock position. Pause, redo and stop are handled
         between grips, never during one."""
         self.phase = "running"
-        self._open_fully()
+        opened = False      # the first move waits for the device check: a gripper off after a sock move pauses
         i = 0
         paused = False
         while i < len(grips):
@@ -453,6 +468,7 @@ class Runner:
                     # after a re-activation the socks were taken off: the line starts again
                     self._discard(lambda r: r.position == pos)
                     i = 0
+                    opened = False      # the socks were put back: wait until nothing is falling again
                     self.prompt = {"kind": "paused", "text": f"{an.position_name(pos)} starts again from its "
                                    f"first grip. Press Resume when the socks are back in place."}
                 self._poll()
@@ -464,6 +480,9 @@ class Runner:
                 if not self.gripper.activated and i > 0:
                     self.prompt["redo"] = an.position_name(pos)
                 continue
+            if not opened:
+                self._open_fully()
+                opened = True
             rep, speed = grips[i]
             self._grip(pos, rep, speed)
             i += 1
@@ -655,6 +674,8 @@ def write_outputs(out_dir: Path, session: dict, records, results, force_of, timi
     res = [results[r.index] for r in records if r.index in results and not r.discarded]
     session = {**session, "sensor": an.clean_name(session.get("sensor")) or "TSF"}
     by_method = {m: an.fit_all(res, m) for m in an.FIT_METHODS}   # same outliers: both use the free fit
+    # an awkward fit (outside the expected K and Cmax ranges) is not used: pad median, like too few points
+    rejected = an.drop_implausible(*(by_method[m][0] for m in an.FIT_METHODS))
     fit_method = an.DEFAULT_FIT
     fits, outliers = by_method[fit_method]
     full, filled = an.complete_fits(fits)
@@ -688,6 +709,7 @@ def write_outputs(out_dir: Path, session: dict, records, results, force_of, timi
             key = "calibration" + ("_free" if m == "free" else "")
             files[key + "_csv"], files[key + "_inc"] = csv_name, inc_name
     data = an.report_data(session, res, full, filled, force_of, timing, outliers)
+    data["rejected"] = rejected             # "pad/taxel": why its fit was not used
     data["k_check"] = kc                    # from the fitted taxels only, not the filled ones
     data["spread"] = spread                 # per pad and taxel: S_m2, S_m1, S_p1, S_p2, or None
     # grips whose force a force sensor measured (they do not use the profile)
@@ -702,6 +724,7 @@ def write_outputs(out_dir: Path, session: dict, records, results, force_of, timi
                         "flagged": sum(1 for r in res if r.flags),
                         "early": sum(1 for r in res if an.FLAG_EARLY in r.flags),
                         "outliers": len(outliers), "fit_method": fit_method, "k_check": kc,
+                        "rejected": rejected,
                         "force_curve": curves, "spread": an.spread_summary(spread)}
     files["_fits"] = [[f and {k: v for k, v in f.items()} for f in pad] for pad in full]
     return files
@@ -724,7 +747,10 @@ def rebuild(out_dir: Path, force_of=None):
     records = an.read_grips_csv(out_dir / "grips.csv")
     results = {}
     for rec in records:
-        if rec.discarded:
+        # discarded grips too, as in the live run: a discarded grip whose counts
+        # were not back still marks the next grip early; write_outputs leaves
+        # the discarded ones out of the fit
+        if rec.discarded and not (out_dir / "raw" / f"grip_{rec.index:03d}_tsf.csv").exists():
             continue
         an.load_raw(out_dir / "raw", rec)
         results[rec.index] = an.extract(rec, timing, force_of)

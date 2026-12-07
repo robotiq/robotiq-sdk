@@ -27,6 +27,7 @@ import traceback
 import webbrowser
 from functools import partial
 from pathlib import Path
+from urllib.parse import unquote
 
 HERE = Path(__file__).resolve().parent
 QUICKSTART = HERE.parents[1]
@@ -93,6 +94,8 @@ class Server:
                 try:
                     m = json.loads(raw)
                 except ValueError:
+                    continue
+                if not isinstance(m, dict):     # a JSON list or number: ignored, the client stays
                     continue
                 cmd = m.pop("cmd", None)
                 if cmd == "open_folder" and m.get("name"):
@@ -166,7 +169,8 @@ class Server:
                 # /data/<session>/... serves the saved sessions (reports), the rest the page
                 clean = path.split("?", 1)[0].split("#", 1)[0]
                 if clean.startswith("/data/"):
-                    return str(data_path(out_root, clean[len("/data/"):]))
+                    # the page encodes the session name (encodeURIComponent): decode it
+                    return str(data_path(out_root, unquote(clean[len("/data/"):])))
                 return super().translate_path(path)
 
         class HTTPServer(ThreadingHTTPServer):

@@ -227,7 +227,9 @@ function header() {
   D.taxels.forEach((pad, p) => pad.forEach((tx, t) => { if (tx.filled) filled.push(`${p}/${t}`); }));
   const msgs = [];
   if (ses.socks === "line" && !D.measured && D.per_line === false) msgs.push(`The force profile ${esc(ses.force_profile || "")} gives the same grip force on every line, but the force changes with the line (lowest on L0, highest on L6, calibration.md 2.3): the rows of the calibration are off from each other by a few %. Use a profile with one column per line, then rebuild.`);
-  if (filled.length) msgs.push(`No fit for pad/taxel ${filled.join(", ")}: too few points. The calibration file gives them the median parameters of their pad.`);
+  const rej = D.rejected || {}, few = filled.filter(k => !(k in rej));
+  if (few.length) msgs.push(`No fit for pad/taxel ${few.join(", ")}: too few points. The calibration file gives them the median parameters of their pad.`);
+  for (const [k, why] of Object.entries(rej)) msgs.push(`Fit of pad/taxel ${esc(k)} not used (${esc(why)}): outside the expected range. The calibration file gives it the median parameters of its pad.`);
   if (D.grips.not_back) msgs.push(`${D.grips.not_back} grip(s) whose counts were not back within 30 counts of the baseline before the time out (kept: their own baseline was taken before them).`);
   if (D.grips.early) msgs.push(`${D.grips.early} grip(s) left out of the fit: they started while the previous grip's counts were not back, so they read low.`);
   if (D.grips.outliers) msgs.push(`${D.grips.outliers} point(s) left out of the fit as outliers (hollow red rings on the taxel charts).`);
@@ -303,7 +305,7 @@ function drawTaxel() {
 function drawEnv() {
   for (const pad of [0, 1]) {
     const { ctx, w, h } = fitCanvas($("env" + pad)), b = { L: 56, T: 10, W: w - 70, H: h - 50 };
-    const fits = D.taxels[pad].map(t => t.fit).filter(Boolean); if (!fits.length) continue;
+    const fits = D.taxels[pad].map(t => t.fit).filter(f => f && !f.filled); if (!fits.length) continue;   // fitted taxels only
     const fmin = Math.min(...fits.map(f => f.f_min)), fmax = Math.max(...fits.map(f => f.f_max));
     ctx.fillStyle = css("--grid"); ctx.globalAlpha = .6; ctx.fillRect(b.L, b.T, fmin / XMAX * b.W, b.H); ctx.globalAlpha = 1;
     const A = axes(ctx, b, 0, XMAX, YMAX, "Force per taxel (N)", "Count");

@@ -62,6 +62,12 @@ LINES = 7
 # Fit bounds, as in calibration.md 2.8
 K_MIN, K_MAX = 0.01, 10000.0
 MIN_POINTS = 6
+# Expected ranges of a fit: outside them the fit is awkward (for example K on
+# its bound when the points are nearly linear), the taxel is treated as not
+# fitted and gets its pad's median, like a taxel with too few points. K is
+# about 6 N, Cmax about 1200 to 1500 counts.
+K_PLAUSIBLE = (0.5, 20.0)        # N, free-fit K
+CMAX_PLAUSIBLE = (100.0, 3000.0)  # counts
 # Standard response, calibration.md 2.9: c_std = STD_CMAX * F / (F + STD_K)
 STD_CMAX, STD_K = 1200.0, 6.0
 FIT_METHODS = ("gain", "free")
@@ -192,6 +198,10 @@ class ForceTable:
             raise ValueError("the force table needs at least 2 rows")
         if any(len(r) != 1 + len(columns) for r in rows):
             raise ValueError(f"every row needs rSP and {len(columns)} force(s)")
+        if any(not math.isfinite(r[0]) for r in rows):
+            raise ValueError("every rSP must be a number")
+        if len({r[0] for r in rows}) != len(rows):
+            raise ValueError("a speed (rSP) is given twice")
         if any(f <= 0 or not math.isfinite(f) for r in rows for f in r[1:]):
             raise ValueError("every force must be above 0 N")
         self.columns = columns
@@ -229,6 +239,11 @@ class ForceTable:
             raise ValueError(f"the header must be rSP then the force columns: rSP,L0,...,L{LINES - 1} "
                              f"(one per line), or rSP,{SAME_FORCE}")
         rows = [[v.strip() for v in r] + [""] * (len(header) - len(r)) for r in reader]
+        for r in rows:
+            if any(r[len(header):]):
+                # more values than columns: a decimal comma (20,5) or a missing header
+                raise ValueError(f"row {','.join(r).rstrip(',')}: more values than columns; "
+                                 f"use a decimal point (20.5), not a decimal comma")
         rows = [r[:len(header)] for r in rows if any(r[1:len(header)])]     # rows with at least one force
         # a column left empty (a line not measured, as in _template.csv) is dropped
         keep = [0] + [j for j in range(1, len(header)) if any(r[j] for r in rows)]
@@ -236,8 +251,12 @@ class ForceTable:
             if not all(r[j] for r in rows):
                 raise ValueError(f"column {header[j]}: give a force at every speed, or leave the whole column empty")
         rows = [[r[j] for j in keep] for r in rows]
-        return cls(rows, name=path.stem, description=" ".join(n for n in notes if n),
-                   columns=[header[j] for j in keep[1:]])
+        table = cls(rows, name=path.stem, description=" ".join(n for n in notes if n),
+                    columns=[header[j] for j in keep[1:]])
+        # outside its rows the table would repeat its end force (np.interp clamps)
+        if table.rows[0][0] > SPEEDS[0] or table.rows[-1][0] < SPEEDS[-1]:
+            raise ValueError(f"the table must cover the calibration speeds, rSP {SPEEDS[0]} to {SPEEDS[-1]}")
+        return table
 
     @classmethod
     def from_session(cls, session: dict):
@@ -580,6 +599,34 @@ def fit_all(results: List[GripResult], method: str = DEFAULT_FIT):
         f["K_free"], f["Cmax_free"] = free["K"], free["Cmax"]
         fits[pad][tx] = f
     return fits, outliers
+
+
+def implausible(f) -> Optional[str]:
+    """Why a fit is outside the expected ranges (K_PLAUSIBLE, CMAX_PLAUSIBLE), or None."""
+    k = f.get("K_free", f["K"])
+    if not K_PLAUSIBLE[0] <= k <= K_PLAUSIBLE[1]:
+        return f"free-fit K {k:.2f} N, outside {K_PLAUSIBLE[0]:g} to {K_PLAUSIBLE[1]:g} N"
+    if not CMAX_PLAUSIBLE[0] <= f["Cmax"] <= CMAX_PLAUSIBLE[1]:
+        return f"Cmax {f['Cmax']:.0f}, outside {CMAX_PLAUSIBLE[0]:g} to {CMAX_PLAUSIBLE[1]:g} counts"
+    return None
+
+
+def drop_implausible(*fit_sets) -> Dict[str, str]:
+    """Remove (set to None) every taxel whose fit is implausible in any of the
+    fit sets (the gain and free fits of one session), so it is filled with the
+    pad median in all of them. Returns {"pad/taxel": reason}."""
+    rejected = {}
+    for fits in fit_sets:
+        for pad in range(PADS):
+            for tx in range(TAXELS):
+                why = fits[pad][tx] and implausible(fits[pad][tx])
+                if why:
+                    rejected.setdefault(f"{pad}/{tx}", why)
+    for fits in fit_sets:
+        for key in rejected:
+            pad, tx = map(int, key.split("/"))
+            fits[pad][tx] = None
+    return rejected
 
 
 def complete_fits(fits):

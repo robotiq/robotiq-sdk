@@ -627,6 +627,11 @@ def test_force_table_estimates_the_lines_from_one_measured_line():
     ("rSP,L0,L3\n0,1,-2\n9,3,4\n", "above 0"),
     ("speed,L0\n0,1\n", "header"),
     ("rSP,L0,L6\n0,1,2\n9,3,4\n", "needs L3"),
+    ("rSP,force_N\n0,20,5\n250,140\n", "decimal comma"),            # 20,5 would load as 20
+    ("rSP,force_N\n0,20\n0,21\n250,140\n", "speed .*twice"),
+    ("rSP,force_N\n0,20\n200,140\n", "cover the calibration speeds"),  # 225 and 250 would get the 200 force
+    ("rSP,force_N\nnan,20\n250,140\n", "rSP must be a number"),
+    ("rSP,force_N\n0,nan\n250,140\n", "above 0"),
 ])
 def test_force_profile_errors(tmp_path, text, error):
     p = tmp_path / "bad.csv"
@@ -711,6 +716,41 @@ def test_unknown_profile_stops_before_the_session(tmp_path):
         time.sleep(.01)
     assert runner.phase == "error" and "broken" in runner.prompt["text"]
     assert runner.out_dir is None and not (tmp_path / "out").exists()
+
+
+def test_implausible_fits_are_filled_with_the_pad_median():
+    good = {"Cmax": 1300.0, "K": 6.0, "K_free": 6.5}
+    gain = [[dict(good) for _ in range(28)] for _ in range(2)]
+    free = [[dict(good) for _ in range(28)] for _ in range(2)]
+    gain[0][3] = {"Cmax": 0.0, "K": 6.0, "K_free": 0.01}             # awkward fit: Cmax 0
+    free[1][7] = {"Cmax": 300717.0, "K": 10000.0, "K_free": 10000.0}  # awkward fit: K on its bound
+    rejected = an.drop_implausible(gain, free)
+    assert set(rejected) == {"0/3", "1/7"} and "K" in rejected["1/7"]
+    # dropped from both fit sets, so both calibration files fill them
+    assert gain[0][3] is None and free[0][3] is None and gain[1][7] is None and free[1][7] is None
+    full, filled = an.complete_fits([[dict(f, f_min=4.0, f_max=39.0) if f else None for f in pad] for pad in gain])
+    assert (0, 3) in filled and full[0][3]["Cmax"] == 1300.0
+
+
+def test_a_failed_start_leaves_the_previous_session_as_it_was(tmp_path):
+    runner = _run_session(tmp_path, "full", 1)
+    assert runner.phase == "done", runner.prompt
+    previous = runner.out_dir
+    before = sorted(p.name for p in previous.iterdir())
+    runner.out_root = tmp_path / "a_file"
+    runner.out_root.write_text("")                     # the new session folder cannot be made
+    runner.command("start", socks="full", repeats="many", wait_max_s="x")
+    wait_for(lambda: runner.phase == "error")
+    assert "could not start" in runner.prompt["text"]
+    assert json.loads((previous / "session.json").read_text())["outcome"] == "done"
+    assert sorted(p.name for p in previous.iterdir()) == before   # no _partial files added
+
+
+def test_odd_start_values_take_the_defaults(tmp_path):
+    runner = _run_session(tmp_path, "full", "many", wait_max_s="x", hold_s=float("nan"), fingers="F")
+    assert runner.phase == "done", runner.prompt
+    assert runner.cfg["repeats"] == 10 and runner.cfg["wait_max_s"] == an.DEFAULT_TIMING["wait_max_s"]
+    assert runner.cfg["hold_s"] == an.DEFAULT_TIMING["hold_s"] and len(runner.cfg["fingers"]) == 2
 
 
 def test_data_path_stays_in_the_data_folder(tmp_path):
