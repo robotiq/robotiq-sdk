@@ -143,12 +143,24 @@ def test_the_script_fails_when_the_command_closes_its_output_and_does_not_exit()
     assert "did not exit" in done.stderr
 
 
-def test_the_script_fails_at_once_when_the_command_exits_and_a_child_keeps_its_output_open():
-    child = (
-        "import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)']); sys.exit(3)"
+def test_the_script_fails_at_once_when_the_command_exits_and_a_child_keeps_its_output_open(tmp_path):
+    release = tmp_path / "release"
+    lingering = (
+        "import os, sys, time\n"
+        "stop = time.monotonic() + 300\n"
+        "while not os.path.exists(sys.argv[1]) and time.monotonic() < stop:\n"
+        "    time.sleep(0.05)\n"
+    )
+    command = (
+        "import subprocess, sys; "
+        f"subprocess.Popen([sys.executable, '-c', {lingering!r}, sys.argv[1]]); "
+        "sys.exit(3)"
     )
 
-    done = smoke(sys.executable, "-c", child, timeout=15)
+    try:
+        done = smoke(sys.executable, "-c", command, str(release))
+    finally:
+        release.touch()
 
     assert done.returncode == 1
     assert "exit code 3" in done.stderr
