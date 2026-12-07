@@ -142,7 +142,7 @@ Where:
 | $c_u(F)$ | Count while the force decreases |
 | $F_p$ | Peak force, where unloading starts, in N |
 | $C_p$ | Count at the peak force, in counts |
-| $K_u$ | Half-force of the unloading curve, in N (fitted per taxel); smaller than the loading $K$. Roughly 2 N, observed on one sensor only: to be confirmed on others |
+| $K_u$ | Half-force of the unloading curve, in N; smaller than the loading $K$. About 2.3 N and similar on every taxel (1.6 to 2.8 N on the 28 taxels of one pad). It may be shared by all sensors: to be confirmed on others |
 | $h(F; K)$ | Shape of the hyperbola with half-force $K$, from 0 to 1 |
 
 The same taxel as in section 2.1.1, with its unloading and the fitted
@@ -303,7 +303,8 @@ pressed, speed 255, force 255 (not a grip of the plan of section 2.7). Its
 force is read by the load cell between the two line indenters, resampled
 every 10 ms, so the peak shown is a lower bound.
 
-The count lags behind the grip force. At contact, the force peaks at once,
+The count lags behind the grip force, mainly because the TSF firmware applies
+a low-pass filter to the counts. At contact, the force peaks at once,
 about 16 % above its final value, then relaxes. The counts take about 0.2 s
 (0.15 to 0.35 s) to reach 90 % of their final value, with no peak, then keep
 rising slowly (+1 to 2 % from 1 s to 5 s).
