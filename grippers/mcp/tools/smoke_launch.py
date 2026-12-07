@@ -173,4 +173,6 @@ if __name__ == "__main__":
     arguments = sys.argv[1:]
     if arguments[:1] == ["--"]:
         arguments = arguments[1:]
-    sys.exit(main(arguments) if arguments else sys.exit("usage: smoke_launch.py -- COMMAND [ARGUMENT...]"))
+    if not arguments:
+        sys.exit("usage: smoke_launch.py -- COMMAND [ARGUMENT...]")
+    sys.exit(main(arguments))
