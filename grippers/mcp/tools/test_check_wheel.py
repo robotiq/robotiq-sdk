@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import check_wheel as cw  # noqa: E402
@@ -29,6 +30,40 @@ METADATA = (
     "License-Expression: BSD-3-Clause AND MIT\nProject-URL: Homepage, x\nProject-URL: Issues, y\n"
     "Author-Email: Robotiq <a@b>\n"
 )
+PY = cw.python_tag()
+
+
+def wheel_name(platform="linux_x86_64", python=PY, abi="abi3"):
+    return f"robotiq_mcp-3.2.0-{python}-{abi}-{platform}.whl"
+
+
+class PythonTag(unittest.TestCase):
+    def pyproject(self, directory, text):
+        path = pathlib.Path(directory) / "pyproject.toml"
+        path.write_text(text)
+        return path
+
+    def test_it_is_the_py_api_of_the_pyproject_it_is_given(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.pyproject(tmp, '[tool.scikit-build]\nwheel.py-api = "cp313"\n')
+            self.assertEqual("cp313", cw.python_tag(path))
+
+    def test_the_server_pyproject_names_one(self):
+        self.assertRegex(PY, r"cp3\d+")
+
+    def test_a_pyproject_without_the_setting_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.pyproject(tmp, '[tool.scikit-build]\nwheel.packages = ["robotiq_mcp"]\n')
+            with self.assertRaises(SystemExit) as raised:
+                cw.python_tag(path)
+        self.assertIn("py-api", str(raised.exception))
+
+    def test_a_setting_that_is_not_a_python_tag_is_refused(self):
+        for value in ("", "abi3", "3.12", "py3", "cp312x"):
+            with self.subTest(value), tempfile.TemporaryDirectory() as tmp:
+                path = self.pyproject(tmp, f'[tool.scikit-build]\nwheel.py-api = "{value}"\n')
+                with self.assertRaises(SystemExit):
+                    cw.python_tag(path)
 
 
 class Problems(unittest.TestCase):
@@ -106,15 +141,21 @@ class Notice(unittest.TestCase):
 class Tag(unittest.TestCase):
     def test_the_stable_abi_tag_passes_on_any_platform(self):
         for platform in ("linux_x86_64", "manylinux_2_28_x86_64", "macosx_11_0_arm64", "win_amd64"):
-            self.assertEqual([], cw.tag_problems(f"robotiq_mcp-3.2.0-cp312-abi3-{platform}.whl"))
+            self.assertEqual([], cw.tag_problems(wheel_name(platform), PY))
 
     def test_a_version_specific_or_untagged_wheel_is_refused(self):
-        for name in ("robotiq_mcp-3.2.0-cp312-cp312-linux_x86_64.whl", "robotiq_mcp-3.2.0-py3-none-any.whl"):
-            self.assertEqual(1, len(cw.tag_problems(name)), name)
+        for name in (wheel_name(abi=PY), "robotiq_mcp-3.2.0-py3-none-any.whl"):
+            self.assertEqual(1, len(cw.tag_problems(name, PY)), name)
+
+    def test_the_python_of_the_tag_is_the_one_given(self):
+        self.assertEqual([], cw.tag_problems(wheel_name(python="cp399"), "cp399"))
+        found = cw.tag_problems(wheel_name(python="cp312"), "cp399")
+        self.assertEqual(1, len(found))
+        self.assertIn("cp399-abi3", found[0])
 
 
 class Runtime(unittest.TestCase):
-    WINDOWS = "robotiq_mcp-3.2.0-cp312-abi3-win_amd64.whl"
+    WINDOWS = wheel_name("win_amd64")
     VENDORED = "robotiq_mcp.libs/msvcp140-0123abcd.dll"
 
     def test_a_windows_wheel_that_carries_the_cpp_runtime_passes(self):
@@ -130,13 +171,11 @@ class Runtime(unittest.TestCase):
 
     def test_the_other_platforms_need_no_cpp_runtime(self):
         for platform in ("manylinux_2_28_x86_64", "macosx_11_0_arm64", "macosx_11_0_x86_64"):
-            self.assertEqual([], cw.runtime_problems(f"robotiq_mcp-3.2.0-cp312-abi3-{platform}.whl", GOOD))
+            self.assertEqual([], cw.runtime_problems(wheel_name(platform), GOOD))
 
 
 class Main(unittest.TestCase):
-    def wheel(
-        self, directory, names, metadata, filename="robotiq_mcp-3.2.0-cp312-abi3-linux_x86_64.whl", sdk_licence=SDK_LICENCE
-    ):
+    def wheel(self, directory, names, metadata, filename=wheel_name(), sdk_licence=SDK_LICENCE):
         path = pathlib.Path(directory) / filename
         with zipfile.ZipFile(path, "w") as archive:
             for name in names:
@@ -168,9 +207,17 @@ class Main(unittest.TestCase):
 
     def test_a_wheel_tagged_for_one_python_exits_one(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = self.wheel(tmp, GOOD, METADATA, "robotiq_mcp-3.2.0-cp312-cp312-linux_x86_64.whl")
+            path = self.wheel(tmp, GOOD, METADATA, wheel_name(abi=PY))
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(1, cw.main([path]))
+
+    def test_the_python_tag_that_the_pyproject_names_decides(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cw, "python_tag", return_value="cp399"):
+            named = self.wheel(tmp, GOOD, METADATA, wheel_name(python="cp399"))
+            other = self.wheel(tmp, GOOD, METADATA, wheel_name(python="cp312"))
+            self.assertEqual(0, cw.main([named]))
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(1, cw.main([other]))
 
     def test_a_windows_wheel_without_the_cpp_runtime_exits_one_and_names_it(self):
         with tempfile.TemporaryDirectory() as tmp:
