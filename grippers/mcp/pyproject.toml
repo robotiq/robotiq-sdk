@@ -58,7 +58,16 @@ input = "../../VERSION"
 regex = '(?P<value>\d+\.\d+\.\d+)'
 
 [tool.uv]
-cache-keys = [{ file = "pyproject.toml" }, { file = "../../VERSION" }]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "CMakeLists.txt" },
+    { file = "_backend/**" },
+    { file = "bindings/src/**" },
+    { file = "../sdk_cpp/**" },
+    { file = "../../cmake/**" },
+    { file = "../../common/**" },
+    { file = "../../VERSION" },
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "bindings/tests"]

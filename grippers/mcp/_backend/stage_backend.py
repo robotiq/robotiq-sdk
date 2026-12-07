@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import tempfile
 
+import editable_wheel
 from scikit_build_core import build as _skb
 
 PROJECT = pathlib.Path(__file__).resolve().parent.parent
@@ -35,10 +36,13 @@ IGNORED_NAMES = (
     ".env",
     ".pytest_cache",
     ".mypy_cache",
+    "_core*.so",
+    "_core*.pyd",
 )
 
 get_requires_for_build_wheel = _skb.get_requires_for_build_wheel
 get_requires_for_build_sdist = _skb.get_requires_for_build_sdist
+get_requires_for_build_editable = _skb.get_requires_for_build_wheel
 
 
 def _nanobind_licence():
@@ -128,4 +132,9 @@ def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
 
 def build_sdist(sdist_directory, config_settings=None):
     return _build(_skb.build_sdist, sdist_directory, config_settings)
+
+
+def build_editable(wheel_directory, config_settings=None, metadata_directory=None):
+    name = build_wheel(wheel_directory, config_settings, None)
+    editable_wheel.make_editable(pathlib.Path(os.path.abspath(wheel_directory)) / name, PROJECT / "robotiq_mcp")
     return name
