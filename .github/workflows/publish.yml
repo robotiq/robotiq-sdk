@@ -79,11 +79,11 @@ jobs:
       - name: Choose the legs of the wheel job
         id: legs
         run: |
-          matrix=$(jq -c --arg event "$GITHUB_EVENT_NAME" '{include: map(select(.pull_request or $event != "pull_request"))}' <<'JSON'
+          matrix=$(jq -c --arg event "$GITHUB_EVENT_NAME" '{include: map(select(.on_pull_requests or $event != "pull_request"))}' <<'JSON'
           [
-            {"name": "linux-x86_64", "os": "ubuntu-latest", "archs": "x86_64", "tags": "manylinux_*_x86_64", "pythons": "3.12", "pull_request": true},
-            {"name": "windows-x86_64", "os": "windows-latest", "archs": "AMD64", "tags": "win_amd64", "pythons": "3.12", "pull_request": true},
-            {"name": "macos", "os": "macos-latest", "archs": "arm64 x86_64", "tags": "macosx_11_0_arm64 macosx_11_0_x86_64", "pythons": "3.12 cpython-3.12-macos-x86_64", "pull_request": false}
+            {"name": "linux-x86_64", "os": "ubuntu-latest", "archs": "x86_64", "wheel_platforms": "manylinux_*_x86_64", "uvx_pythons": "3.12", "on_pull_requests": true},
+            {"name": "windows-x86_64", "os": "windows-latest", "archs": "AMD64", "wheel_platforms": "win_amd64", "uvx_pythons": "3.12", "on_pull_requests": true},
+            {"name": "macos", "os": "macos-latest", "archs": "arm64 x86_64", "wheel_platforms": "macosx_11_0_arm64 macosx_11_0_x86_64", "uvx_pythons": "3.12 cpython-3.12-macos-x86_64", "on_pull_requests": false}
           ]
           JSON
           )
@@ -144,7 +144,7 @@ jobs:
           cibuildwheel --output-dir wheelhouse dist/grippers/robotiq_grippers-*.tar.gz
       - name: Check that the leg built the wheels it should, and check them
         env:
-          TAGS: ${{ matrix.tags }}
+          TAGS: ${{ matrix.wheel_platforms }}
         run: |
           read -ra tags <<< "$TAGS"
           for tag in "${tags[@]}"; do
@@ -155,7 +155,7 @@ jobs:
           python grippers/sdk_python/tools/check_wheel.py "${wheels[@]}"
       - name: Start the server with uvx from these wheels, without building anything
         env:
-          PYTHONS: ${{ matrix.pythons }}
+          PYTHONS: ${{ matrix.uvx_pythons }}
         run: |
           python -m pip install uv
           version=$(basename dist/mcp/robotiq_mcp-*.whl | cut -d- -f2)
