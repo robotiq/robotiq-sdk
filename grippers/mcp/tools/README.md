@@ -84,6 +84,14 @@ Visual C++ Redistributable can import it. It does not check the platform tag:
 a plain Linux build is tagged `linux_x86_64`, which a package index rejects,
 and that belongs with publication.
 
+`--platforms "TAG TAG"` checks the set of wheels that a build of
+`.github/workflows/publish.yml` must have made: one wheel for each platform tag
+(shell patterns, such as `manylinux_*_x86_64`) and no other, each carrying the
+`abi3` tag. When the set is wrong the check says so and stops, without opening
+the wheels. `--python-tag` prints the Python that `wheel.py-api` names (for
+example `cp312`), which the workflow gives cibuildwheel to build for, so that
+Python is written in `pyproject.toml` only.
+
 ## Tests
 
 `test_check_parity.py` runs the tool on temporary copies of the real binding
