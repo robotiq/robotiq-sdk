@@ -212,15 +212,26 @@ echo ""
 # skipped: it would find nothing and stop on an interactive "continue anyway?".
 # Scanned out of all the arguments so --sim works wherever it sits on the line.
 SIM=0
+# --no-tsf drives the gripper alone, so there is no sensor to look for.
+NO_TSF=0
+# --web: with no sensor the viewer runs with the gripper alone, so a missing
+# sensor is no reason to stop and ask.
+WEB=0
 for arg in "$@"; do
     if [ "$arg" = "--sim" ]; then SIM=1; fi
+    if [ "$arg" = "--no-tsf" ]; then NO_TSF=1; fi
+    if [ "$arg" = "--web" ]; then WEB=1; fi
 done
 
 if [ "$SIM" = "1" ]; then
     echo "Simulation mode: skipping device detection."
+elif [ "$NO_TSF" = "1" ]; then
+    echo "Gripper only: skipping the tactile sensor detection."
 else
 devices="$(find_sensor_devices_mac || true)"
-if [ -z "$devices" ]; then
+if [ -z "$devices" ] && [ "$WEB" = "1" ]; then
+    echo -e "${YELLOW}No tactile sensor detected: the viewer will run with the gripper only.${NC}"
+elif [ -z "$devices" ]; then
     echo -e "${YELLOW}No Robotiq sensor detected on USB.${NC}"
     echo ""
     echo "Troubleshooting:"

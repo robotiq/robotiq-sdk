@@ -971,6 +971,40 @@ def connect_gripper(args, skip_ports=()):
     return GripperController(gripper, device)
 
 
+def run_gripper_only(args, reason="not looking for the tactile sensor"):
+    """--no-tsf: the web viewer for the gripper alone, no tactile sensor.
+
+    For trying the gripper out: the 3D view follows its opening, and the
+    position, speed and force sliders drive it. Unlike the full viewer, here
+    the gripper is the whole point, so not finding one is an error.
+    """
+    from web_viewer import run_web_viewer
+
+    print(f"Gripper only: {reason}\n")
+    if args.sim and not args.gripper_port:
+        from tools.simulate_sensor import simulated_gripper
+        print("Simulation: simulated gripper, no hardware\n")
+        run_web_viewer(None, port=args.port, gripper=simulated_gripper())
+        return 0
+
+    gripper = connect_gripper(args, [args.ft_port])
+    if gripper is None:
+        print("\nError: no gripper found.")
+        print("\nTroubleshooting:")
+        print("1. Check that the gripper is powered (24 V) and its USB/RS485 adapter is plugged in")
+        print("2. Name its port: --gripper-port COM7 (Windows), /dev/ttyUSB0 (Linux),")
+        print("   /dev/cu.usbserial-XXXX (macOS)")
+        print("3. On Linux, check that you are in the dialout group: groups")
+        print("\nAvailable ports:")
+        for p in serial.tools.list_ports.comports():
+            print(f"  {p.device}: {p.description}")
+        return 1
+    ft_source = None if args.sim else connect_ft_sensor(args, [gripper.port])
+    print()
+    run_web_viewer(None, port=args.port, ft_source=ft_source, gripper=gripper)
+    return 0
+
+
 def main():
     """Main entry point"""
     parser = argparse.ArgumentParser(description="Robotiq Tactile Sensor Monitor")
@@ -991,6 +1025,9 @@ def main():
                         help='do not look for a gripper; no gripper controls')
     parser.add_argument('--sim', action='store_true',
                         help='synthetic data, no hardware attached (implies --web)')
+    parser.add_argument('--no-tsf', action='store_true',
+                        help='gripper only: no tactile sensor, just the gripper '
+                             'and its controls (implies --web)')
     parser.add_argument('--static-floor', type=int, default=None, metavar='COUNTS',
                         help='suppress static taxel deflections below this many '
                              'counts (default: 25; 0 shows every count)')
@@ -1002,9 +1039,13 @@ def main():
         return 1
 
     print("=" * 80)
-    print("Simple Tactile Sensor Check Tool".center(80))
+    print(("Robotiq Gripper Viewer" if args.no_tsf
+           else "Simple Tactile Sensor Check Tool").center(80))
     print("=" * 80)
     print()
+
+    if args.no_tsf:
+        return run_gripper_only(args)
 
     if args.sim:
         from tools.simulate_sensor import (FakeMonitor, SimulatedFingertipForce,
@@ -1067,6 +1108,11 @@ def main():
 
         # Find sensor
         port = monitor.find_sensor()
+        if not port and args.web:
+            # The web viewer is useful with the gripper alone, so a missing
+            # sensor is not the end of it: show what there is.
+            print()
+            return run_gripper_only(args, "no tactile sensor found")
         if not port:
             print("\nError: Tactile sensor not found!")
             print("\nTroubleshooting:")

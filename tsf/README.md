@@ -59,6 +59,8 @@ cd tsf/sensor_quickstart
 run_web_viewer.bat
 ```
 
+**Gripper only** (no tactile sensor: the 3D gripper and its controls): `./run_gripper_viewer.sh` or `run_gripper_viewer.bat`. See [sensor_quickstart](sensor_quickstart/README.md#gripper-only-no-tactile-sensor).
+
 ### [utils](utils/)
 
 Platform utilities for device setup:

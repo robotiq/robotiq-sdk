@@ -120,6 +120,24 @@ opens and closes the fingers, so keep the space between them clear. Like
 the force/torque sensor, a missing gripper is reported and stepped over: the
 panel is just not shown.
 
+### Gripper only (no tactile sensor)
+
+To just try out a 2F gripper, with no TSF fingertips plugged in:
+
+```bash
+./run_gripper_viewer.sh        # Linux and macOS
+run_gripper_viewer.bat         # Windows
+```
+
+`run_web_viewer` does the same when it finds no tactile sensor.
+The page shows only the 3D gripper, which follows its opening, and the
+**Gripper control** panel. The launcher skips the tactile sensor setup. On
+Linux it checks that you can open the USB serial adapter; if not, add yourself
+to its group (`sudo usermod -aG dialout $USER`) and log out and back in. The
+gripper is found automatically, or name its port with `--gripper-port`. A
+force/torque sensor, if connected, is still shown. Add `--sim` to try it with
+a simulated gripper.
+
 ### Simulation
 
 ```bash
@@ -144,6 +162,7 @@ be run directly.
 |---|---|
 | `--port N` | HTTP port (default 8080; the WebSocket uses N+1) |
 | `--sim` | synthetic data, no hardware |
+| `--no-tsf` | gripper only: no tactile sensor (what `run_gripper_viewer` passes) |
 | `--ft-port DEV` | force/torque serial port (default: autodetect among USB serial adapters) |
 | `--no-ft` | skip the force/torque sensor entirely |
 | `--gripper-port DEV` | gripper serial port (default: autodetect among USB serial adapters; with `--sim`, drives that real gripper) |
@@ -398,6 +417,9 @@ sensor_quickstart/
 ├── run_web_viewer.sh        # Linux and macOS launcher (web UI)
 ├── run_web_viewer_mac.sh    # macOS launcher (web UI)
 ├── run_web_viewer.bat       # Windows launcher (web UI)
+├── run_gripper_viewer.sh    # Linux and macOS launcher (web UI, gripper only)
+├── run_gripper_viewer_mac.sh # macOS launcher (web UI, gripper only)
+├── run_gripper_viewer.bat   # Windows launcher (web UI, gripper only)
 ├── tools/                   # Simulator, sensor probes, geometry generator
 │   ├── simulate_sensor.py   #   --sim runs the viewer on synthetic data
 │   ├── imu_axes.py          #   which IMU axis is which, on hardware
