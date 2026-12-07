@@ -230,6 +230,19 @@ def test_the_script_reports_an_error_answer_with_the_name_of_the_method():
     assert "initialize failed" in done.stderr
 
 
+def test_the_script_fails_at_once_on_an_error_that_names_no_request(capsys):
+    script = load_script()
+    script.TIMEOUT_SECONDS = 5
+    unparsed = {"id": None, "error": {"code": -32700, "message": "Parse error"}}
+
+    status = script.main(serving(initialize=[unparsed]))
+
+    assert status == 1
+    err = capsys.readouterr().err
+    assert "initialize failed" in err
+    assert "Parse error" in err
+
+
 def test_the_script_fails_cleanly_on_an_answer_with_neither_a_result_nor_an_error():
     done = smoke(*serving(initialize=[{}]))
 

@@ -78,7 +78,8 @@ def request(server, lines, deadline, identifier, method, params=None):
             message = None
         if not isinstance(message, dict):
             raise SmokeFailure(f"the command wrote a line that is not valid JSON-RPC: {line!r}")
-        if "method" in message or message.get("id") != identifier:
+        names_no_request = "error" in message and message.get("id") is None
+        if "method" in message or (message.get("id") != identifier and not names_no_request):
             continue
         if "error" in message:
             raise SmokeFailure(f"{method} failed: {message['error']}")
