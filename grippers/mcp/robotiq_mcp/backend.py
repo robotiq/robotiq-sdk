@@ -7,6 +7,10 @@ REQUEST_STAYS = (
     "its power, in which case it comes back not activated and does nothing by itself."
 )
 HEALTH_HOLDS_THE_ADVICE = "gripper_get_health says what can be done about the fault."
+RECOVERY_EFFECT = (
+    "releases anything the gripper holds and moves the fingers through their full range, so the jaws should be "
+    "cleared first if they can be"
+)
 Outcome = Literal["reached", "stopped_on_object", "incomplete", "refused"]
 RecoveryOutcome = Literal["recovered", "incomplete", "refused"]
 ActivationOutcome = Literal["activated", "incomplete", "refused"]
