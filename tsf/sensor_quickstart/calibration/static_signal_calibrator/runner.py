@@ -154,9 +154,10 @@ class Runner:
         cur = self.current
         cur_info = None
         if cur:
+            g_force = self.force_of(cur.speed, cur.position)      # the line pressed: the force changes with it
             cur_info = {"index": cur.index, "position": cur.position, "rep": cur.rep, "speed": cur.speed,
-                        "grip_force": self.force_of(cur.speed),
-                        "force_per_taxel": self.force_of(cur.speed) / len(an.loaded_taxels(cur.position)),
+                        "grip_force": g_force,
+                        "force_per_taxel": g_force / len(an.loaded_taxels(cur.position)),
                         "t_start": cur.t_start, "t_close": cur.t_close or None,
                         "t_contact": cur.t_contact, "t_open": cur.t_open or None, "phase": self.grip_phase}
         return {
@@ -324,8 +325,9 @@ class Runner:
             "speeds": an.SPEEDS, "repeats": self.cfg["repeats"], "force": an.FORCE_PARAM,
             "open_speed": an.OPEN_SPEED,
             "timing": {k: self.cfg[k] for k in an.DEFAULT_TIMING},
-            "force_profile": getattr(self.force_table, "name", None),
-            "force_table": [[s, f] for s, f in self.force_table.rows],
+            **self.force_table.to_session(),
+            # grip force of each position at each speed, as used for the points
+            "grip_forces": self.force_table.positions_table(self.positions),
             "clock_scale": self.clock.scale,
             "fit_method": an.DEFAULT_FIT,
         }
@@ -659,6 +661,7 @@ def write_outputs(out_dir: Path, session: dict, records, results, force_of, timi
     kc = an.k_check(fits)
     files = {}
     curves = {}
+    spread = an.spread_coefs(res)      # None for a full-pad session
     sensor = session["sensor"]
     an.write_grips_csv(out_dir / "grips.csv", records, results)
     an.write_points_csv(out_dir / "points.csv", res, outliers)
@@ -680,12 +683,17 @@ def write_outputs(out_dir: Path, session: dict, records, results, force_of, timi
             csv_name = f"tsf_calibration_{an.file_part(sensor)}{suffix}.csv"   # no / : * ? in a file name
             inc_name = f"tactile_calibration_{an.slug(sensor)}{suffix}.inc"
             curves[m] = an.force_curve(res, outliers, m_full)
-            an.write_calibration_csv(out_dir / csv_name, sensor, m_full, curves[m])
-            an.write_inc(out_dir / inc_name, sensor, session["fingers"], m_full, note, curves[m])
+            an.write_calibration_csv(out_dir / csv_name, sensor, m_full, curves[m], spread)
+            an.write_inc(out_dir / inc_name, sensor, session["fingers"], m_full, note, curves[m], spread)
             key = "calibration" + ("_free" if m == "free" else "")
             files[key + "_csv"], files[key + "_inc"] = csv_name, inc_name
     data = an.report_data(session, res, full, filled, force_of, timing, outliers)
     data["k_check"] = kc                    # from the fitted taxels only, not the filled ones
+    data["spread"] = spread                 # per pad and taxel: S_m2, S_m1, S_p1, S_p2, or None
+    # grips whose force a force sensor measured (they do not use the profile)
+    data["measured"] = sum(1 for r in records if not r.discarded and r.measured_force is not None)
+    data["per_line"] = bool(getattr(force_of, "per_line", False))
+    data["estimated_from"] = getattr(force_of, "estimated_from", None)   # one line measured, the others estimated
     write_report(out_dir / "report.html", data)
     files.update({"report": "report.html", "points": "points.csv", "fits": "fits.csv", "grips": "grips.csv",
                   "raw": "raw/", "session": "session.json"})
@@ -694,7 +702,7 @@ def write_outputs(out_dir: Path, session: dict, records, results, force_of, timi
                         "flagged": sum(1 for r in res if r.flags),
                         "early": sum(1 for r in res if an.FLAG_EARLY in r.flags),
                         "outliers": len(outliers), "fit_method": fit_method, "k_check": kc,
-                        "force_curve": curves}
+                        "force_curve": curves, "spread": an.spread_summary(spread)}
     files["_fits"] = [[f and {k: v for k, v in f.items()} for f in pad] for pad in full]
     return files
 
@@ -704,11 +712,13 @@ def rebuild(out_dir: Path, force_of=None):
     out_dir = Path(out_dir)
     session = json.loads((out_dir / "session.json").read_text(encoding="utf-8"))
     if force_of is None:
-        force_of = an.ForceTable(session["force_table"])
-    elif getattr(force_of, "rows", None) and [list(r) for r in force_of.rows] != session.get("force_table"):
+        force_of = an.ForceTable.from_session(session)
+    elif hasattr(force_of, "to_session") and (force_of.rows, force_of.columns) != (
+            (saved := an.ForceTable.from_session(session)).rows, saved.columns):
         # analysed with another table: record it, so the session says which forces its files use
-        session["force_table"] = [[s, f] for s, f in force_of.rows]
-        session["force_profile"] = getattr(force_of, "name", None)
+        # (grips with a measured force keep it, whatever the table)
+        session.update(force_of.to_session())
+        session["grip_forces"] = force_of.positions_table([an.parse_position(p) for p in session["positions"]])
         (out_dir / "session.json").write_text(json.dumps(session, indent=2), encoding="utf-8")
     timing = session["timing"]
     records = an.read_grips_csv(out_dir / "grips.csv")

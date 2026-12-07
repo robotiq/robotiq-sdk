@@ -21,7 +21,7 @@ Fit methods (calibration.md 2.10 and 2.11):
   contacts cover whole taxels.
 
 Both methods also record the free-fit K of each taxel (K_free): its median
-over the sensor is checked against the standard K (k_check()).
+over the sensor is reported, for information (k_check()).
 
 Each calibration file also carries a force curve (force_curve()): the curve
 Cmax * F / (F + K) fitted to the sensor's calibrated counts, to estimate a
@@ -29,8 +29,18 @@ force from a standard count (calibration.md 2.12).
 
 The calibration files also have a column A for a contact term, always 0.
 
-F is the force on the taxel: the grip force (from the speed -> force table)
-shared evenly by the taxels the socks load on that pad.
+Load spread (spread_coefs()): under a line, the taxels of the other rows of
+the same column also read a share of the line taxel's count, up to two rows
+away. Each calibration row carries these shares, S_m2, S_m1, S_p1, S_p2 (rows
+-2, -1, +1, +2 of the same column), measured on the line grips; the
+calibrated counts remove them before the taxel formula (calibration.md 2.12).
+A full-pad session cannot measure them: its files carry zeros.
+
+F is the force on the taxel: the grip force shared evenly by the taxels the
+socks load on that pad. The grip force is the force profile's at the grip's
+speed and on the line pressed (it changes with the line, calibration.md 2.3),
+or, when a force sensor measured each grip, that grip's measured force
+(GripRecord.measured_force).
 """
 
 import csv
@@ -57,11 +67,6 @@ STD_CMAX, STD_K = 1200.0, 6.0
 FIT_METHODS = ("gain", "free")
 DEFAULT_FIT = "gain"
 OLD_FIT_NAMES = {"k6": "gain"}   # the name the gain method had in older sessions
-# A sensor whose median free-fit K is outside this range does not follow the
-# standard shape: with "gain" its taxels still match each other, but its
-# standard counts drift from the standard curve 1200 F / (F + 6), so a force
-# needs the sensor's force curve (calibration.md 2.11.2 and 2.12).
-K_OK_RANGE = (4.5, 8.0)
 # K is only measurable on points that reach well past it: below about 2 K the
 # response is nearly linear and the free fit cannot tell K from Cmax / K. The
 # full-pad socks (up to ~4 N per taxel) never reach this; the line test does.
@@ -121,55 +126,173 @@ def parse_position(name: str):
     return int(a) if not b else int(a) + 0.5
 
 
-# Force profiles: one CSV per gripper (rSP,force_N, '#' comment lines first),
-# chosen on the Setup page. The example is the gripper the calibration was
-# developed on; another 2F-85 can grip with a different force.
+# Force profiles: one CSV per gripper ('#' comment lines first), chosen on the
+# Setup page: 2F-85_default.csv (measured on one gripper at Robotiq) and the
+# user's own, 2F-85_<serial>.csv, copied from _template.csv. Files whose name
+# starts with "_" are not profiles and are not listed. The grip force changes
+# with the line the indenter presses (lower on line 0 at the top of the
+# finger, higher on line 6, calibration.md 2.3), so a profile gives L3, the
+# standard line, at least, and every line at best: rSP,L0,L1,...,L6, and
+# optionally "full" for the full-pad socks. The older rSP,force_N profiles
+# give the same force on every position.
 PROFILE_DIR = Path(__file__).resolve().with_name("force_profiles")
-DEFAULT_PROFILE = "2F-85_TSF_example"
+DEFAULT_PROFILE = "2F-85_default"
+SAME_FORCE = "force_N"              # column of a profile with one force for every position
+# Line shape of the 2F-85 grip force, measured on two grippers with a load
+# cell (calibration.md 2.3): above the low-speed floor F0 (the lowest force of
+# the profile), the force on line L is (F_mean - F0) * (1 + LINE_SLOPE (L - 3)).
+# A profile measured on one line only gets the other lines from this shape.
+LINE_SLOPE = 0.068
+STANDARD_LINE = "L3"            # the line a profile measures at least (the middle of the pad)
+FULL_COLUMN = "full"                # column of the full-pad socks
+
+
+def _line_of_column(name: str) -> Optional[int]:
+    """"L3" -> 3; any other column name -> None."""
+    if len(name) >= 2 and name[0] == "L" and name[1:].isdigit() and int(name[1:]) < LINES:
+        return int(name[1:])
+    return None
 
 
 class ForceTable:
-    """Grip force (N) of the 2F-85 with TSF against the speed rSP, interpolated."""
+    """Grip force (N) of the 2F-85 with TSF against the speed rSP and the
+    position of the socks, interpolated linearly on both.
 
-    def __init__(self, rows, name=None, description=""):
-        rows = sorted((float(s), float(f)) for s, f in rows)
+    rows: [rSP, force of each column...]; columns: the column names, any of
+    "L0" to "L6" (one per line), "full" (full-pad socks) and "force_N" (the
+    same force everywhere). The rows of a single force_N column can be given
+    as (rSP, force) pairs, as in the older profiles and sessions.
+
+    force(speed, position): position k (line k) reads column Lk; between two
+    lines (k + 0.5) or on a line without a column, the force is interpolated
+    between the nearest line columns (the end columns beyond them). The full
+    pad (None) reads "full", else "force_N", else the mean of the line
+    columns. A line without any L column reads "force_N", else "full".
+
+    With a single line column (for example only L3 measured), the other lines
+    are estimated with the standard line shape (LINE_SLOPE): F(L) = F0 +
+    (F_ref - F0) * (1 + LINE_SLOPE (L - 3)) / (1 + LINE_SLOPE (ref - 3)), F0
+    the lowest force of that column (the low-speed floor).
+    """
+
+    def __init__(self, rows, name=None, description="", columns=(SAME_FORCE,)):
+        columns = [str(c).strip() for c in columns]
+        if not columns:
+            raise ValueError("the force table needs at least one force column")
+        bad = [c for c in columns if c not in (SAME_FORCE, FULL_COLUMN) and _line_of_column(c) is None]
+        if bad:
+            raise ValueError(f"unknown force column {bad[0]!r}: use L0 to L{LINES - 1}, {FULL_COLUMN} or {SAME_FORCE}")
+        if len(set(columns)) != len(columns):
+            raise ValueError("a force column is given twice")
+        if any(_line_of_column(c) is not None for c in columns) and STANDARD_LINE not in columns:
+            raise ValueError(f"a profile with line columns needs {STANDARD_LINE}, the standard line: "
+                             f"measure at least {STANDARD_LINE}, all lines at best")
+        rows = sorted([float(v) for v in r] for r in rows)
         if len(rows) < 2:
             raise ValueError("the force table needs at least 2 rows")
-        if any(f <= 0 for _, f in rows):
+        if any(len(r) != 1 + len(columns) for r in rows):
+            raise ValueError(f"every row needs rSP and {len(columns)} force(s)")
+        if any(f <= 0 or not math.isfinite(f) for r in rows for f in r[1:]):
             raise ValueError("every force must be above 0 N")
-        self.rows = rows
+        self.columns = columns
+        self.rows = [tuple(r) for r in rows]
         self.name = name
         self.description = description
         self._s = np.array([r[0] for r in rows])
-        self._f = np.array([r[1] for r in rows])
+        self._f = {c: np.array([r[1 + i] for r in rows]) for i, c in enumerate(columns)}
+        self._lines = sorted((_line_of_column(c), c) for c in columns if _line_of_column(c) is not None)
+
+    @property
+    def per_line(self) -> bool:
+        """True when the force changes with the line: measured on each line,
+        or on one line and estimated on the others."""
+        return bool(self._lines)
+
+    @property
+    def estimated_from(self) -> Optional[str]:
+        """The one line column the other lines are estimated from, or None."""
+        return self._lines[0][1] if len(self._lines) == 1 else None
 
     @classmethod
     def load(cls, path):
         path = Path(path)
-        with open(path, newline="", encoding="utf-8") as fh:
+        # utf-8-sig and the trailing commas: a file saved from a spreadsheet
+        with open(path, newline="", encoding="utf-8-sig") as fh:
             lines = fh.read().splitlines()
-        notes = [l.lstrip()[1:].strip() for l in lines if l.lstrip().startswith("#")]
-        data = [l for l in lines if l.strip() and not l.lstrip().startswith("#")]
-        reader = csv.DictReader(data)
-        if not reader.fieldnames or not {"rSP", "force_N"} <= set(reader.fieldnames):
-            raise ValueError("the header must be rSP,force_N")
-        rows = [(r["rSP"], r["force_N"]) for r in reader]
-        return cls(rows, name=path.stem, description=" ".join(notes))
+        notes = [l.lstrip()[1:].strip().rstrip(",").strip() for l in lines if l.lstrip().startswith("#")]
+        data = [l for l in lines if l.strip(" ,") and not l.lstrip().startswith("#")]
+        reader = csv.reader(data)
+        header = [h.strip() for h in next(reader, [])]
+        while header and not header[-1]:
+            header.pop()
+        if len(header) < 2 or header[0] != "rSP":
+            raise ValueError(f"the header must be rSP then the force columns: rSP,L0,...,L{LINES - 1} "
+                             f"(one per line), or rSP,{SAME_FORCE}")
+        rows = [[v.strip() for v in r] + [""] * (len(header) - len(r)) for r in reader]
+        rows = [r[:len(header)] for r in rows if any(r[1:len(header)])]     # rows with at least one force
+        # a column left empty (a line not measured, as in _template.csv) is dropped
+        keep = [0] + [j for j in range(1, len(header)) if any(r[j] for r in rows)]
+        for j in keep[1:]:
+            if not all(r[j] for r in rows):
+                raise ValueError(f"column {header[j]}: give a force at every speed, or leave the whole column empty")
+        rows = [[r[j] for j in keep] for r in rows]
+        return cls(rows, name=path.stem, description=" ".join(n for n in notes if n),
+                   columns=[header[j] for j in keep[1:]])
 
-    def __call__(self, speed: float) -> float:
-        return float(np.interp(speed, self._s, self._f))
+    @classmethod
+    def from_session(cls, session: dict):
+        """The table saved in a session.json (force_table, force_columns; the
+        older sessions have a single force_N column)."""
+        return cls(session["force_table"], name=session.get("force_profile"),
+                   columns=session.get("force_columns") or (SAME_FORCE,))
+
+    def to_session(self) -> dict:
+        return {"force_profile": self.name, "force_table": [list(r) for r in self.rows],
+                "force_columns": list(self.columns)}
+
+    def _col(self, name, speed):
+        return float(np.interp(speed, self._s, self._f[name]))
+
+    def __call__(self, speed: float, position=None) -> float:
+        if position is None:
+            for c in (FULL_COLUMN, SAME_FORCE):
+                if c in self._f:
+                    return self._col(c, speed)
+            if len(self._lines) == 1:
+                return float(np.mean([self(speed, k) for k in range(LINES)]))
+            return float(np.mean([self._col(c, speed) for _, c in self._lines]))
+        if not self._lines:
+            return self._col(SAME_FORCE if SAME_FORCE in self._f else FULL_COLUMN, speed)
+        if len(self._lines) == 1:
+            ref, c = self._lines[0]
+            f0, f = float(self._f[c].min()), self._col(c, speed)
+            shape = (1 + LINE_SLOPE * (float(position) - 3)) / (1 + LINE_SLOPE * (ref - 3))
+            return f0 + max(0.0, f - f0) * shape
+        lines = [k for k, _ in self._lines]
+        return float(np.interp(float(position), lines, [self._col(c, speed) for _, c in self._lines]))
+
+    def positions_table(self, positions, speeds=None) -> dict:
+        """{position name: [[rSP, grip force], ...]} at the calibration speeds."""
+        speeds = SPEEDS if speeds is None else speeds
+        return {position_name(p): [[s, round(self(s, p), 2)] for s in speeds] for p in positions}
 
 
 def list_force_profiles(folder=PROFILE_DIR) -> List[dict]:
-    """The force profiles of the folder, the example first: name, description,
-    rows, or the error that makes a file unusable."""
+    """The force profiles of the folder, the default first: name, description,
+    columns, rows ([rSP, force of each column]), or the error that makes a
+    file unusable. Files whose name starts with "_" (the template) are left out."""
     out = []
-    for p in sorted(Path(folder).glob("*.csv")):
+    for p in sorted(q for q in Path(folder).glob("*.csv") if not q.name.startswith("_")):
         try:
             t = ForceTable.load(p)
-            out.append({"name": t.name, "description": t.description, "rows": [[s, f] for s, f in t.rows]})
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            out.append({"name": p.stem, "description": "", "rows": [], "error": str(exc)})
+            out.append({"name": t.name, "description": t.description, "columns": t.columns,
+                        "per_line": t.per_line, "estimated_from": t.estimated_from,
+                        "rows": [list(r) for r in t.rows],
+                        "line_forces": t.positions_table(range(LINES)) if t.per_line else None})
+        except (OSError, ValueError, KeyError, TypeError, StopIteration) as exc:
+            out.append({"name": p.stem, "description": "", "columns": [], "per_line": False,
+                        "estimated_from": None, "line_forces": None, "rows": [],
+                        "error": str(exc)})
     out.sort(key=lambda x: (x["name"] != DEFAULT_PROFILE, x["name"].lower()))
     return out
 
@@ -177,7 +300,7 @@ def list_force_profiles(folder=PROFILE_DIR) -> List[dict]:
 def load_force_profile(name: str, folder=PROFILE_DIR) -> ForceTable:
     """A profile of the folder by name (file name without .csv)."""
     path = Path(folder) / f"{name}.csv"
-    if Path(name).name != name or not path.is_file():
+    if Path(name).name != name or name.startswith("_") or not path.is_file():
         raise ValueError(f"no force profile named {name!r} in {folder}")
     return ForceTable.load(path)
 
@@ -244,6 +367,8 @@ class GripRecord:
     t_end     recording ends, just before the next grip's baseline
     settled   the wait after the open saw the counts back (None: not recorded,
               older sessions; the end level is checked instead)
+    measured_force  grip force measured by a force sensor during the hold (N),
+              used instead of the force profile; None: the profile's
     """
     index: int
     position: Optional[int]
@@ -256,6 +381,7 @@ class GripRecord:
     t_end: float = 0.0
     discarded: bool = False
     settled: Optional[bool] = None
+    measured_force: Optional[float] = None
     tsf_t: list = field(default_factory=list)
     tsf_c: list = field(default_factory=list)      # 56 counts per frame, pad 0 then pad 1
     grip: list = field(default_factory=list)       # (t, gPO, gOBJ, gCU)
@@ -299,7 +425,7 @@ def _window(t, c, lo, hi):
 def extract(rec: GripRecord, timing: dict, force_of) -> GripResult:
     """The count-to-force points and the load/unload figures of one grip."""
     loaded = loaded_taxels(rec.position)
-    G = force_of(rec.speed)
+    G = rec.measured_force if rec.measured_force is not None else force_of(rec.speed, rec.position)
     F = G / len(loaded)
     flags = []
     t = np.asarray(rec.tsf_t, dtype=float)
@@ -511,27 +637,23 @@ def fit_method_of(fits) -> Optional[str]:
 
 def k_check(fits) -> Optional[dict]:
     """Median and spread of the free-fit K of the fitted taxels measured up to
-    K_CHECK_MIN_FORCE at least, and whether the median is inside K_OK_RANGE.
-    None if no taxel has a K_free. With points only below that force, "ok" is
-    None: K cannot be measured, nothing is checked."""
+    K_CHECK_MIN_FORCE at least, for information: the gain method does not
+    need it to be 6 N (all taxels share one K, the force curve follows the
+    sensor's shape). None if no taxel has a K_free; median None when the
+    points stay below that force."""
     fitted = [f for pad in fits for f in pad if f and not f.get("filled") and f.get("K_free") is not None]
     if not fitted:
         return None
     ks = [f["K_free"] for f in fitted if f["f_max"] >= K_CHECK_MIN_FORCE]
     if not ks:
         top = max(f["f_max"] for f in fitted)
-        return {"median": None, "p10": None, "p90": None, "ok": None, "range": list(K_OK_RANGE),
-                "text": f"K not checked: the points stop at {top:.1f} N per taxel, too low to measure K "
+        return {"median": None, "p10": None, "p90": None,
+                "text": f"K not measured: the points stop at {top:.1f} N per taxel, too low to measure K "
                         f"(needs {K_CHECK_MIN_FORCE:g} N, the line test reaches it)."}
     med = float(np.median(ks))
     p10, p90 = (float(v) for v in np.percentile(ks, [10, 90]))
-    ok = K_OK_RANGE[0] <= med <= K_OK_RANGE[1]
-    text = (f"Median free-fit K {med:.1f} N (10th to 90th percentile {p10:.1f} to {p90:.1f} N), "
-            + ("close to the standard K of 6 N." if ok else
-               f"outside {K_OK_RANGE[0]:g} to {K_OK_RANGE[1]:g} N: with the gain method the taxels still match "
-               "each other, but the standard counts do not follow the standard curve 1200 F / (F + 6). "
-               "Estimate forces with the force curve of the calibration file."))
-    return {"median": med, "p10": p10, "p90": p90, "ok": ok, "range": list(K_OK_RANGE), "text": text}
+    text = f"Median free-fit K {med:.1f} N (10th to 90th percentile {p10:.1f} to {p90:.1f} N)."
+    return {"median": med, "p10": p10, "p90": p90, "text": text}
 
 
 # ---------------------------------------------------------------- files ---
@@ -553,24 +675,71 @@ def clean_name(text) -> str:
     return "".join(ch for ch in str(text or "") if ch.isprintable()).strip()[:64]
 
 
-def write_calibration_csv(path, sensor: str, fits, curve: Optional[dict] = None):
+# ---------------------------------------------------------- load spread ----
+
+SPREAD_ROWS = (-2, -1, 1, 2)        # row offsets of the S_m2, S_m1, S_p1, S_p2 columns
+SPREAD_FIELDS = ["S_m2", "S_m1", "S_p1", "S_p2"]
+SPREAD_MIN_COUNT = 100              # counts: a line taxel reading less is too noisy for a ratio
+
+
+def spread_coefs(results: List[GripResult]) -> Optional[list]:
+    """Load spread of every taxel, from the line grips: S[pad][taxel] =
+    [share of the row -2, -1, +1, +2 taxel of the same column]. For taxel
+    (R, c) and line L = R + offset, the share is count(R, c) / count(L, c)
+    over the grips on line L, median over the grips where the line taxel
+    reads more than SPREAD_MIN_COUNT. None without a line grip (full pad)."""
+    holds = [(r.position, np.asarray(r.hold, dtype=float)) for r in results
+             if r.ok and r.hold and r.position is not None and float(r.position) == int(r.position)]
+    if not holds:
+        return None
+    rows = TAXELS // 4
+    out = [[[0.0] * len(SPREAD_ROWS) for _ in range(TAXELS)] for _ in range(PADS)]
+    for pad in range(PADS):
+        for tx in range(TAXELS):
+            R, c = divmod(tx, 4)
+            for k, off in enumerate(SPREAD_ROWS):
+                L = R + off
+                if not 0 <= L < rows:
+                    continue
+                src = pad * TAXELS + L * 4 + c
+                ratio = [max(0.0, h[pad * TAXELS + tx]) / h[src] for pos, h in holds
+                         if int(pos) == L and h[src] > SPREAD_MIN_COUNT]
+                if ratio:
+                    out[pad][tx][k] = round(float(np.median(ratio)), 4)
+    return out
+
+
+def spread_summary(spread) -> Optional[list]:
+    """Per pad, the median share a taxel reads from the next row: a single
+    number for the summary and the page."""
+    if not spread:
+        return None
+    return [round(float(np.median([s[k] for s in spread[pad] for k in (1, 2) if s[k] > 0] or [0.0])), 4)
+            for pad in range(PADS)]
+
+
+def write_calibration_csv(path, sensor: str, fits, curve: Optional[dict] = None, spread=None):
     """The per-taxel table as CSV: a serial line, the force curve line (when
     there is one), a header, 56 rows. Its A column (a contact term) is
-    always 0."""
+    always 0. S_m2 to S_p2: the load spread (spread_coefs()), zeros when it
+    was not measured."""
     with open(path, "w", newline="", encoding="utf-8") as fh:
         fh.write(f"# serial: {sensor}\n")
         if curve:
             fh.write(f"# force_curve: Cmax={curve['Cmax']:.1f}, K={curve['K']:.3f}\n")
-        fh.write("pad,taxel,A,Cmax,K,f_min,f_max\n")
+        fh.write("pad,taxel,A,Cmax,K,f_min,f_max," + ",".join(SPREAD_FIELDS) + "\n")
         for pad in range(PADS):
             for tx in range(TAXELS):
                 f = fits[pad][tx]
-                fh.write(f"{pad},{tx},0.0000,{f['Cmax']:.4f},{f['K']:.6f},{f['f_min']:.4f},{f['f_max']:.4f}\n")
+                s = spread[pad][tx] if spread else [0.0] * len(SPREAD_ROWS)
+                fh.write(f"{pad},{tx},0.0000,{f['Cmax']:.4f},{f['K']:.6f},{f['f_min']:.4f},{f['f_max']:.4f},"
+                         + ",".join(f"{v:.4f}" for v in s) + "\n")
 
 
-def write_inc(path, sensor: str, fingers: List[str], fits, note: str, curve: Optional[dict] = None):
+def write_inc(path, sensor: str, fingers: List[str], fits, note: str, curve: Optional[dict] = None, spread=None):
     """The same table as a C++ SensorCalibration initialiser: the sensor
-    name, then two pads of 28 {A, Cmax, K, f_min, f_max} rows."""
+    name, then two pads of 28 {A, Cmax, K, f_min, f_max} rows; then the load
+    spread as a separate float array [2][28][4] (S_m2, S_m1, S_p1, S_p2)."""
     name = "k" + "".join(part.capitalize() for part in slug(sensor).split("_"))
     one_line = lambda s: " ".join(str(s).split())          # nothing ends a // comment early
     c_str = one_line(sensor).replace("\\", "\\\\").replace('"', '\\"')
@@ -586,7 +755,7 @@ def write_inc(path, sensor: str, fingers: List[str], fits, note: str, curve: Opt
         about.append(f"// Force curve: standard count = {curve['Cmax']:.1f} * F / (F + {curve['K']:.3f}), "
                      f"so F = {curve['K']:.3f} * c_std / ({curve['Cmax']:.1f} - c_std).")
     if kc:
-        about.append(("// NOTE: " if kc["ok"] is False else "// ") + kc["text"])
+        about.append("// " + kc["text"])
     lines = [
         "// Copyright (c) 2026 Robotiq, Inc.",
         "//",
@@ -611,12 +780,26 @@ def write_inc(path, sensor: str, fingers: List[str], fits, note: str, curve: Opt
             lines.append(f"         {{0.0, {f['Cmax']:.1f}, {f['K']:.3f}, {f['f_min']:.3f}, {f['f_max']:.3f}}},")
         lines.append("      }},")
     lines += ["   }}", "};", ""]
+    lines += [
+        "// Load spread: share of the direct count of the taxel 2 rows up, 1 up, 1 down, 2 down",
+        "// (same column) that each taxel also reads. Remove it before the formula: per pad and",
+        "// column, measured = (I + S) * direct (calibration.md 2.12)."
+        + ("" if spread else " Not measured (full-pad session): zeros."),
+        f"const float {name}Spread[2][28][4] = {{",
+    ]
+    for pad in range(PADS):
+        lines.append("   {")
+        for tx in range(TAXELS):
+            s = spread[pad][tx] if spread else [0.0] * len(SPREAD_ROWS)
+            lines.append("      {" + ", ".join(f"{v:.4f}f" for v in s) + "},")
+        lines.append("   },")
+    lines += ["};", ""]
     Path(path).write_text("\n".join(lines), encoding="utf-8")
 
 
 GRIP_FIELDS = ["index", "position", "rep", "speed", "grip_force_N", "force_per_taxel_N", "contact_gPO",
                "t_start", "t_close", "t_contact", "t_open", "t_end", "duration_s", "drift_counts",
-               "discarded", "flags", "settled"]
+               "discarded", "flags", "settled", "measured_force_N"]
 
 
 def write_grips_csv(path, records: List[GripRecord], results: Dict[int, GripResult]):
@@ -633,7 +816,8 @@ def write_grips_csv(path, records: List[GripRecord], results: Dict[int, GripResu
                         f"{rec.t_open:.3f}", f"{rec.t_end:.3f}", f"{rec.t_end - rec.t_start:.2f}",
                         f"{r.drift:.1f}" if r else "", int(rec.discarded),
                         "; ".join(r.flags) if r else "",
-                        "" if rec.settled is None else int(rec.settled)])
+                        "" if rec.settled is None else int(rec.settled),
+                        "" if rec.measured_force is None else f"{rec.measured_force:.3f}"])
 
 
 def read_grips_csv(path) -> List[GripRecord]:
@@ -647,7 +831,8 @@ def read_grips_csv(path) -> List[GripRecord]:
                 t_contact=float(row["t_contact"]) if row["t_contact"] else None,
                 t_open=float(row["t_open"]), t_end=float(row["t_end"]),
                 discarded=row["discarded"] == "1",
-                settled=None if row.get("settled", "") == "" else row["settled"] == "1"))
+                settled=None if row.get("settled", "") == "" else row["settled"] == "1",
+                measured_force=float(row["measured_force_N"]) if row.get("measured_force_N") else None))
     return out
 
 
@@ -742,6 +927,7 @@ def report_data(session: dict, results: List[GripResult], fits, filled, force_of
                     return float(np.median(v)) if v else None
 
                 per_speed[s] = {
+                    "F": float(np.median([r.force_per_taxel for r in rs])),
                     "curve": [round(float(v), 1) for v in np.median(curves, axis=0)],
                     "hold": float(np.median([r.hold[pad * TAXELS + tx] for r in rs])),
                     "after_02": med("after_02"), "after_1": med("after_1"),
@@ -754,12 +940,23 @@ def report_data(session: dict, results: List[GripResult], fits, filled, force_of
         taxels.append(row)
     return {"session": session, "timing": timing, "hys_dt": HYS_DT, "hys_before": HYS_BEFORE,
             "fit_method": fit_method_of(fits), "std": {"Cmax": STD_CMAX, "K": STD_K}, "k_check": k_check(fits),
-            "force_table": [[s, force_of(s)] for s in SPEEDS], "taxels": taxels,
+            "force_table": [[s, force_of(s)] for s in SPEEDS], "speeds": SPEEDS,
+            "forces": grip_forces(results), "taxels": taxels,
             "grips": {"total": len(results), "used": len(good),
                       "flagged": sum(1 for r in results if r.flags),
                       "early": sum(1 for r in results if FLAG_EARLY in r.flags),
                       "not_back": sum(1 for r in results if FLAG_NOT_BACK in r.flags),
                       "outliers": len(outliers)}}
+
+
+def grip_forces(results: List[GripResult]) -> dict:
+    """{position name: [[rSP, median grip force of its grips], ...]}: the
+    grip forces the points use, per position (from the profile, or measured)."""
+    by = {}
+    for r in results:
+        if r.ok:
+            by.setdefault(position_name(r.position), {}).setdefault(r.speed, []).append(r.grip_force)
+    return {k: [[s, round(float(np.median(v[s])), 2)] for s in sorted(v)] for k, v in by.items()}
 
 
 def to_json(obj) -> str:

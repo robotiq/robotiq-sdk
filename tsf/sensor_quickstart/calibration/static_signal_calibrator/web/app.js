@@ -42,6 +42,7 @@ function connect() {
       S.state = m.state;
       applyLive(m.live);
       liveTick(m.now);
+      touchTick(m.now);
     }
     render();
   };
@@ -187,6 +188,7 @@ function estimate() {
   $("s-lines").textContent = c.socks === "full" ? "1 position · full pad" : "All 7 · L0–L6";
 }
 ["s-socks", "s-rep", "s-wait"].forEach(id => $(id).addEventListener("input", estimate));
+$("s-socks").addEventListener("input", renderProfile);
 $("s-manual").onchange = e => { $("s-tsfport").disabled = $("s-gport").disabled = !e.target.checked; };
 $("detectBtn").onclick = () => send("detect", $("s-manual").checked ? { tsf_port: $("s-tsfport").value.trim() || null, gripper_port: $("s-gport").value.trim() || null } : {});
 $("actBtn").onclick = () => send("activate");
@@ -194,7 +196,7 @@ $("startBtn").onclick = () => { send("start", cfgFromForm()); showTab("collect")
 
 function fillProfiles(current) {
   const sel = $("s-profile"), keep = sel.value || current || S.defaultProfile;
-  sel.innerHTML = S.profiles.map(p => `<option value="${esc(p.name)}"${p.error ? " disabled" : ""}>${esc(p.name)}${p.name === S.defaultProfile ? " (example)" : ""}${p.error ? " · unusable: " + esc(p.error) : ""}</option>`).join("");
+  sel.innerHTML = S.profiles.map(p => `<option value="${esc(p.name)}"${p.error ? " disabled" : ""}>${esc(p.name)}${p.error ? " · unusable: " + esc(p.error) : ""}</option>`).join("");
   const ok = S.profiles.filter(p => !p.error);
   sel.value = ok.some(p => p.name === keep) ? keep : ok.length ? ok[0].name : "";
   renderProfile();
@@ -204,13 +206,28 @@ function renderProfile() {
   const example = !!p && p.name === S.defaultProfile;
   w.className = "prof-warn" + (!p ? " bad" : example ? " example" : "");
   $("profTitle").textContent = !p ? "⚠ No usable force profile in force_profiles/. Add one (steps below) and reload the page."
-    : example ? "⚠ This is the example profile, measured on one 2F-85 at Robotiq. It may not match your gripper."
+    : example ? "⚠ This is the default profile, measured on one 2F-85 at Robotiq. It may not match your gripper."
     : `Profile ${p.name}: make sure it was measured on the gripper you calibrate with.`;
+  // the grip force changes with the line pressed (calibration.md 2.3): a single column gives every line the same force
+  const sameEveryLine = !!p && !p.per_line && $("s-socks").value === "line";
+  $("profLine").hidden = !sameEveryLine;
+  if (sameEveryLine && !example) w.className = "prof-warn example";
   $("profSub").textContent = p ? `force_profiles/${p.name}.csv` : "";
   $("profDesc").textContent = p ? p.description : "";
-  // at the calibration speeds, interpolated linearly like the calibrator does
-  const at = s => { const r = p.rows; if (s <= r[0][0]) return r[0][1]; for (let i = 1; i < r.length; i++) if (s <= r[i][0]) return r[i - 1][1] + (r[i][1] - r[i - 1][1]) * (s - r[i - 1][0]) / (r[i][0] - r[i - 1][0]); return r[r.length - 1][1]; };
-  $("profRows").innerHTML = p ? SPEEDS.map(s => { const f = at(s); return `<tr><td class="n">${s}</td><td class="n">${f.toFixed(1)}</td><td class="n">${(f / 4).toFixed(1)}</td><td class="n">${(f / 28).toFixed(2)}</td></tr>`; }).join("") : "";
+  // at the calibration speeds: the force of each line as the calibrator computes it (measured, or
+  // estimated from one measured line), else each column interpolated linearly like the calibrator does
+  const raw = p ? (p.columns && p.columns.length ? p.columns : ["force_N"]) : [];
+  const at = (s, j) => { const r = p.rows; if (s <= r[0][0]) return r[0][j]; for (let i = 1; i < r.length; i++) if (s <= r[i][0]) return r[i - 1][j] + (r[i][j] - r[i - 1][j]) * (s - r[i - 1][0]) / (r[i][0] - r[i - 1][0]); return r[r.length - 1][j]; };
+  const lf = p && p.line_forces, cols = lf ? [...Object.keys(lf), ...raw.filter(c => c === "full")] : raw;
+  const val = (s, c) => lf && lf[c] ? (lf[c].find(r => r[0] === s) || [s, NaN])[1] : at(s, raw.indexOf(c) + 1);
+  const est = c => p && p.estimated_from && lf && lf[c] && c !== p.estimated_from;
+  const colName = c => c === "force_N" ? "Grip (N), every line" : c === "full" ? "Full pad (N)" : `${c} (N)${est(c) ? " est." : ""}`;
+  $("profHead").innerHTML = `<tr><th class="n">rSP</th>${cols.map(c => `<th class="n">${esc(colName(c))}</th>`).join("")}<th class="n">Per taxel, line (N)</th></tr>`;
+  $("profRows").innerHTML = p ? SPEEDS.map(s => {
+    const f = cols.map(c => val(s, c)), lines = f.filter((_, j) => cols[j] !== "full");
+    const lo = Math.min(...lines) / 4, hi = Math.max(...lines) / 4;
+    return `<tr><td class="n">${s}</td>${f.map(v => `<td class="n">${v.toFixed(1)}</td>`).join("")}<td class="n">${lo.toFixed(1)}${hi > lo + 0.05 ? "–" + hi.toFixed(1) : ""}</td></tr>`;
+  }).join("") : "";
   if (S.state) renderSetup();
 }
 $("s-profile").addEventListener("change", renderProfile);
@@ -284,11 +301,16 @@ function renderOperator() {
   // pads
   const pos = st.phase === "waiting" ? (p.position === "full pad" ? null : +p.position.slice(1)) : cur ? cur.position : undefined;
   const doneRows = new Set(activeGrips().map(g => g.position));
-  for (const id of ["padF0", "padF1"]) {
+  ["padF0", "padF1"].forEach((id, pad) => {
     let h = "";
-    for (let t = 0; t < 28; t++) { const r = t >> 2, on = pos === null || (pos !== undefined && r === pos), dn = doneRows.has(r) || doneRows.has(null); h += `<i class="${on ? "on" : dn ? "done" : ""}"></i>`; }
+    for (let t = 0; t < 28; t++) {
+      const r = t >> 2, on = pos === null || (pos !== undefined && r === pos), dn = doneRows.has(r) || doneRows.has(null);
+      const a = Math.min(1, touchOf(pad * 28 + t) / TOUCH_FULL);
+      h += `<i class="${on ? "on" : dn ? "done" : ""}${a > 0 ? " touch" : ""}"${a > 0 ? ` style="--t:${(.35 + .65 * a).toFixed(2)}"` : ""}></i>`;
+    }
     $(id).innerHTML = h;
-  }
+  });
+  renderTouchHint();
 }
 
 function renderProgress() {
@@ -459,6 +481,36 @@ function renderGripperPanel() {
   for (const id of ["gcOpen", "gcClose", "gcGo"]) $(id).disabled = !!why;
 }
 
+/* ------------------------------------------------------- touch helper --- */
+/* Which finger is which: the two pads of the operator panel show the live
+   counts, so pressing a finger with a fingertip lights its pad. The baseline
+   follows the counts slowly while nothing presses (drift), and stops while a
+   taxel is pressed so a held press does not fade. */
+const TOUCH_MIN = 40, TOUCH_FULL = 300, TOUCH_ALPHA = .05;
+const TB = { base: null, now: null };
+function touchTick(now) {
+  TB.now = now || null;
+  if (!now) return;
+  if (!TB.base || TB.base.length !== now.length) { TB.base = now.slice(); return; }
+  for (let i = 0; i < now.length; i++) {
+    const d = now[i] - TB.base[i];
+    if (d < TOUCH_MIN) TB.base[i] += TOUCH_ALPHA * d;          // follow drift and releases
+    if (d < 0) TB.base[i] = Math.min(TB.base[i], now[i] + 5);  // a lower baseline is taken at once
+  }
+}
+const touchOf = i => TB.now && TB.base ? Math.max(0, TB.now[i] - TB.base[i] - TOUCH_MIN + 1) : 0;
+function renderTouchHint() {
+  const el = $("padHint"); if (!el) return;
+  const tot = [0, 1].map(p => { let s = 0; for (let t = 0; t < 28; t++) s += touchOf(p * 28 + t); return s; });
+  const busy = !!(S.state && S.state.current && ["closing", "hold", "opening"].includes(S.state.current.phase));
+  document.querySelectorAll(".padlbl").forEach((e, p) => e.classList.toggle("touch", tot[p] > 0 && !busy));
+  if (!TB.now) { el.textContent = "No TSF data"; return; }
+  if (busy) { el.textContent = "Gripping"; return; }
+  const big = tot[0] > tot[1] ? 0 : 1;
+  el.innerHTML = tot[0] + tot[1] === 0 ? "Press a fingertip: its pad lights up here"
+    : `<b>Finger ${big}</b> pressed` + (Math.min(...tot) > .25 * Math.max(...tot) ? " (both)" : "");
+}
+
 /* --------------------------------------------------------------- live --- */
 /* The TSF now, on the Results tab, raw and calibrated. Each tick brings "now",
    the mean of the 56 counts over the last 0.1 s. The baseline is the mean of
@@ -468,7 +520,7 @@ function renderGripperPanel() {
    (_free_k), converted as calibrated_counts.py does (calibration.md,
    section 2.12). */
 const STD_CMAX = 1200, STD_K = 6, ZERO_TICKS = 10, LOADED_MIN = 50;
-const L = { now: null, base: null, zero: [], zeroAt: null, method: "gain" };
+const L = { now: null, base: null, zero: [], zeroAt: null, method: "gain", spread: true };
 function toStandard(c, f) {
   if (!f || !(c > 0)) return 0;
   if (c >= f.Cmax) return STD_CMAX;
@@ -485,6 +537,25 @@ function liveTick(now) {
 }
 $("lvZero").onclick = () => { L.zero = []; renderLive(); };
 document.querySelectorAll("#lvMethod button").forEach(b => b.onclick = () => { L.method = b.dataset.v; document.querySelectorAll("#lvMethod button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); renderLive(); });
+document.querySelectorAll("#lvSpread button").forEach(b => b.onclick = () => { L.spread = b.dataset.v === "on"; document.querySelectorAll("#lvSpread button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); renderLive(); });
+/* Load spread, as calibrated_counts.remove_spread(): per pad and column the 7
+   counts read m = (I + S) c, S from the S_m2 ... S_p2 columns of the file
+   (shares of the taxels 2 rows up ... 2 rows down). Solved for c. */
+const SPREAD_ROWS = [-2, -1, 1, 2];
+const hasSpread = cal => !!cal && cal.some(pad => pad.some(f => f && f.S && f.S.some(v => v > 0)));
+function removeSpread(m, cal) {
+  const out = m.map(v => Math.max(0, v));
+  for (let pad = 0; pad < 2; pad++) for (let col = 0; col < 4; col++) {
+    const idx = Array.from({ length: 7 }, (_, r) => pad * 28 + r * 4 + col);
+    const a = idx.map((_, r) => idx.map((__, q) => +(r === q))), b = idx.map(i => out[i]);
+    idx.forEach((i, r) => { const S = cal[pad][r * 4 + col].S || []; SPREAD_ROWS.forEach((off, k) => { if (r + off >= 0 && r + off < 7) a[r][r + off] = S[k] || 0; }); });
+    for (let p = 0; p < 7; p++) for (let r = p + 1; r < 7; r++) { const f = a[r][p] / a[p][p]; if (f) { for (let q = p; q < 7; q++) a[r][q] -= f * a[p][q]; b[r] -= f * b[p]; } }
+    const c = new Array(7).fill(0);
+    for (let r = 6; r >= 0; r--) { let s = b[r]; for (let q = r + 1; q < 7; q++) s -= a[r][q] * c[q]; c[r] = s / a[r][r]; }
+    idx.forEach((i, r) => { out[i] = Math.max(0, c[r]); });
+  }
+  return out;
+}
 const sameSensor = (a, b) => String(a).replace(/[^0-9a-z]/gi, "").toUpperCase() === String(b).replace(/[^0-9a-z]/gi, "").toUpperCase();
 function spread(v) {
   if (v.length < 2) return null;
@@ -550,10 +621,12 @@ function renderLive() {
   const tsf = S.state && S.state.conn && S.state.conn.tsf, sess = D.sessions.find(x => x.name === D.name);
   const cal = L.method === "free" ? D.calFree : D.cal, calName = L.method === "free" ? D.calFreeName : D.calName;
   const raw = L.now && L.base ? L.now.map((v, i) => v - L.base[i]) : null;
-  const std = raw && cal ? raw.map((c, i) => toStandard(c, cal[i < 28 ? 0 : 1][i % 28])) : null;
+  const withSpread = hasSpread(cal);
+  const direct = raw && cal && L.spread && withSpread ? removeSpread(raw, cal) : raw;
+  const std = raw && cal ? direct.map((c, i) => toStandard(c, cal[i < 28 ? 0 : 1][i % 28])) : null;
   let sub = !L.now ? (tsf && tsf.ok ? "no frame from the TSF" : "no TSF connected")
     : !cal ? (D.name ? `this session has no ${L.method === "free" ? "free-K" : "gain"} calibration file: raw only` : "no session selected: raw only")
-    : `calibrated with ${calName}`;
+    : `calibrated with ${calName}` + (!withSpread ? " · no load spread in this file (full-pad or older session)" : L.spread ? " · load spread removed" : " · load spread kept");
   const other = cal && sess && tsf && tsf.sensor && sess.sensor && !sameSensor(tsf.sensor, sess.sensor);
   $("lvSub").innerHTML = esc(sub) + (other ? ` · <span style="color:var(--warn)">the TSF connected is ${esc(tsf.sensor)}, the session is ${esc(sess.sensor)}</span>` : "");
   $("lvBase").textContent = L.zero ? `Taking the baseline… keep the pads free (${L.zero.length} / ${ZERO_TICKS})`
@@ -589,12 +662,11 @@ function renderLive() {
     + (raw ? `<span title="Total count of finger 0 divided by finger 1. Both fingers carry the same grip force: 1.00 is balanced, for contacts of about the same area on both pads">Balance finger 0 / finger 1 <b>raw ${ratio(tR)}</b>${std ? ` → <b>calibrated ${ratio(tC)}</b>` : ""}</span>` : "");
 }
 
-/* The median free-fit K of a session, flagged when it is far from the
-   standard 6 N (analysis.k_check). */
+/* The median free-fit K of a session, for information (analysis.k_check). */
 function kSpan(kc) {
   if (!kc) return "";
-  if (kc.median == null) return `<span title="${esc(kc.text)}">Free-fit K <b>not checked</b> (forces too low)</span>`;
-  return `<span title="${esc(kc.text)}">Median free-fit K <b>${kc.median.toFixed(1)} N</b>${kc.ok ? "" : ` · not 6 N: read forces with the force curve`}</span>`;
+  if (kc.median == null) return `<span title="${esc(kc.text)}">Free-fit K <b>not measured</b> (forces too low)</span>`;
+  return `<span title="${esc(kc.text)}">Median free-fit K <b>${kc.median.toFixed(1)} N</b></span>`;
 }
 
 /* ------------------------------------------------------------ results --- */
@@ -606,8 +678,8 @@ function kSpan(kc) {
 const D = { sessions: [], name: null, pts: [], fits: null, cal: null, calName: "", calFree: null, calFreeName: "", positions: [], colorBy: "line", mapKey: "Cmax", sel: { pad: 0, taxel: 13 } };
 const FILE_DESC = {
   report: "Raw data report: pad map, count vs force per taxel with its fit, load and unload per speed, envelopes, residual map",
-  calibration_csv: "Calibration, gain method (K fixed at 6 N, recommended): a per-taxel table as CSV, with the force curve", calibration_inc: "The same table as a C++ initialiser",
-  calibration_free_csv: "Calibration, free-K method (Cmax and K per taxel): a per-taxel table as CSV, with the force curve", calibration_free_inc: "The same table as a C++ initialiser",
+  calibration_csv: "Calibration, gain method (K fixed at 6 N, recommended): a per-taxel table as CSV, with the force curve and the load spread", calibration_inc: "The same table as a C++ initialiser, and the load spread array",
+  calibration_free_csv: "Calibration, free-K method (Cmax and K per taxel): a per-taxel table as CSV, with the force curve and the load spread", calibration_free_inc: "The same table as a C++ initialiser, and the load spread array",
   fits: "Fit of every taxel, with its free-fit K",
   points: "Extracted count-to-force points, one row per taxel and grip", grips: "One row per grip: times, contact, flags",
   raw: "Every TSF frame and gripper status of every grip", session: "Setup, serials, plan, timing, summary",
@@ -617,6 +689,12 @@ function parseCsv(text) {
   const lines = text.split(/\r?\n/).filter(l => l && !l.startsWith("#"));
   const head = lines.shift().split(",");
   return lines.map(l => { const v = l.split(","), o = {}; head.forEach((h, i) => o[h] = v[i]); return o; });
+}
+const spreadOf = r => ["S_m2", "S_m1", "S_p1", "S_p2"].map(k => +(r[k] || 0));
+function spreadKpi() {
+  if (!hasSpread(D.cal)) return `<span title="Measured on the line grips; a full-pad session or a file written before the load spread cannot remove it">Load spread <b>not in the calibration file</b></span>`;
+  const med = pad => { const v = Array.from({ length: 28 }, (_, t) => nextRowSpread(pad, t)).filter(x => x != null).sort((a, b) => a - b); return v.length ? v[v.length >> 1] : 0; };
+  return `<span title="Median share of the next row's count a taxel reads, removed before the taxel formula (calibration.md 2.12)">Load spread, next row <b>F0 ${Math.round(med(0) * 100)} % · F1 ${Math.round(med(1) * 100)} %</b></span>`;
 }
 const socksName = s => s === "full" ? "full pad" : s === "line" ? "one line" : s || "–";
 async function loadSessions() {
@@ -642,7 +720,7 @@ async function loadSession(name, fresh = true) {
     try {
       const fits = [Array(28).fill(null), Array(28).fill(null)];
       for (const r of parseCsv(await (await fetch(base + encodeURIComponent(s.calibration_free), { cache: "no-store" })).text()))
-        fits[+r.pad][+r.taxel] = { Cmax: +r.Cmax, K: +r.K };
+        fits[+r.pad][+r.taxel] = { Cmax: +r.Cmax, K: +r.K, S: spreadOf(r) };
       D.calFree = fits; D.calFreeName = s.calibration_free;
     } catch (e) { D.calFree = null; }
   }
@@ -659,7 +737,7 @@ async function loadSession(name, fresh = true) {
       const fits = [Array(28).fill(null), Array(28).fill(null)];
       for (const r of parseCsv(await (await fetch(base + encodeURIComponent(s.calibration), { cache: "no-store" })).text())) {
         const old = D.fits && D.fits[+r.pad][+r.taxel];
-        fits[+r.pad][+r.taxel] = { Cmax: +r.Cmax, K: +r.K, K_free: old ? old.K_free : null, f_min: +r.f_min, f_max: +r.f_max };
+        fits[+r.pad][+r.taxel] = { Cmax: +r.Cmax, K: +r.K, K_free: old ? old.K_free : null, f_min: +r.f_min, f_max: +r.f_max, S: spreadOf(r) };
       }
       D.fits = fits; D.cal = fits; D.calName = s.calibration;
     } catch (e) { D.fits = null; }
@@ -685,6 +763,7 @@ async function loadSession(name, fresh = true) {
   if (sum) $("dKpis").innerHTML += (sum.filled && sum.filled.length ? `<span class="warn">Filled with the pad median <b>${esc(sum.filled.join(", "))}</b></span>` : "")
     + (sum.early ? `<span class="warn">Started before the baseline settled <b>${sum.early}</b> (left out)</span>` : "")
     + `<span>Flagged grips <b>${sum.flagged}</b></span>`
+    + (spreadKpi() || "")
     + (sum.force_curve && sum.force_curve.gain ? `<span title="Standard count of the gain method = Cmax·F / (F + K): to estimate a force, F = K·c / (Cmax − c) (calibration.md 2.12)">Force curve, gain <b>${sum.force_curve.gain.Cmax.toFixed(0)}·F / (F + ${sum.force_curve.gain.K.toFixed(2)})</b></span>` : "");
   const files = s.files || {};
   $("outDir").textContent = name;
@@ -738,14 +817,22 @@ function drawDataDists() {
   drawDist($("distC"), [0, 1].map(p => fitted(p).map(f => f.Cmax)), "Cmax (counts)", $("distCleg"));
   drawDist($("distK"), [0, 1].map(p => fitted(p).map(f => f.K_free ?? f.K)), "K (N)", $("distKleg"), 2);
 }
+const MAP_DEF = {
+  Cmax: "<b>Cmax</b>: the count the taxel tends to at very high force, from the fit of its points (the gain is 1200 / Cmax).",
+  K_free: "<b>Free-fit K</b>: the force (N) at which the taxel reads half of its Cmax, with K free in the fit. Information only: the calibration fixes K at 6 N.",
+  spread: "<b>Load spread</b>: when the line presses the row next to this taxel, the taxel also reads this share of that row's count. Mean of the row above and the row below (one of them on rows 0 and 6). The calibration removes it before the taxel formula (calibration.md 2.12).",
+  out: "<b>Left out</b>: the number of points of the taxel left out of its fit: too far from the fitted curve, or from a grip started before the counts were back to the baseline.",
+};
 function drawDataMaps() {
+  $("dMapDef").innerHTML = MAP_DEF[D.mapKey] || "";
   const key = D.mapKey, nOut = (pad, t) => D.pts.filter(p => p.pad === pad && p.taxel === t && p.out).length;
-  const val = (pad, t) => key === "out" ? nOut(pad, t) : D.fits && D.fits[pad][t] ? D.fits[pad][t][key] : null;
+  const val = (pad, t) => key === "out" ? nOut(pad, t) : key === "spread" ? nextRowSpread(pad, t)
+    : D.fits && D.fits[pad][t] ? D.fits[pad][t][key] : null;
   const all = [];
-  for (const pad of [0, 1]) for (let t = 0; t < 28; t++) { const f = D.fits && D.fits[pad][t]; if (key === "out" || (f && !f.filled)) all.push(val(pad, t)); }
+  for (const pad of [0, 1]) for (let t = 0; t < 28; t++) { const f = D.fits && D.fits[pad][t]; if (key === "out" || key === "spread" || (f && !f.filled)) all.push(val(pad, t)); }
   // colours on the 10th-90th percentile, so one runaway fit does not flatten the others
   const srt = all.filter(v => v != null).sort((a, b) => a - b), q = p => srt.length ? srt[Math.round(p * (srt.length - 1))] : 0;
-  const lo = key === "out" ? 0 : q(.1), hi = key === "out" ? Math.max(1, q(1)) : q(.9);
+  const lo = key === "out" || key === "spread" ? 0 : q(.1), hi = key === "out" ? Math.max(1, q(1)) : key === "spread" ? Math.max(.05, q(1)) : q(.9);
   const short = v => Math.abs(v) >= 10000 ? Math.round(v / 1000) + "k" : Math.round(v);
   for (const pad of [0, 1]) {
     const el = $("dmap" + pad);
@@ -753,11 +840,19 @@ function drawDataMaps() {
       const f = D.fits && D.fits[pad][t], v = val(pad, t), u = v == null || hi === lo ? 0 : Math.min(1, Math.max(0, (v - lo) / (hi - lo)));
       const cls = [f && f.filled ? "filled" : "", D.sel.pad === pad && D.sel.taxel === t ? "sel" : ""].join(" ").trim();
       const bg = v == null ? "#333" : key === "out" ? (v ? `hsl(4 75% ${78 - u * 22}%)` : "hsl(220 15% 70%)") : `hsl(${210 - u * 170} 65% ${62 + u * 6}%)`;
-      const txt = v == null ? "–" : key.startsWith("K") ? (v >= 100 ? short(v) : v.toFixed(1)) : short(v);
+      const txt = v == null ? "–" : key === "spread" ? Math.round(v * 100) + " %" : key.startsWith("K") ? (v >= 100 ? short(v) : v.toFixed(1)) : short(v);
       return `<div class="${cls}" data-t="${t}" style="background:${bg}" title="Finger ${pad}, taxel ${t}">T${t}<b>${txt}</b></div>`;
     }).join("");
     el.querySelectorAll("div[data-t]").forEach(d => d.onclick = () => { D.sel = { pad, taxel: +d.dataset.t }; drawDataMaps(); drawDataTaxel(); });
   }
+}
+// load spread of a taxel in the calibration file: mean share of the next row
+// (above and below; one of them on rows 0 and 6); null without spread
+function nextRowSpread(pad, t) {
+  const f = D.cal && D.cal[pad][t]; if (!hasSpread(D.cal) || !f || !f.S) return null;
+  const r = t >> 2, v = [];
+  if (r > 0) v.push(f.S[1]); if (r < 6) v.push(f.S[2]);
+  return v.reduce((a, x) => a + x, 0) / v.length;
 }
 function drawDataTaxel() {
   const { pad, taxel } = D.sel, pts = D.pts.filter(p => p.pad === pad && p.taxel === taxel), f = D.fits && D.fits[pad][taxel];
@@ -776,7 +871,8 @@ function drawDataTaxel() {
   const rms = f && kept.length ? Math.sqrt(kept.reduce((a, p) => a + (p.c - model(f, p.F)) ** 2, 0) / kept.length) : null;
   $("dTaxT").textContent = `Finger ${pad}, taxel ${taxel} (row ${taxel >> 2}, column ${taxel & 3})`;
   $("dTaxP").textContent = !f ? "no fit" : f.filled ? "no points: pad median used"
-    : `Cmax ${f.Cmax.toFixed(0)} · K ${f.K.toFixed(2)} N${f.K_free == null ? "" : ` (free fit ${f.K_free.toFixed(2)} N)`} · rms ${rms == null ? "–" : rms.toFixed(0)} · ${kept.length} kept, ${out.length} left out`;
+    : `Cmax ${f.Cmax.toFixed(0)} · K ${f.K.toFixed(2)} N${f.K_free == null ? "" : ` (free fit ${f.K_free.toFixed(2)} N)`} · rms ${rms == null ? "–" : rms.toFixed(0)} · ${kept.length} kept, ${out.length} left out`
+      + (f.S && hasSpread(D.cal) ? ` · spread from rows −2, −1, +1, +2: ${f.S.map(v => Math.round(v * 100) + " %").join(", ")}` : "");
 }
 $("dSession").onchange = e => loadSession(e.target.value);
 $("dRefresh").onclick = () => loadSessions();

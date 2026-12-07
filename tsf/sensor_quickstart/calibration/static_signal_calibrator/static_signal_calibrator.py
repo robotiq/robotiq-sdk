@@ -77,7 +77,8 @@ class Server:
         with r.lock:
             events = list(r.events)
         return {"type": "hello", "state": r.snapshot(), "events": events, "event_seq": len(events),
-                "force_table": [[s, r.force_of(s)] for s in an.SPEEDS], "timing": an.DEFAULT_TIMING,
+                "force_table": [[s, r.force_of(s)] for s in an.SPEEDS],
+                "force_columns": list(getattr(r.force_table, "columns", [])), "timing": an.DEFAULT_TIMING,
                 "profiles": an.list_force_profiles(r.profiles_dir) if r.profiles_dir else [],
                 "profile": getattr(r.force_table, "name", None), "default_profile": an.DEFAULT_PROFILE}
 

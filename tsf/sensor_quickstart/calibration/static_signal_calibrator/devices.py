@@ -324,7 +324,7 @@ class SimRig:
         if closing and self.gpo + step >= self.CONTACT_GPO and self.target >= self.CONTACT_GPO:
             self.gpo = self.CONTACT_GPO + self.speed / 255 * 8
             self.gobj = 2
-            G = self.force_of(self.speed)
+            G = self.force_of(self.speed, self.position)
             loaded = loaded_taxels(self.position)
             F = G / len(loaded)
             final = [0.0] * (PADS * TAXELS)

@@ -188,11 +188,9 @@ count. The response can vary by a factor of up to two from one taxel to
 another. Corner taxels typically have a slightly lower response than the
 others, and inner taxels have the highest response.
 
-Example of count spread over the taxels of a TSF finger pad (median, min–max
-and 10th–90th percentile envelopes). It comes from a one-line indentation
+Example of count spread over the taxels of a TSF finger pad. It comes from a one-line indentation
 test: a line indenter presses one line of 4 taxels on each finger, each of the
 7 lines in turn, at several grip forces read by a load cell (section 2.3).
-The full-pad indentation test used later presses all 28 taxels at once.
 
 <p align="center">
   <img src="images/fitted-response-one-line.png" width="420" alt="Fitted count versus force per loaded taxel for the 28 taxels of one finger, one-line indentation test: median, 10th–90th percentile and min–max">
@@ -238,41 +236,53 @@ Using the grip force of the gripper as the calibration reference is not as
 precise as a metrology force bench, but it is convenient.
 
 When its force parameter is very low (0 or 1 out of 255), the grip force of
-the gripper is set by its speed parameter. It stays at 15–21 N up to speed 50,
-then rises about 0.5 N per speed step.
+the gripper is set by its speed parameter. It stays at 17–23 N up to speed 25,
+then rises about 0.55 to 0.75 N per speed step, depending on the line pressed.
 
 The maximum grip force of the gripper is 235 N when closing on a rigid object
 with aluminium fingers. With the TSF it is lower, because of the soft
-elastomer of the TSF. On the gripper of these measurements, at speed 255, the
-load cell read 100 to 151 N depending on the line indented (120 N on the full
-pad), with force parameter 0 or 255 alike. That gripper gave less force than
-nominal (it failed its production test), so take the absolute forces of this
-document as an example and measure those of your gripper.
+elastomer of the TSF: about 140 to 185 N at speed 250, depending on the line
+indented. The calibrator's default profile holds these typical forces;
+measuring your own gripper is more precise.
 
 To measure the grip force on one line of taxels, put a line-indenter sock on
 each finger and close the gripper on a load cell between the two indenters:
 
-<p align="center">
-  <img src="images/load-cell-setup.png" width="620" alt="Two fingers, each with a line-indenter sock whose bar presses one line of the TSF pad, closing on a load cell between the two bars">
-</p>
+<table align="center">
+  <tr>
+    <td align="center"><img src="images/load-cell-setup.png" width="468" alt="Two fingers, each with a line-indenter sock whose bar presses one line of the TSF pad, closing on a load cell between the two bars"><br><sub>Principle</sub></td>
+    <td align="center"><img src="images/load-cell-setup-photo.jpg" width="281" alt="Photo of a 2F-85 with TSF85 fingers, a yellow line-indenter sock on each finger held by rubber bands, closing on a load cell held between two aluminium plates"><br><sub>On the test bench</sub></td>
+  </tr>
+</table>
 
-Grip force of a 2F-85 with TSF at force parameter 0, measured with a load cell
-in two tests: the one-line indentation test, with a line-indenter sock on
-each line in turn (one curve per line), and the full-pad indentation test,
-with a full-pad sock on each finger:
+Typical grip force of a 2F-85 with TSF85 fingers at force parameter 1,
+measured with a load cell, with a line-indenter sock on each line in turn (one
+curve per line):
 
 <p align="center">
-  <img src="images/grip-force-vs-speed.png" width="560" alt="Grip force against the speed parameter, one curve per line of the one-line indentation test and one for the full-pad indentation test: about 17 to 23 N up to speed 50, then 100 to 151 N at speed 255 depending on the line">
+  <img src="images/grip-force-vs-speed.png" width="560" alt="Grip force against the speed parameter, one curve per line L0 to L6: about 17 to 23 N up to speed 25, then 137 to 186 N at speed 250 depending on the line">
 </p>
 
 The force at a given speed depends on what is in the jaws: the contact
 surface and the materials in contact. Soft materials, like the elastomer of
-the TSF, lower the grip force. In the one-line indentation test, the force also changed with
-the line: it rose steadily from line 0 to line 6, from 35 to 46 N at speed 100
-and from 77 to 111 N at speed 200, while two grips on the same line agree
-within about 3 %. Measure the speed-to-force table with the fixture you
-calibrate with, on several lines: one table for all lines turns this
-difference into a difference between the rows of the calibration.
+the TSF, lower the grip force.
+
+The grip force also depends on the line pressed: it is lowest on line 0, at
+the fingertip, and rises steadily to line 6, at the base of the finger (see the
+figure above). Measure the speed-to-force table
+with a force gauge on line 3 at least, and on every line at best: from
+line 3 alone, the calibrator estimates the other lines within about 2 %, at
+each speed, with:
+
+$$F(L) = F_{3,min} + (F_3 - F_{3,min})\,\bigl(1 + 0.068\,(L - 3)\bigr)$$
+
+| Symbol | Meaning |
+| --- | --- |
+| $F(L)$ | Estimated grip force on line $L$, at the speed considered (N) |
+| $L$ | Line pressed: 0 at the fingertip to 6 at the base of the finger |
+| $F_3$ | Grip force measured on line 3, at the same speed (N) |
+| $F_{3,min}$ | Lowest force measured on line 3, at any speed (N): the low-speed floor, about the same on every line |
+| $0.068$ | Share of $F_3 - F_{3,min}$ added per line toward the base, removed per line toward the fingertip |
 
 You can use this property of the gripper to apply a chosen force and measure
 the taxel count response. Measuring the taxel response at speeds 0, 25, …,
@@ -284,7 +294,7 @@ and the counts repeat less well there.
 > The gripper is not a metrology tool. The grip force may vary from one
 > gripper to another and decrease over time with the wear of the gripper. We
 > recommend that you check the actual grip force at each speed parameter value
-> with a force gauge, with the fixture you calibrate with.
+> with a force gauge, on line 3 at least, with the fixture you calibrate with.
 
 ### 2.4 Read the count at a given grip force
 
@@ -310,8 +320,9 @@ rising slowly (+1 to 2 % from 1 s to 5 s).
   over time. We recommend reading the count as the median between 4.5 s and
   5 s after the gripper reports the object (object detection), when it is
   settled. With a live force sensor, read the force over the same window;
-  with a speed-to-force table (section 2.3), the force is the table's. The
-  figures of this document use the mean over that window.
+  with a speed-to-force table (section 2.3), the force is the table's for
+  the line pressed. The figures of this document use the mean over that
+  window.
 
 After the gripper opens, the counts do not drop back to the baseline at once.
 They are back within 30 counts of the baseline after about 1.5 s.
@@ -320,12 +331,8 @@ They are back within 30 counts of the baseline after about 1.5 s.
   <img src="images/release-baseline.png" width="560" alt="Line counts after release for one grip: back within 30 counts of the baseline after about 1.5 s">
 </p>
 
-- **Wait until the counts are back before the next grip:** wait at least
-  2 s after a release, then until the counts are back near the baseline. The
-  calibrator waits at most 5 s. If the counts are still not back, it marks
-  the grip "baseline not back" in its report and leaves the next grip out of
-  the fit: that grip would start from a baseline that still holds the fading
-  counts.
+- **Wait for the baseline to stabilize before the next close:** at least
+  2 s after a release, 5 s at best.
 - **Reset the baseline before each grip.** How long the sensor should warm up
   and how much its baseline drifts over a session were not characterised.
 
@@ -500,15 +507,17 @@ holds the force curve of the sensor
 sensor live, raw and calibrated. See its
 [README](static_signal_calibrator/README.md) to run it.
 
-The calibrator is a prototype, provided to help you experiment. Its default
-speed-to-force profile was measured on one gripper: measure your own
-([section 2.3](#23-use-the-2f-85-grip-force-as-reference)).
+The calibrator is a prototype, provided to help you experiment. It takes the
+grip force from a force profile: the grip force at each speed, measured on
+line 3 at least and on every line at best; from line 3 alone it estimates the
+other lines with the pattern of
+[section 2.3](#23-use-the-2f-85-grip-force-as-reference). Its profiles were
+measured on one gripper each: measure your own.
 
 ### 2.8 Fit the response curve to each taxel using the calibration points
 
-The examples of sections 2.8 to 2.11 come from one TSF-140 on one 2F-85: the
-one-line indentation test, each line in turn, and the full-pad indentation
-test of section 2.3. In both, each finger wore
+The examples of sections 2.8 to 2.11 come from one TSF-140 on one 2F-85: the one-line indentation test, each line in turn, and the
+full-pad indentation test. In both, each finger wore
 a sock and the gripper closed on a load cell, as in section 2.3, so the force
 of each grip is the load cell's during the hold, not a speed-to-force table.
 They use force parameters 0 and 255 at speeds 0 to 255, so up to about
@@ -584,10 +593,11 @@ taxel. Uniformization uses it in two steps, with $c$ the count:
 
    with $F$ in N and $c_{std}$ in counts.
 
-   The 6 N is the median $K$ of one sensor (see
-   [section 2.1.1](#211-loading-model)). Another sensor had a median $K$ of
-   3.2 N: see [section 2.11.2](#2112-gain-method-k-fixed-at-6-n-one-gain-per-taxel-recommended)
-   for what it changes.
+   The 1200 and 6 N define the standard: 6 N is the median $K$ of one
+   sensor ([section 2.1.1](#211-loading-model)), kept as a fixed convention.
+   Another sensor had a median $K$ of 3.2 N: see
+   [section 2.11.2](#2112-gain-method-k-fixed-at-6-n-one-gain-per-taxel-recommended)
+   for why it does not need to match.
 
 After this conversion, the loading curves of all taxels follow the standard
 curve, within the fit error: for a contact loaded like the calibration, a
@@ -780,16 +790,20 @@ sensor: a taxel whose $K$ differs from the others still bends differently.
 The error moves to the full-cover readings, mostly at low force, where M3 had
 none.
 
-The median $K$ of the sensor does not need to be 6 N. Taxels with the same
-$K$ get the same curve after their gain, whatever that $K$ is. On a sensor
-with a median $K$ of 3.2 N, the gain method brought the spread between the 8
-taxels of a line from about 20 % down to 1 to 3 % above 8 N per taxel (7 % at
+**Why 6 N.** 6 N is an arbitrary standard, not a property of the sensor.
+Fitting every taxel with the same $K$ is a standard way to find its
+asymptote $C_{max}$: the gains $1200 / C_{max}$ then all refer to the same
+curve. With $K$ free, $C_{max}$ trades off against $K$ and makes a poor
+gain.
+
+So the median $K$ of a sensor does not need to be 6 N. On a sensor with a
+median $K$ of 3.2 N, the gain method brought the spread between the 8 taxels
+of a line from about 20 % down to 1 to 3 % above 8 N per taxel (7 % at
 4 N). The median only moves the curve of the whole sensor away from the
-standard curve. A force must then be read with the sensor's own force curve
+standard curve: its standard counts top out below 1200. A force must then be
+read with the sensor's own force curve
 ([section 2.12.1](#2121-estimate-a-force-from-the-standard-count)). The
-calibrator reports the median free-fit $K$ and notes when it is outside 4.5
-to 8 N. The one-line indentation test is needed: below about 12 N per taxel,
-$K$ cannot be measured.
+calibrator reports the median free-fit $K$ for information.
 
 #### 2.11.3 Comparison on contacts between two lines
 
@@ -834,11 +848,43 @@ To get the standard counts of a sensor at run time, read its calibration file
 ([README](static_signal_calibrator/README.md#calibration-file)) once, then
 for each frame:
 
-1. **Count above baseline:** $c = raw - baseline$. The baseline is the mean
+1. **Count above baseline:** $m = raw - baseline$. The baseline is the mean
    count of each taxel at rest: fingers open, nothing touching the pads.
    Take it once the counts have settled, and again from time to time to follow
    drift.
-2. **Standard count:** the two steps of
+2. **Remove the load spread:** a pressed taxel also raises the taxels up to
+   two rows above and below it in the same column (10 to 20 % of its count on
+   the next row). The calibrator measures these shares on the line grips and
+   writes them in each row of the file (`S_m2`, `S_m1`, `S_p1`, `S_p2`: the
+   share of the taxel 2 rows up, 1 up, 1 down, 2 down that this taxel also
+   reads). In a column, the count $m_r$ read on row $r$ is its own count $c_r$
+   plus its shares of the own counts of its neighbours:
+
+   $$m_r = c_r + S_{m2}\,c_{r-2} + S_{m1}\,c_{r-1} + S_{p1}\,c_{r+1} + S_{p2}\,c_{r+2}$$
+
+   | Symbol | Meaning |
+   | --- | --- |
+   | $r$ | Row of the taxel in its column: 0 at the fingertip to 6 at the base of the finger |
+   | $m_r$ | Count read on row $r$, above the baseline |
+   | $c_r$ | Own count of row $r$: what it reads without the spread of its neighbours (unknown) |
+   | $c_{r-2}$, $c_{r-1}$, $c_{r+1}$, $c_{r+2}$ | Own counts of the taxels 2 rows up, 1 up, 1 down, 2 down in the same column (0 beyond the pad) |
+   | $S_{m2}$, $S_{m1}$, $S_{p1}$, $S_{p2}$ | Load spread of the taxel of row $r$, from the calibration file (`S_m2` … `S_p2`): the share of the own count of the taxel 2 rows up, 1 up, 1 down, 2 down that it also reads |
+
+   Written for the 7 rows of the column, this gives 7 equations with the 7
+   own counts $c$ as unknowns ($m = (I + S)\,c$), solved together. So there
+   is no need to know which rows are pressed, and the spread of the spread is
+   not removed twice. For example, with rows 2 and 3 both pressed to 1000
+   counts, 10 % spread on the next row and 2 % two rows away, both rows read
+   1100. Solving gives back 1000 on each. Subtracting the shares of the counts
+   read would give 975, because these counts already hold spread. Set any $c$
+   below 0 (noise) to 0. Under a single line, the line taxels keep their
+   count, so the fitted $C_{max}$ and $K$ still apply. Spread between the
+   taxels of a row is not removed: it stays in the gains.
+
+   <p align="center">
+     <img src="images/load-spread-removal.png" width="440" alt="Taxel grid of one pad with line 3 pressed: rows 2 and 4 read 6 to 13 % of the line count, rows 1 and 5 up to 2 %; after the load spread is removed, rows 1, 2, 4 and 5 read 0 %">
+   </p>
+3. **Standard count:** the two steps of
    [section 2.9](#29-convert-the-taxel-response-to-a-standard-response) in
    one expression:
 
@@ -865,7 +911,8 @@ force = [standard_to_force(c, cal) for c in c_std]      # N, see 2.12.1
 ```
 
 For C or C++, the `.inc` file written by the calibrator holds the same table
-as a `SensorCalibration` initialiser.
+as a `SensorCalibration` initialiser, followed by the load spread as a
+`float [2][28][4]` array.
 
 #### 2.12.1 Estimate a force from the standard count
 

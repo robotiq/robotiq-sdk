@@ -7,9 +7,10 @@ It reads the calibration file written by the TSF static signal calibrator
 (`tsf_calibration_<sensor>_gain.csv`, gain method, or `..._free_k.csv`,
 free-K method; older sessions name the gain file `_K6`; see
 static_signal_calibrator/README.md, "Calibration file") and applies
-calibration.md section 2.9 to every taxel:
+calibration.md section 2.12 to every taxel:
 
-    c        = raw - baseline                    count above the at-rest level
+    m        = raw - baseline                    count above the at-rest level
+    c        = (I + S)^-1 m                      load spread removed, per pad and column
     F        = K * c / (Cmax - c)                count -> force, taxel formula
     c_std    = 1200 * F / (F + 6)                force -> standard count
 
@@ -19,6 +20,13 @@ the range 0 <= c <= Cmax:
     c_std = 1200 * K * c / (K * c + 6 * (Cmax - c))
 
 With K = 6 (the `_gain` file, recommended) it is the gain 1200 / Cmax.
+
+The load spread: a pressed taxel also raises the taxels up to two rows above
+and below it in the same column. Each row of the file gives the shares this
+taxel reads of the taxels 2 rows up, 1 up, 1 down and 2 down (S_m2, S_m1,
+S_p1, S_p2), so the 7 counts m of a column are m = (I + S) c, c the counts
+without spread. remove_spread() solves this for c. Files without the S
+columns (older sessions, full-pad sessions write zeros) leave m unchanged.
 
 To estimate the force on a taxel from its standard count, use the force curve
 of the file (line `# force_curve: Cmax=..., K=...`), fitted on the sensor's
@@ -53,15 +61,19 @@ N = PADS * TAXELS
 
 STD_CMAX = 1200.0   # counts, standard response (calibration.md 2.9)
 STD_K = 6.0         # N
+ROWS, COLS = 7, 4   # taxel = row * COLS + column
+SPREAD_FIELDS = ("S_m2", "S_m1", "S_p1", "S_p2")
+SPREAD_ROWS = (-2, -1, 1, 2)
 
 
 class TaxelCal:
     """One row of the calibration file: c(F) = Cmax * F / (F + K)."""
 
-    __slots__ = ("cmax", "k", "f_min", "f_max")
+    __slots__ = ("cmax", "k", "f_min", "f_max", "spread")
 
-    def __init__(self, cmax, k, f_min, f_max):
+    def __init__(self, cmax, k, f_min, f_max, spread=(0.0, 0.0, 0.0, 0.0)):
         self.cmax, self.k, self.f_min, self.f_max = cmax, k, f_min, f_max
+        self.spread = tuple(spread)     # shares of the taxels at rows -2, -1, +1, +2
 
 
 class Calibration:
@@ -77,8 +89,9 @@ class Calibration:
 def load_calibration(path):
     """Read a calibrator CSV: '# serial: ...', '# force_curve: Cmax=..., K=...'
     (files written before it existed: the standard 1200 and 6 N), a header,
-    then 56 rows pad,taxel,A,Cmax,K,f_min,f_max. Raises ValueError if a
-    taxel is missing."""
+    then 56 rows pad,taxel,A,Cmax,K,f_min,f_max,S_m2,S_m1,S_p1,S_p2 (no S
+    columns in older files: no spread). Raises ValueError if a taxel is
+    missing."""
     serial = ""
     curve = {"cmax": STD_CMAX, "k": STD_K}
     taxels = [None] * N
@@ -100,8 +113,9 @@ def load_calibration(path):
         pad, tx = int(row["pad"]), int(row["taxel"])
         if not (0 <= pad < PADS and 0 <= tx < TAXELS):
             raise ValueError(f"{path}: pad {pad}, taxel {tx} out of range")
+        spread = [float(row.get(name) or 0.0) for name in SPREAD_FIELDS]
         taxels[pad * TAXELS + tx] = TaxelCal(float(row["Cmax"]), float(row["K"]),
-                                             float(row["f_min"]), float(row["f_max"]))
+                                             float(row["f_min"]), float(row["f_max"]), spread)
     missing = [i for i, t in enumerate(taxels) if t is None]
     if missing:
         raise ValueError(f"{path}: {len(missing)} taxels missing, first pad "
@@ -144,9 +158,45 @@ def taxel_to_standard(c, t):
     return STD_CMAX * t.k * c / (t.k * c + STD_K * (t.cmax - c))
 
 
-def to_standard(raw, baseline, cal):
-    """56 raw counts -> 56 standard counts."""
-    return [taxel_to_standard(raw[i] - baseline[i], cal.taxels[i]) for i in range(N)]
+def remove_spread(m, cal):
+    """56 counts above baseline -> 56 counts without the load spread.
+
+    Per pad and column, the 7 counts read m = (I + S) c: each taxel reads its
+    own count plus its shares (S_m2 ... S_p2) of the taxels up to two rows
+    away. Solved for c by Gaussian elimination (the matrix is diagonally
+    dominant, no pivoting needed). Negative counts (noise) are taken as 0
+    before and after."""
+    out = [max(0.0, v) for v in m]
+    for pad in range(PADS):
+        for col in range(COLS):
+            idx = [pad * TAXELS + r * COLS + col for r in range(ROWS)]
+            a = [[1.0 if r == q else 0.0 for q in range(ROWS)] for r in range(ROWS)]
+            for r in range(ROWS):
+                for share, off in zip(cal.taxels[idx[r]].spread, SPREAD_ROWS):
+                    if 0 <= r + off < ROWS:
+                        a[r][r + off] = share
+            b = [out[i] for i in idx]
+            for p in range(ROWS):                      # forward elimination
+                for r in range(p + 1, ROWS):
+                    f = a[r][p] / a[p][p]
+                    if f:
+                        for q in range(p, ROWS):
+                            a[r][q] -= f * a[p][q]
+                        b[r] -= f * b[p]
+            c = [0.0] * ROWS
+            for r in range(ROWS - 1, -1, -1):          # back substitution
+                c[r] = (b[r] - sum(a[r][q] * c[q] for q in range(r + 1, ROWS))) / a[r][r]
+            for r, i in enumerate(idx):
+                out[i] = max(0.0, c[r])
+    return out
+
+
+def to_standard(raw, baseline, cal, spread=True):
+    """56 raw counts -> 56 standard counts, the load spread removed first
+    (spread=False: not removed)."""
+    m = [raw[i] - baseline[i] for i in range(N)]
+    c = remove_spread(m, cal) if spread else m
+    return [taxel_to_standard(c[i], cal.taxels[i]) for i in range(N)]
 
 
 def taxel_force(c, t):

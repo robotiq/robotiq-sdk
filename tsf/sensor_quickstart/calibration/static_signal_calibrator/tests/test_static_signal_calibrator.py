@@ -46,10 +46,37 @@ def test_force_table_interpolates():
 
 def test_force_table_file_loads():
     t = an.load_force_profile(an.DEFAULT_PROFILE, an.PROFILE_DIR)
-    assert t.name == an.DEFAULT_PROFILE and "Example profile" in t.description
+    assert t.name == "2F-85_default" and "Default profile" in t.description
     # gauge-measured: flat at low speed, then rising (calibration.md 2.3)
-    assert t(0) == pytest.approx(16.6) and t(250) == pytest.approx(124.2)
-    assert t(50) - t(0) < 6 and t(150) > t(100) > t(50)
+    assert t(0, 3) == pytest.approx(22.2) and t(250, 3) == pytest.approx(174.3)
+    assert t(50, 3) - t(0, 3) < 10 and t(150, 3) > t(100, 3) > t(50, 3)
+
+
+def test_profile_files_open_cleanly_in_a_spreadsheet():
+    # no comma in the description lines: a spreadsheet would split them into columns
+    for f in an.PROFILE_DIR.glob("*.csv"):
+        notes = [l for l in f.read_text(encoding="utf-8").splitlines() if l.startswith("#")]
+        assert notes and not any("," in l for l in notes), f.name
+
+
+def test_template_is_not_a_profile_and_saves_from_a_spreadsheet(tmp_path):
+    # the template is not listed, nor loadable by name
+    assert "_template" not in [p["name"] for p in an.list_force_profiles()]
+    with pytest.raises(ValueError):
+        an.load_force_profile("_template", an.PROFILE_DIR)
+    # filled in a spreadsheet: L3 only, the other columns empty, trailing commas and a BOM
+    text = (an.PROFILE_DIR / "_template.csv").read_text(encoding="utf-8").splitlines()
+    filled = [l + ",,," if l.startswith("#") else l for l in text if not l[:1].isdigit()]
+    filled += [f"{s},,,,{20 + s * .6:.1f},,," for s in range(0, 251, 25)]
+    p = tmp_path / "2F-85_C-1.csv"
+    p.write_text("\ufeff" + "\n".join(filled) + "\n", encoding="utf-8")
+    t = an.ForceTable.load(p)
+    assert t.columns == ["L3"] and t.estimated_from == "L3" and t(250, 3) == pytest.approx(170)
+    assert "," not in t.description and t.description.startswith("Grip force of 2F-85")
+    # a column filled at some speeds only is refused
+    p.write_text("rSP,L3,L4\n0,20,\n250,170,180\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="column L4"):
+        an.ForceTable.load(p)
 
 
 @pytest.mark.parametrize("Cmax,K,divisor", [(1200, 8.0, 4), (1000, 5.5, 28), (900, 12.0, 4)])
@@ -104,27 +131,27 @@ def _fits_with_k_free(k_free):
               "n": 110, "method": "gain"} for t in range(28)] for _ in range(2)]
 
 
-def test_k_check_flags_a_median_far_from_6():
+def test_k_check_reports_the_median_without_judging_it():
     near, far = an.k_check(_fits_with_k_free(5.7)), an.k_check(_fits_with_k_free(9.5))
-    assert near["ok"] and near["median"] == pytest.approx(5.835, abs=.01)
-    assert not far["ok"] and "outside 4.5 to 8 N" in far["text"]
+    assert near["median"] == pytest.approx(5.835, abs=.01) and far["median"] > 9
+    assert "ok" not in far and far["text"].startswith("Median free-fit K")
     assert an.k_check([[None] * 28, [None] * 28]) is None
     low = _fits_with_k_free(9.5)
     for pad in low:
         for f in pad:
             f["f_max"] = 4.4                            # full-pad socks: K cannot be measured
     kc = an.k_check(low)
-    assert kc["ok"] is None and kc["median"] is None and "not checked" in kc["text"]
+    assert kc["median"] is None and "not measured" in kc["text"]
 
 
-def test_inc_says_the_fit_method_and_warns_on_k(tmp_path):
+def test_inc_says_the_fit_method_and_the_k(tmp_path):
     an.write_inc(tmp_path / "a.inc", "TSF140-X", ["A", "B"], _fits_with_k_free(5.7), "note")
     a = (tmp_path / "a.inc").read_text()
     assert "Fit: gain method, K fixed at 6 N" in a and "Median free-fit K" in a and "NOTE" not in a
     assert "Force curve" not in a
     an.write_inc(tmp_path / "b.inc", "TSF140-X", ["A", "B"], _fits_with_k_free(9.5), "note", {"Cmax": 1043.2, "K": 3.54})
     b = (tmp_path / "b.inc").read_text()
-    assert "// NOTE: Median free-fit K" in b and "force curve of the calibration file" in b
+    assert "// Median free-fit K 9." in b and "NOTE" not in b                 # information, no warning
     assert "// Force curve: standard count = 1043.2 * F / (F + 3.540)" in b
     an.write_fits_csv(tmp_path / "fits.csv", _fits_with_k_free(9.5))
     rows = list(csv.DictReader(open(tmp_path / "fits.csv")))
@@ -196,12 +223,15 @@ def test_calibration_files(tmp_path):
     an.write_calibration_csv(tmp_path / "c.csv", "TSF140-X", full)
     lines = (tmp_path / "c.csv").read_text().splitlines()
     assert lines[0] == "# serial: TSF140-X"
-    assert lines[1] == "pad,taxel,A,Cmax,K,f_min,f_max"
+    assert lines[1] == "pad,taxel,A,Cmax,K,f_min,f_max,S_m2,S_m1,S_p1,S_p2"
     rows = list(csv.DictReader(lines[1:]))
     assert len(rows) == 56 and all(float(r["Cmax"]) > 0 and float(r["K"]) > 0 for r in rows)
     an.write_inc(tmp_path / "c.inc", "TSF140-X", ["A", "B"], full, "note")
     inc = (tmp_path / "c.inc").read_text()
     assert "const SensorCalibration kTsf140X{" in inc and inc.count("{0.0, ") == 56
+    # no spread measured: zeros, in the CSV and in the .inc array
+    assert all(float(r[k]) == 0 for r in rows for k in an.SPREAD_FIELDS)
+    assert "const float kTsf140XSpread[2][28][4] = {" in inc and inc.count("{0.0000f, 0.0000f, 0.0000f, 0.0000f}") == 56
 
 
 def test_settled_waits_for_the_tail():
@@ -325,12 +355,14 @@ def test_full_pad_session_on_the_simulator(tmp_path):
     head = [l for l in open(out / runner.files["calibration_free_csv"]) if l.startswith("# force_curve:")]
     assert len(head) == 1 and runner.files["summary"]["force_curve"]["free"]["Cmax"] == pytest.approx(1200, rel=.1)
     assert "# force_curve:" in (out / runner.files["calibration_csv"]).read_text()
+    # the full-pad socks cannot measure the load spread: zeros
+    assert all(float(r[k]) == 0 for r in k6 for k in an.SPREAD_FIELDS) and runner.files["summary"]["spread"] is None
     html = (out / "report.html").read_text(encoding="utf-8")
     assert "/*__REPORT_DATA__*/" not in html and '"taxels"' in html
     session = json.loads((out / "session.json").read_text())
     assert session["outcome"] == "done" and session["grips_done"] == 11
-    # full-pad forces stay below what K needs: not checked
-    assert session["fit_method"] == "gain" and session["k_check"]["ok"] is None
+    # full-pad forces stay below what K needs: not measured
+    assert session["fit_method"] == "gain" and session["k_check"]["median"] is None
     # the Results tab reads the summary and the file names from session.json
     assert session["summary"]["fitted"] == 56 and session["files"]["calibration_csv"] == runner.files["calibration_csv"]
     assert "summary" not in session["files"] and "_fits" not in session["files"]
@@ -545,6 +577,128 @@ def test_session_uses_the_profile_chosen_on_the_setup_page(tmp_path):
     assert float(first["force_per_taxel_N"]) == pytest.approx(15.0 / 28, abs=1e-3)
 
 
+LINE_TABLE = an.ForceTable([(0, 20, 23, 26), (250, 120, 150, 180)], columns=["L0", "L3", "L6"])
+
+
+def test_force_table_per_line():
+    # its own column for each line given; lines between them interpolated, ends held
+    assert LINE_TABLE(250, 0) == pytest.approx(120) and LINE_TABLE(250, 6) == pytest.approx(180)
+    assert LINE_TABLE(250, 3) == pytest.approx(150) and LINE_TABLE(125, 3) == pytest.approx(86.5)
+    assert LINE_TABLE(250, 0.5) == pytest.approx(125)              # between L0 and L1
+    assert LINE_TABLE(250, None) == pytest.approx(150)             # full pad, no column: mean of the lines
+    assert LINE_TABLE.per_line and not FORCE.per_line
+    # the full-pad column is used on the full pad only
+    t = an.ForceTable([(0, 20, 25, 30, 15), (250, 120, 150, 180, 100)], columns=["L0", "L3", "L6", "full"])
+    assert t(250, None) == pytest.approx(100) and t(250, 6) == pytest.approx(180)
+    # a single force_N column: the same force everywhere, as before
+    assert FORCE(127.5, 0) == FORCE(127.5, 6) == FORCE(127.5) == pytest.approx(77.5)
+    # saved in session.json and read back
+    s = LINE_TABLE.to_session()
+    assert s["force_columns"] == ["L0", "L3", "L6"] and s["force_table"] == [[0, 20, 23, 26], [250, 120, 150, 180]]
+    assert an.ForceTable.from_session(s)(250, 3) == pytest.approx(150)
+    old = an.ForceTable.from_session({"force_table": [[0, 15], [255, 140]]})      # older session
+    assert old.columns == ["force_N"] and old(255, 2) == 140
+    assert LINE_TABLE.positions_table([0, 6], [250]) == {"L0": [[250, 120.0]], "L6": [[250, 180.0]]}
+
+
+def test_force_table_estimates_the_lines_from_one_measured_line():
+    t = an.ForceTable([(0, 20), (100, 60), (250, 170)], columns=["L3"])
+    assert t.per_line and t.estimated_from == "L3" and LINE_TABLE.estimated_from is None
+    k = an.LINE_SLOPE
+    # above the floor (the lowest force, 20 N) each line adds LINE_SLOPE of the excess
+    assert t(250, 3) == pytest.approx(170)
+    assert t(250, 0) == pytest.approx(20 + 150 * (1 - 3 * k)) and t(250, 6) == pytest.approx(20 + 150 * (1 + 3 * k))
+    assert t(0, 0) == t(0, 6) == pytest.approx(20)                    # the floor is the same on every line
+    assert t(250, None) == pytest.approx(170)                          # full pad: mean of the 7 lines
+    # measured on another line: the same shape, scaled to that line
+    with pytest.raises(ValueError, match="needs L3"):                 # L3 is the standard line, always needed
+        an.ForceTable([(0, 20), (250, 150)], columns=["L0"])
+    # on the default profile's load-cell data, L3 alone gives every line within ~11 % from rSP 50 up
+    full = an.load_force_profile(an.DEFAULT_PROFILE, an.PROFILE_DIR)
+    one = an.ForceTable([(r[0], r[4]) for r in full.rows], columns=["L3"])
+    errs = [one(s, L) / full(s, L) - 1 for s in range(50, 251, 25) for L in range(7)]
+    assert max(abs(e) for e in errs) < 0.11 and float(np.median(np.abs(errs))) < 0.03
+
+
+@pytest.mark.parametrize("text,error", [
+    ("rSP,L0,L9\n0,1,2\n9,3,4\n", "unknown force column"),
+    ("rSP,L0,L0\n0,1,2\n9,3,4\n", "twice"),
+    ("rSP,L0,L3\n0,1\n9,3,4\n", "every speed"),
+    ("rSP,L0,L3\n0,1,-2\n9,3,4\n", "above 0"),
+    ("speed,L0\n0,1\n", "header"),
+    ("rSP,L0,L6\n0,1,2\n9,3,4\n", "needs L3"),
+])
+def test_force_profile_errors(tmp_path, text, error):
+    p = tmp_path / "bad.csv"
+    p.write_text(text)
+    with pytest.raises(ValueError, match=error):
+        an.ForceTable.load(p)
+
+
+def test_shipped_per_line_profile():
+    t = an.load_force_profile(an.DEFAULT_PROFILE, an.PROFILE_DIR)
+    assert t.columns == [f"L{k}" for k in range(7)] and t.per_line
+    # measured with a load cell: the force rises from line 0 to line 6 (calibration.md 2.3)
+    assert t(250, 0) < t(250, 3) < t(250, 6)
+    assert t(250, 0) == pytest.approx(137.4) and t(250, 6) == pytest.approx(186.2)
+
+
+def test_extract_uses_the_force_of_the_line_or_the_measured_force(tmp_path):
+    rec = _synthetic_grip(position=6, speed=250)
+    assert an.extract(rec, an.DEFAULT_TIMING, LINE_TABLE).force_per_taxel == pytest.approx(180 / 4)
+    rec.measured_force = 171.2                                      # a force sensor read it: wins over the table
+    r = an.extract(rec, an.DEFAULT_TIMING, LINE_TABLE)
+    assert r.grip_force == pytest.approx(171.2) and r.points[0]["F"] == pytest.approx(171.2 / 4)
+    an.write_grips_csv(tmp_path / "grips.csv", [rec], {0: r})
+    back = an.read_grips_csv(tmp_path / "grips.csv")[0]
+    assert back.measured_force == pytest.approx(171.2)
+    rec.measured_force = None
+    an.write_grips_csv(tmp_path / "grips.csv", [rec], {0: r})
+    assert an.read_grips_csv(tmp_path / "grips.csv")[0].measured_force is None
+
+
+def test_line_session_uses_the_force_of_each_line(tmp_path):
+    d = _profiles(tmp_path)
+    (d / "per_line.csv").write_text("# per line\nrSP,L0,L3,L6\n0,20,23,26\n250,120,150,180\n")
+    lst = {p["name"]: p for p in an.list_force_profiles(d)}
+    assert lst["per_line"]["per_line"] and lst["per_line"]["columns"] == ["L0", "L3", "L6"]
+    assert lst["per_line"]["rows"] == [[0, 20, 23, 26], [250, 120, 150, 180]] and not lst["my_gripper"]["per_line"]
+    runner = _run_session(tmp_path / "out", "line", 1, profiles_dir=d, force_profile="per_line")
+    assert runner.phase == "done", runner.prompt
+    session = json.loads((runner.out_dir / "session.json").read_text())
+    assert session["force_profile"] == "per_line" and session["force_columns"] == ["L0", "L3", "L6"]
+    assert session["grip_forces"]["L3"][-1] == [250, 150.0]
+    grips = list(csv.DictReader(open(runner.out_dir / "grips.csv")))
+    top = {g["position"]: float(g["grip_force_N"]) for g in grips if g["speed"] == "250"}
+    assert top["L0"] == pytest.approx(120) and top["L3"] == pytest.approx(150) and top["L6"] == pytest.approx(180)
+    # rebuilt with its own saved table: the same forces
+    rebuild(runner.out_dir)
+    grips = list(csv.DictReader(open(runner.out_dir / "grips.csv")))
+    assert {g["position"]: float(g["grip_force_N"]) for g in grips if g["speed"] == "250"} == top
+    report = (runner.out_dir / "report.html").read_text(encoding="utf-8")
+    assert '"per_line":true' in report and '"L6":[[0,26.0]' in report
+
+
+def test_rebuild_keeps_measured_forces(tmp_path):
+    runner = _run_session(tmp_path, "full", 1)
+    assert runner.phase == "done", runner.prompt
+    # a session imported from a load-cell test: every grip has its measured force
+    path = runner.out_dir / "grips.csv"
+    rows = list(csv.DictReader(open(path)))
+    for k, r in enumerate(rows):
+        r["measured_force_N"] = f"{50 + k:.3f}"
+    with open(path, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    rebuild(runner.out_dir, an.load_force_profile(an.DEFAULT_PROFILE))
+    grips = list(csv.DictReader(open(path)))
+    assert [float(g["grip_force_N"]) for g in grips] == pytest.approx([50 + k for k in range(len(grips))])
+    first = next(csv.DictReader(open(runner.out_dir / "points.csv")))
+    assert float(first["force_per_taxel_N"]) == pytest.approx(50 / 28, abs=1e-3)
+    assert '"measured":11' in (runner.out_dir / "report.html").read_text(encoding="utf-8")
+
+
 def test_unknown_profile_stops_before_the_session(tmp_path):
     clock = Clock(60.0)
     rig = _sim_rig(clock, FORCE)
@@ -693,3 +847,80 @@ def test_old_grips_csv_without_settled_still_reads(tmp_path):
     rec.settled = False
     an.write_grips_csv(path, [rec], {})
     assert an.read_grips_csv(path)[0].settled is False
+
+
+
+def _spread_matrix(pad):
+    """A 7 x 7 per-column spread: K[R][L], share of row L that row R reads."""
+    k1, k2 = (0.10, 0.01) if pad == 0 else (0.18, 0.02)
+    return [[k1 if abs(R - L) == 1 else k2 if abs(R - L) == 2 else 0.0 for L in range(7)] for R in range(7)]
+
+
+class _Hold:
+    def __init__(self, position, hold):
+        self.position, self.hold, self.ok = position, hold, True
+
+
+def _line_holds(level=800.0):
+    holds = []
+    for L in range(7):
+        h = [0.0] * 56
+        for pad in range(2):
+            K = _spread_matrix(pad)
+            for c in range(4):
+                for R in range(7):
+                    h[pad * 28 + R * 4 + c] = level if R == L else K[R][L] * level
+        holds += [_Hold(L, h), _Hold(L, [v * 1.5 for v in h])]
+    return holds
+
+
+def test_spread_coefs_from_line_grips():
+    holds = _line_holds() + [_Hold(None, [500.0] * 56)]      # a full-pad grip is left out
+    S = an.spread_coefs(holds)
+    for pad in range(2):
+        K = _spread_matrix(pad)
+        for t in range(28):
+            R = t // 4
+            want = [K[R][R + off] if 0 <= R + off < 7 else 0.0 for off in an.SPREAD_ROWS]
+            assert S[pad][t] == pytest.approx(want, abs=1e-4)
+    assert an.spread_summary(S) == pytest.approx([0.10, 0.18])
+    assert an.spread_coefs([_Hold(None, [500.0] * 56)]) is None
+
+
+def test_calibrated_counts_remove_the_spread(tmp_path):
+    sys.path.insert(0, str(HERE.parent))           # calibration/, home of calibrated_counts.py
+    import calibrated_counts as cc
+    fits = [[{"Cmax": 1200.0, "K": 6.0, "f_min": 4.0, "f_max": 30.0} for _ in range(28)] for _ in range(2)]
+    S = an.spread_coefs(_line_holds())
+    an.write_calibration_csv(tmp_path / "c.csv", "TSF-X", fits, None, S)
+    an.write_inc(tmp_path / "c.inc", "TSF-X", ["A", "B"], fits, "note", None, S)
+    assert "const float kTsfXSpread[2][28][4]" in (tmp_path / "c.inc").read_text()
+    cal = cc.load_calibration(tmp_path / "c.csv")
+    assert cal.taxels[28 + 13].spread == pytest.approx((0.02, 0.18, 0.18, 0.02))
+    # a whole-pad contact: every taxel 300 counts of its own, measured with the spread
+    direct = np.full(56, 300.0)
+    m = direct.copy()
+    for pad in range(2):
+        K = np.asarray(_spread_matrix(pad))
+        for c in range(4):
+            idx = [pad * 28 + r * 4 + c for r in range(7)]
+            m[idx] = (np.eye(7) + K) @ direct[idx]
+    assert cc.remove_spread(list(m), cal) == pytest.approx(list(direct), abs=1e-6)
+    # under a line, nothing changes on the line and the other rows go to 0
+    line = [0.0] * 56
+    for pad in range(2):
+        for c in range(4):
+            for R in range(7):
+                line[pad * 28 + R * 4 + c] = 700.0 if R == 3 else _spread_matrix(pad)[R][3] * 700.0
+    out = cc.remove_spread(line, cal)
+    assert [out[i] for i in range(56) if (i % 28) // 4 == 3] == pytest.approx([700.0] * 8)
+    assert max(out[i] for i in range(56) if (i % 28) // 4 != 3) < 1e-6
+    # to_standard: gain 1200 / Cmax = 1, so the standard counts are the direct counts
+    std = cc.to_standard(list(m), [0.0] * 56, cal)
+    assert std == pytest.approx(list(direct), rel=1e-6)
+    assert cc.to_standard(list(m), [0.0] * 56, cal, spread=False) == pytest.approx(list(m), rel=1e-6)
+    # an older file without the S columns: no spread
+    old = [l if l.startswith("#") else l.rsplit(",", 4)[0] for l in (tmp_path / "c.csv").read_text().splitlines()]
+    old = "\n".join(old)
+    (tmp_path / "old.csv").write_text(old)
+    assert cc.remove_spread(list(m), cc.load_calibration(tmp_path / "old.csv")) == pytest.approx(list(m))

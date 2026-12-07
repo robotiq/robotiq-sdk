@@ -47,8 +47,9 @@ The page has three tabs:
    maps to see its points, its fitted formula and its parameters. The **Live**
    panel shows the TSF now, raw and calibrated side by side, with the
    session's gain or free-K file ([calibration.md](../calibration.md),
-   section 2.12): press **Zero** with nothing touching the pads, then press a
-   taxel or a line. The **Gripper** panel activates the gripper and moves it
+   section 2.12), the load spread removed or kept: press **Zero** with
+   nothing touching the pads, then press a taxel or a line. A dial above each
+   pair of pads shows the balance of the two fingers' total counts. The **Gripper** panel activates the gripper and moves it
    to a position at the speed and force set, or opens and closes it, to press
    an object on the pads; it works only between sessions. Opening the page at
    `http://localhost:8090/#results` shows this tab directly.
@@ -63,52 +64,73 @@ The page has three tabs:
 | Full open (rSP 255), recorded as the unload | at least 2 s, then until every loaded taxel is back within 30 counts of its baseline and falling less than 15 counts/s; time out 5 s, set on the Setup page |
 
 Force per taxel = grip force ÷ loaded taxels (4 per line, 28 for the full
-pad). The grip force comes from the force profile chosen on the Setup page.
+pad). The grip force comes from the force profile chosen on the Setup page,
+at the grip's speed and on the line pressed: the force changes with the line
+([calibration.md](../calibration.md), section 2.3).
 
 ## Force profile
 
 > [!WARNING]
 > The calibrator does not measure the grip force: the force of every point
 > comes from the force profile, the grip force of the 2F-85 at each speed
-> rSP. The example profile was measured on one gripper and may not match
-> yours. If your gripper grips harder or softer, every fitted curve is off by
-> that ratio. Measure the profile of your gripper if you can.
+> rSP, on each line. If your gripper grips harder or softer than its profile,
+> every fitted curve is off by that ratio. Measure the profile of your
+> gripper if you can.
 
 The profiles are the CSV files of [force_profiles/](force_profiles/), listed
-on the Setup page. The example,
-[2F-85_TSF_example.csv](force_profiles/2F-85_TSF_example.csv), was measured
-with a force gauge on the gripper the calibration was developed on (17 N at
-rSP 0, 21 N at rSP 50, 124 N at rSP 250, [calibration.md](../calibration.md)
-section 2.3).
+on the Setup page:
 
-To add the profile of your gripper:
+| File | |
+| --- | --- |
+| [2F-85_default.csv](force_profiles/2F-85_default.csv) | The default: measured at Robotiq on one 2F-85 with TSF85 fingers, on every line. Use it when your gripper has no profile of its own |
+| `2F-85_<serial>.csv` | Your gripper's profile, made from the template |
+| [_template.csv](force_profiles/_template.csv) | The template to copy. Not listed: a file whose name starts with `_` is not a profile |
 
-1. Measure its grip force with a force gauge between the fingers, TSF fitted,
-   at rFR 1 and rSP 0, 25, …, 250, closing from fully open as in the
-   calibration. Read the force as the median between 4.5 s and 5 s after
-   contact, like the count. Grip a few times per speed and keep the median.
-2. Copy the example to a new file in `force_profiles/`, for example
-   `2F-85_<serial>.csv`, and write your values:
+The grip force changes with the line the indenter presses: lowest on L0, at
+the top of the finger, highest on L6 ([calibration.md](../calibration.md),
+section 2.3). A profile therefore gives the force of L3, the standard line,
+at least, and of every line at best.
 
-   ```text
-   # Measured on gripper <serial>, <date>: median of 5 grips per speed.
-   rSP,force_N
-   0,16.6
-   25,17.1
-   ...
-   250,124.2
-   ```
+To make the profile of your gripper:
 
-   The `rSP,force_N` header is required. Lines starting with `#` are the
-   description shown on the Setup page. The rows can be at any speeds, at
-   least two; the force between them is interpolated linearly.
+1. Measure its grip force with a force gauge between the two line
+   indenters, TSF fitted, on L3 at least, on each line L0 to L6 at best, at
+   rFR 1 and rSP 0, 25, …, 250, closing from fully open as in the
+   calibration. Read the force between 4.5 s and 5 s after contact, like the
+   count. Grip a few times per speed and keep the median.
+2. Copy [_template.csv](force_profiles/_template.csv) to
+   `force_profiles/2F-85_<serial>.csv`. Write your forces in the `L3`
+   column and in the column of every other line you measured; leave the
+   others empty. Replace the `<…>` of the `#` lines, the description shown on
+   the Setup page. A spreadsheet can edit it: save it as CSV.
 3. Reload the page and choose the profile on the Setup page.
 
-The profile used is saved in `session.json` (`force_profile` and
-`force_table`). Rebuilding a session (`--rebuild`) uses that saved table,
+How the calibrator reads a profile:
+
+- With `L3` only, it estimates the other lines with the pattern measured on
+  two grippers: above the low-speed floor $F_{3,min}$ (the lowest force of the
+  column), $F(L) = F_{3,min} + (F_3 - F_{3,min})\,(1 + 0.068\,(L - 3))$. The Setup page
+  marks them "est.".
+- With several lines, a line without its own column gets the force
+  interpolated between the nearest measured lines, as does a position
+  between two lines.
+- The force between two speeds is interpolated linearly. A `full` column
+  gives the force of the full-pad socks; without it, a full-pad session uses
+  the mean of the lines.
+- An older profile with the single column `force_N` gives the same force on
+  every line: the Setup page and the report warn when a line session uses it.
+
+The profile used is saved in `session.json` (`force_profile`,
+`force_table`, `force_columns`, and `grip_forces`: the force of each position
+at each speed). Rebuilding a session (`--rebuild`) uses that saved table,
 unless `--force-profile <name or CSV path>` gives another one, for example to
 correct a session recorded with the wrong profile. `--force-profile` also sets
 the profile selected when the page opens.
+
+A grip whose force a force sensor measured (column `measured_force_N` of
+`grips.csv`) uses that force instead of the profile, also when rebuilt. The
+calibrator does not measure it itself: it comes from sessions imported from a
+load-cell test, such as `calib_th122268_20261204_1555`.
 
 ## Output
 
@@ -120,7 +142,7 @@ the profile selected when the page opens.
 | `tsf_calibration_<sensor>_gain.csv` | Controller calibration, gain method (recommended), see below |
 | `tactile_calibration_<sensor>_gain.inc` | The same table as a C++ `SensorCalibration` initialiser, see below |
 | `tsf_calibration_<sensor>_free_k.csv`, `.inc` | The same with the free-K method, Cmax and K free per taxel (see [Fit method](#fit-method)) |
-| `points.csv`, `grips.csv` | Points and grips, written as the test runs |
+| `points.csv`, `grips.csv` | Points and grips, written as the test runs; `grips.csv` gives the grip force of each grip (`measured_force_N` when a force sensor measured it) |
 | `fits.csv` | Fit of every taxel, with its free-fit K (see [Fit method](#fit-method)) |
 | `raw/` | Every TSF frame (60 Hz) and gripper status of every grip |
 | `session.json` | Setup, serials, plan, timing, force profile, summary and file list |
@@ -157,13 +179,11 @@ and the same outliers:
 The report, `fits.csv` and the maps show the gain fit; `fits.csv` also
 holds each taxel's free-fit Cmax and K.
 
-The calibrator also reports the median of the free-fit K. The gain method does
-not need it to be 6 N: the taxels still match each other. A median outside
-4.5 to 8 N only means that the standard counts do not follow the standard
-curve 1200 F / (F + 6), so a force must be read with the force curve of the
-file (see below). The report, the Results tab and the `.inc` header then show
-a note. K can only be measured on points that reach 12 N per taxel, so the
-check needs the line test: a full-pad session shows "not checked".
+The calibrator also reports the median of the free-fit K, for information.
+The gain method does not need it to be 6 N: what makes the taxels match is
+that they all share one K, and the force curve of the file (see below)
+follows the sensor's own shape. K can only be measured on points that reach
+12 N per taxel: a full-pad session shows "not measured".
 
 ## Calibration file
 
@@ -181,9 +201,9 @@ below), the third is the header, then one row per taxel, pad 0 first:
 ```text
 # serial: TSF-XXXXX
 # force_curve: Cmax=1043.5, K=3.540
-pad,taxel,A,Cmax,K,f_min,f_max
-0,0,0.0000,887.1225,6.000000,4.1500,31.0500
-0,1,0.0000,1013.4357,6.000000,4.1500,31.0500
+pad,taxel,A,Cmax,K,f_min,f_max,S_m2,S_m1,S_p1,S_p2
+0,0,0.0000,887.1225,6.000000,4.1500,31.0500,0.0000,0.0000,0.1044,0.0042
+0,1,0.0000,1013.4357,6.000000,4.1500,31.0500,0.0000,0.0000,0.0888,0.0048
 ...
 ```
 
@@ -195,6 +215,7 @@ pad,taxel,A,Cmax,K,f_min,f_max
 | `Cmax` | Ceiling of the response, in counts: the highest count the taxel can give |
 | `K` | Force at which the response reaches half of Cmax, in N: 6 in the `_gain` file |
 | `f_min`, `f_max` | Lowest and highest force per taxel among the points used in the fit, in N: the range where the formula is measured. Outside it, the formula is extrapolated |
+| `S_m2`, `S_m1`, `S_p1`, `S_p2` | Load spread: the share of the count of the taxel 2 rows up, 1 up, 1 down, 2 down (same column) that this taxel also reads. Median of count ratios over the line grips where the loaded taxel reads more than 100 counts. Zeros for a full-pad session, which cannot measure it. Removed before the formula: [calibration.md](../calibration.md), section 2.12 |
 
 A taxel with fewer than 6 points gets the median Cmax, K, f_min and f_max of
 its pad's fitted taxels, so the file always has 56 rows. The report and the

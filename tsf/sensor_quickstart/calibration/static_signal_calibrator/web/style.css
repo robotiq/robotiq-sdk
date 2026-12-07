@@ -91,12 +91,16 @@ main { padding: 12px 16px 32px; max-width: 1500px; margin: 0 auto; }
 .operator.attn { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .operator.fault { border-color: var(--bad); box-shadow: 0 0 0 1px var(--bad) inset; }
 .op-row { display: flex; gap: 14px; align-items: center; }
-.pads { display: flex; gap: 8px; flex: none; }
+.pads { display: flex; flex-wrap: wrap; gap: 8px; flex: none; width: 118px; }
+.padhint { flex-basis: 100%; font-size: 11px; line-height: 1.3; color: var(--fg3); min-height: 2.6em; }
+.padhint b { color: var(--fg); }
 .pad { display: grid; grid-template-columns: repeat(4, 9px); gap: 2px; padding: 4px; border: 1px solid var(--line); border-radius: 4px; }
 .pad i { width: 9px; height: 9px; border-radius: 1.5px; background: var(--line); }
 .pad i.on { background: var(--accent); }
 .pad i.done { background: var(--ok); opacity: .55; }
+.pad i.touch { background: #fff; opacity: var(--t); box-shadow: 0 0 4px #fff; }
 .padlbl { font-size: 10px; color: var(--fg3); text-align: center; margin-top: 3px; }
+.padlbl.touch { color: var(--fg); font-weight: 600; }
 .op-text { min-width: 0; }
 .op-text .step { font-size: 11px; color: var(--fg3); text-transform: uppercase; letter-spacing: .07em; }
 .op-text p { margin: 3px 0 0; font-size: 14px; line-height: 1.4; }
@@ -183,7 +187,7 @@ tr.gone td { color: var(--fg3); text-decoration: line-through; }
 
 /* Force profile (Setup) */
 .profile { grid-column: 1 / -1; }
-.prof-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 320px); gap: 16px; align-items: start; }
+.prof-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 560px); gap: 16px; align-items: start; }
 @media (max-width: 800px) { .prof-row { grid-template-columns: minmax(0, 1fr); } }
 .prof-warn { border: 1px solid var(--line2); border-left: 4px solid var(--fg3); border-radius: 4px; padding: 8px 12px; font-size: 12px; color: var(--fg2); }
 .prof-warn.example { border-color: var(--warn); border-left-color: var(--warn); }
@@ -192,6 +196,6 @@ tr.gone td { color: var(--fg3); text-decoration: line-through; }
 .prof-warn code { font-family: var(--mono); font-size: 11px; color: var(--fg); }
 .prof-title { font-weight: 600; color: var(--fg); }
 .prof-warn.example .prof-title { color: var(--warn); } .prof-warn.bad .prof-title { color: var(--bad); }
-.prof-table .tbl { overflow: visible; max-height: none; }
+.prof-table .tbl { overflow-x: auto; max-height: none; }
 .prof-table table { width: 100%; font-size: 11.5px; }
 .prof-table th { white-space: normal; }

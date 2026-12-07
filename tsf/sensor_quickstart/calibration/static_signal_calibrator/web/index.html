@@ -77,23 +77,27 @@
         <div class="prof-warn" id="profWarn" role="note">
           <p class="prof-title" id="profTitle"></p>
           <p>The calibrator does not measure the grip force. The force of every point comes from this profile: the
-            grip force of the 2F-85 at each speed rSP. If your gripper grips harder or softer than the profile, every
-            fitted curve is off by that ratio.</p>
+            grip force of the 2F-85 at each speed rSP, on each line. If your gripper grips harder or softer than the
+            profile, every fitted curve is off by that ratio.</p>
+          <p id="profLine" hidden><b>This profile gives the same force on every line.</b> The grip force changes with
+            the line pressed: lowest on L0, at the top of the finger, highest on L6. With one force for all lines,
+            the rows of the calibration are off from each other by a few %. Prefer a profile with one column per
+            line.</p>
           <p><b>To use the profile of your gripper:</b></p>
           <ol>
-            <li>Measure its grip force with a force gauge between the fingers, TSF fitted, at rFR 1 and
-              rSP 0, 25, …, 250, closing from fully open as in the calibration. Grip a few times per speed and keep
-              the median.</li>
-            <li>Copy <code>force_profiles/2F-85_TSF_example.csv</code> to a new file in the same folder, for example
-              <code>force_profiles/2F-85_&lt;serial&gt;.csv</code>, and write your values in the <code>force_N</code>
-              column. Keep the <code>rSP,force_N</code> header; the lines starting with <code>#</code> are the
-              description shown here.</li>
+            <li>Measure its grip force with a force gauge between the two line indenters, TSF fitted, on L3 at
+              least, on each line L0 to L6 at best, at rFR 1 and rSP 0, 25, …, 250, closing from fully open as in
+              the calibration. Grip a few times per speed and keep the median.</li>
+            <li>Copy <code>force_profiles/_template.csv</code> to <code>force_profiles/2F-85_&lt;serial&gt;.csv</code>.
+              Write your forces in the <code>L3</code> column and in every other line you measured, leave the others
+              empty: they are estimated (marked "est." in the table). Replace the <code>&lt;…&gt;</code> of the
+              <code>#</code> lines, the description shown here.</li>
             <li>Reload this page and choose the new profile above.</li>
           </ol>
         </div>
         <div class="prof-table">
           <p class="note" id="profDesc" style="margin:0 0 6px"></p>
-          <div class="tbl"><table><thead><tr><th class="n">rSP</th><th class="n">Grip (N)</th><th class="n">Per taxel, line (N)</th><th class="n">Per taxel, full pad (N)</th></tr></thead><tbody id="profRows"></tbody></table></div>
+          <div class="tbl"><table><thead id="profHead"></thead><tbody id="profRows"></tbody></table></div>
         </div>
       </div>
     </div>
@@ -109,6 +113,7 @@
           <div class="pads">
             <div><div class="pad" id="padF0"></div><div class="padlbl">Finger 0</div></div>
             <div><div class="pad" id="padF1"></div><div class="padlbl">Finger 1</div></div>
+            <div class="padhint" id="padHint" aria-live="polite"></div>
           </div>
           <div class="op-text">
             <div class="step" id="opStep">Not started</div>
@@ -213,6 +218,7 @@
     <h2>Live <span class="sub" id="lvSub">the TSF now, raw and calibrated with the session's calibration file</span></h2>
     <div class="ctl" style="margin-bottom:8px">
       Calibration <div class="seg" id="lvMethod"><button data-v="gain" aria-pressed="true">Gain</button><button data-v="free" aria-pressed="false">Free K</button></div>
+      Load spread <div class="seg" id="lvSpread"><button data-v="on" aria-pressed="true" title="Remove the load spread of the calibration file (S_m2 ... S_p2) before the taxel formula, as calibrated_counts.py does">Removed</button><button data-v="off" aria-pressed="false">Kept</button></div>
       <button class="btn" id="lvZero" style="margin-left:10px">Zero</button>
       <span class="muted" id="lvBase">Take the baseline with nothing touching the pads.</span>
     </div>
@@ -279,11 +285,12 @@
     </div>
     <div class="panel">
       <h2>One taxel <span class="sub">click a taxel on a pad map</span></h2>
-      <div class="ctl" style="margin-bottom:8px">Show <div class="seg" id="dMapSeg"><button data-v="Cmax" aria-pressed="true">Cmax</button><button data-v="K_free" aria-pressed="false">Free-fit K</button><button data-v="out" aria-pressed="false">Left out</button></div></div>
+      <div class="ctl" style="margin-bottom:8px">Show <div class="seg" id="dMapSeg"><button data-v="Cmax" aria-pressed="true">Cmax</button><button data-v="K_free" aria-pressed="false">Free-fit K</button><button data-v="spread" aria-pressed="false" title="Load spread of the calibration file: share of the next row's count this taxel reads, mean of the row above and below">Load spread</button><button data-v="out" aria-pressed="false">Left out</button></div></div>
       <div class="fitmaps" style="margin-bottom:10px">
         <div><div class="cap f0" style="margin-bottom:4px">Finger 0</div><div class="fitmap pick" id="dmap0"></div></div>
         <div><div class="cap f1" style="margin-bottom:4px">Finger 1</div><div class="fitmap pick" id="dmap1"></div></div>
       </div>
+      <p class="note" id="dMapDef" style="margin:0 0 10px"></p>
       <div class="plot"><div class="t"><b id="dTaxT">–</b><span class="num" id="dTaxP"></span></div><canvas id="dtax" class="tall"></canvas></div>
       <div class="legend">
         <span><i class="dot" style="background:var(--f0)"></i>Kept points</span>

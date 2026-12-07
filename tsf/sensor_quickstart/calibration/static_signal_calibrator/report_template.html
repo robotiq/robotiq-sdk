@@ -148,6 +148,16 @@ code { font-family: var(--f-mono); font-size: .92em; }
     <div class="scale"><span>5 %</span><i></i><span>30 %</span></div>
   </section>
 
+  <section class="panel" aria-label="Load spread">
+    <h2>Load spread</h2>
+    <div class="sub" id="sprSub">Share of the next row's count each taxel also reads under a line (mean of the row above and below), median over the line grips. It is written in the calibration files and removed before the taxel formula (calibration.md 2.12).</div>
+    <div class="heat">
+      <div><div class="cap" style="margin-bottom:4px">Finger 0</div><div class="hmap" id="spr0"></div></div>
+      <div><div class="cap" style="margin-bottom:4px">Finger 1</div><div class="hmap" id="spr1"></div></div>
+    </div>
+    <div class="scale"><span>0 %</span><i></i><span>25 %</span></div>
+  </section>
+
   <ul class="notes" id="notes"></ul>
 </div>
 
@@ -157,8 +167,14 @@ const $ = id => document.getElementById(id), css = n => getComputedStyle(documen
 const model = (f, F) => F <= 0 ? 0 : f.Cmax * F / (F + f.K);
 const FIT_NAME = { gain: "Gain method, K fixed at 6 N (one gain per taxel)", k6: "Gain method, K fixed at 6 N (one gain per taxel)", free: "Free-K method, Cmax and K free" };
 const S = { pad: 0, t: 0, cell: "force" };
-const ses = D.session, tm = D.timing, speeds = D.force_table.map(r => r[0]);
+const ses = D.session, tm = D.timing, speeds = D.speeds || D.force_table.map(r => r[0]);
 const fOf = s => { const r = D.force_table.find(x => x[0] === s); return r ? r[1] : NaN; };
+// grip force per position and speed, as used by the points (profile of the line, or measured)
+const forceText = () => {
+  const F = D.forces || {}, names = Object.keys(F);
+  if (!names.length) return D.force_table.map(r => `${r[0]} → ${r[1].toFixed(1)} N`).join(", ");
+  return names.map(n => `${n}: ${F[n].map(r => `${r[0]} → ${r[1].toFixed(1)}`).join(", ")} N`).join("; ");
+};
 const nLoaded = ses.socks === "line" ? 4 : 28;
 const med = a => { const b = a.filter(v => v != null && isFinite(v)).sort((x, y) => x - y); if (!b.length) return null; const m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
 const fmt = (v, d = 1) => v == null || !isFinite(v) ? "—" : v.toFixed(d);
@@ -206,23 +222,23 @@ function header() {
     <div>Gripper<b>2F-85 ${esc(ses.gripper_serial)}</b>slave ID ${esc(ses.gripper_id)} · rFR ${esc(ses.force)}</div>
     <div>Collected<b>${esc(String(ses.started || "").replace("T", " "))}</b>${dur != null ? dur + " min · " : ""}${D.grips.used} grips used of ${D.grips.total}</div>
     <div>Firmware<b>${esc(ses.firmware || "?")}</b>TSF on ${esc(ses.tsf_port || "?")}, gripper on ${esc(ses.gripper_port || "?")}</div>
-    <div>Fit<b>${FIT_NAME[D.fit_method] || "?"}</b>${D.k_check && D.k_check.median != null ? `median free-fit K ${D.k_check.median.toFixed(1)} N` : "K not checked"}</div>`;
+    <div>Fit<b>${FIT_NAME[D.fit_method] || "?"}</b>${D.k_check && D.k_check.median != null ? `median free-fit K ${D.k_check.median.toFixed(1)} N` : "K not measured"}</div>`;
   const filled = [];
   D.taxels.forEach((pad, p) => pad.forEach((tx, t) => { if (tx.filled) filled.push(`${p}/${t}`); }));
   const msgs = [];
+  if (ses.socks === "line" && !D.measured && D.per_line === false) msgs.push(`The force profile ${esc(ses.force_profile || "")} gives the same grip force on every line, but the force changes with the line (lowest on L0, highest on L6, calibration.md 2.3): the rows of the calibration are off from each other by a few %. Use a profile with one column per line, then rebuild.`);
   if (filled.length) msgs.push(`No fit for pad/taxel ${filled.join(", ")}: too few points. The calibration file gives them the median parameters of their pad.`);
   if (D.grips.not_back) msgs.push(`${D.grips.not_back} grip(s) whose counts were not back within 30 counts of the baseline before the time out (kept: their own baseline was taken before them).`);
   if (D.grips.early) msgs.push(`${D.grips.early} grip(s) left out of the fit: they started while the previous grip's counts were not back, so they read low.`);
   if (D.grips.outliers) msgs.push(`${D.grips.outliers} point(s) left out of the fit as outliers (hollow red rings on the taxel charts).`);
   if (ses.outcome === "stopped") msgs.push("The collection was stopped before the end of the plan.");
   if (ses.outcome === "error") msgs.push("The collection ended on an error before the end of the plan.");
-  if (D.k_check && D.k_check.ok === false) msgs.push(esc(D.k_check.text) + " See calibration.md 2.11.2.");
   if (msgs.length) { $("warn").hidden = false; $("warn").innerHTML = msgs.join("<br>"); }
   $("envCap0").textContent = `Finger 0 · ${ses.fingers[0] || ""}`; $("envCap1").textContent = `Finger 1 · ${ses.fingers[1] || ""}`;
   $("notes").innerHTML = `
-    <li>Force per taxel = grip force ÷ ${nLoaded} loaded taxels on the pad. Grip force from the speed → force table: ${D.force_table.map(r => `${r[0]} → ${r[1].toFixed(1)} N`).join(", ")}.</li>
+    <li>Force per taxel = grip force ÷ ${nLoaded} loaded taxels on the pad. ${D.measured ? `Grip force measured by a force sensor on each grip (${esc(ses.force_sensor || "force sensor")}), mean over the read window; median per position and speed (rSP → N):` : `Grip force from the force profile ${esc(ses.force_profile || "")}, ${D.per_line ? (D.estimated_from ? `measured on ${esc(D.estimated_from)}, the other lines estimated with the standard line shape (the force changes with the line, calibration.md 2.3)` : "its own column for each line (the force changes with the line, calibration.md 2.3)") : "the same force on every line"} (rSP → N):`} ${forceText()}.</li>
     <li>${D.fit_method === "free" ? "Fit by least squares on every point of the taxel, Cmax ≥ 0, 0.01 ≤ K ≤ 10 000 N." : `Gain method: fit by least squares with K fixed at the standard ${D.std ? D.std.K : 6} N, Cmax only: the standard count is then one gain per taxel, ${D.std ? D.std.Cmax : 1200} / Cmax, which keeps the share of a taxel that a contact covers (calibration.md 2.11).`} Same values as the calibration .csv and .inc files.</li>
-    <li>Free-fit K: K of the same points fitted with Cmax and K both free. ${D.k_check ? esc(D.k_check.text) : ""}</li>
+    <li>Free-fit K: K of the same points fitted with Cmax and K both free, for information. ${D.k_check ? esc(D.k_check.text) : ""} Forces are read with the force curve of the calibration file, which follows the sensor's own shape.</li>
     <li>After opening, each grip waits at least ${tm.wait_min_s ?? 2} s, then until every loaded taxel is back within 30 counts of its baseline and falling less than 15 counts/s, at most ${tm.wait_max_s ?? 5} s.</li>
     <li>Left out of the fit: grips without contact, and grips that started while the previous grip's counts were not back. Then, per taxel, points further than 4 robust standard deviations from a first free fit (Cmax and K); the taxel is fitted again without them. All are listed in <code>grips.csv</code> and <code>points.csv</code>.</li>
     <li>Rebuild this report from the raw files with <code>static_signal_calibrator.py --rebuild &lt;folder&gt;</code>.</li>`;
@@ -280,7 +296,7 @@ function drawTaxel() {
     for (const [a, b2, col] of [[-1, tm.hold_s, "--load"], [tm.hold_s, 1e9, "--unload"]]) { ctx.strokeStyle = shade(css(col), s); ctx.lineWidth = 1.6; ctx.beginPath(); let first = true; for (const [x, v] of xy) { if (x < a || x > b2 || x > TMAX) continue; first ? ctx.moveTo(A.X(x), A.Y(Math.max(0, v))) : ctx.lineTo(A.X(x), A.Y(Math.max(0, v))); first = false; } ctx.stroke(); } }
   $("ctLeg").innerHTML = `<span><i style="background:var(--load)"></i>Load</span><span><i style="background:var(--unload)"></i>Unload</span><span style="color:var(--fg3)">One curve per speed, light = rSP ${speeds[0]}, dark = rSP ${speeds[speeds.length - 1]}</span>`;
   $("hysBody").innerHTML = speeds.map(s => { const v = tx.speeds[s]; if (!v) return `<tr><td>${s}</td><td colspan="6" style="color:var(--fg3)">no grip</td></tr>`;
-    return `<tr><td class="n" style="text-align:left">${s}</td><td class="n">${fmt(fOf(s) / nLoaded)}</td><td class="n">${fmt(v.hold, 0)}</td><td class="n">${fmt(v.after_02, 0)}</td><td class="n">${fmt(v.after_1, 0)}</td><td class="n">${v.residual == null ? "—" : Math.round(v.residual * 100) + " %"}</td><td class="n">${v.back30 == null ? "—" : v.back30.toFixed(1) + " s"}</td></tr>`; }).join("");
+    return `<tr><td class="n" style="text-align:left">${s}</td><td class="n">${fmt(v.F != null ? v.F : fOf(s) / nLoaded)}</td><td class="n">${fmt(v.hold, 0)}</td><td class="n">${fmt(v.after_02, 0)}</td><td class="n">${fmt(v.after_1, 0)}</td><td class="n">${v.residual == null ? "—" : Math.round(v.residual * 100) + " %"}</td><td class="n">${v.back30 == null ? "—" : v.back30.toFixed(1) + " s"}</td></tr>`; }).join("");
 }
 
 /* ---- pad-wide ---- */
@@ -304,9 +320,21 @@ function drawRes() {
   for (const pad of [0, 1]) $("res" + pad).innerHTML = D.taxels[pad].map((tx, t) => { const r0 = residualOf(tx); if (r0 == null) return `<div style="background:var(--grid);color:var(--fg3)">T${t}<b>—</b></div>`; const r = r0 * 100, u = Math.min(1, Math.max(0, (r - 5) / 25)); return `<div style="background:hsl(${150 - 140 * u} ${55 + 20 * u}% ${62 + 2 * u}%)" title="Taxel ${t}: ${r.toFixed(1)} % left 1 s after opening">T${t}<b>${Math.round(r)} %</b></div>`; }).join("");
 }
 
+function drawSpread() {
+  const sp = D.spread;
+  for (const pad of [0, 1]) $("spr" + pad).innerHTML = Array.from({ length: 28 }, (_, t) => {
+    if (!sp) return `<div style="background:var(--grid);color:var(--fg3)">T${t}<b>—</b></div>`;
+    const S = sp[pad][t], r = t >> 2, v = [];
+    if (r > 0) v.push(S[1]); if (r < 6) v.push(S[2]);
+    const m = v.reduce((a, x) => a + x, 0) / v.length * 100, u = Math.min(1, m / 25);
+    return `<div style="background:hsl(${150 - 140 * u} ${55 + 20 * u}% ${62 + 2 * u}%)" title="Taxel ${t}: rows −2, −1, +1, +2: ${S.map(x => (x * 100).toFixed(1) + " %").join(", ")}">T${t}<b>${Math.round(m)} %</b></div>`;
+  }).join("");
+  if (!sp) $("sprSub").textContent = "Not measured: the full-pad socks load every row at once. The calibration files carry zeros.";
+}
+
 function seg(id, key, parse) { document.querySelectorAll(`#${id} button`).forEach(b => b.onclick = () => { S[key] = parse(b.dataset.v); document.querySelectorAll(`#${id} button`).forEach(x => x.setAttribute("aria-pressed", String(x === b))); draw(); }); }
 seg("padSeg", "pad", v => +v); seg("cellSeg", "cell", v => v);
-function draw() { drawPad(); drawTaxel(); drawEnv(); drawRes(); }
+function draw() { drawPad(); drawTaxel(); drawEnv(); drawRes(); drawSpread(); }
 header(); buildPad(); draw();
 window.addEventListener("resize", draw);
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
