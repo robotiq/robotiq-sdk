@@ -62,7 +62,7 @@ jobs:
           git diff --stat
       - name: Build the sdist of the server
         run: |
-          python -m pip install build
+          python -m pip install -c .github/release-tools/requirements.txt build
           python -m build --sdist --outdir dist ./grippers/mcp
       - name: Check that the sdist of the server does not carry tools/
         run: |
@@ -125,7 +125,7 @@ jobs:
           CIBW_TEST_REQUIRES: pytest
           CIBW_TEST_COMMAND: pytest -rs {project}/bindings/tests
         run: |
-          python -m pip install cibuildwheel==4.3.5
+          python -m pip install -c .github/release-tools/requirements.txt cibuildwheel
           cibuildwheel --output-dir wheelhouse dist/robotiq_mcp-*.tar.gz
       - name: Check that the leg built the wheels it should, and check them
         env:
@@ -142,7 +142,7 @@ jobs:
         env:
           PYTHONS: ${{ matrix.uvx_pythons }}
         run: |
-          python -m pip install uv
+          python -m pip install -c .github/release-tools/requirements.txt uv
           wheels=(wheelhouse/robotiq_mcp-*.whl)
           version=$(basename "${wheels[0]}" | cut -d- -f2)
           for python in $PYTHONS; do
