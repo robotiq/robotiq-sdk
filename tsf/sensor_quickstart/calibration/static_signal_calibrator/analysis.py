@@ -144,9 +144,10 @@ def parse_position(name: str):
 PROFILE_DIR = Path(__file__).resolve().with_name("force_profiles")
 DEFAULT_PROFILE = "2F-85_default"
 SAME_FORCE = "force_N"              # column of a profile with one force for every position
-# Line shape of the 2F-85 grip force, measured on two grippers with a load
-# cell (calibration.md 2.3): above the low-speed floor F0 (the lowest force of
-# the profile), the force on line L is (F_mean - F0) * (1 + LINE_SLOPE (L - 3)).
+# Line shape of the 2F-85 grip force, measured with a load cell on two grippers
+# (the figure of calibration.md 2.3 shows one of them; the other gave the same
+# trend): above the low-speed floor F3min (the lowest force of the line 3
+# column), the force on line L is F3min + (F3 - F3min) * (1 + LINE_SLOPE (L - 3)).
 # A profile measured on one line only gets the other lines from this shape.
 LINE_SLOPE = 0.068
 STANDARD_LINE = "L3"            # the line a profile measures at least (the middle of the pad)
@@ -711,7 +712,7 @@ def slug(text: str) -> str:
 
 def file_part(text: str) -> str:
     """Text safe in a file name on every system: letters, digits, - and _,
-    case kept (TSF140-22011 stays as is, A/B becomes A_B)."""
+    case kept (TSF140-00000 stays as is, A/B becomes A_B)."""
     out = "".join(ch if ch.isascii() and (ch.isalnum() or ch in "-_") else "_" for ch in text)
     return "_".join(p for p in out.split("_") if p) or "TSF"
 

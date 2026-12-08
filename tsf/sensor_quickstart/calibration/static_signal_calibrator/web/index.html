@@ -85,7 +85,7 @@
             line.</p>
           <p><b>To use the profile of your gripper:</b></p>
           <ol>
-            <li>Measure its grip force with a force gauge between the two line indenters, TSF fitted, on L3 at
+            <li>Measure its grip force with a load cell between the two line indenters, TSF fitted, on L3 at
               least, on each line L0 to L6 at best, at rFR 1 and rSP 0, 25, …, 250, closing from fully open as in
               the calibration. Grip a few times per speed and keep the median.</li>
             <li>Copy <code>force_profiles/_template.csv</code> to <code>force_profiles/2F-85_&lt;serial&gt;.csv</code>.
@@ -218,7 +218,7 @@
     <h2>Live <span class="sub" id="lvSub">the TSF now, raw and calibrated with the session's calibration file</span></h2>
     <div class="ctl" style="margin-bottom:8px">
       Calibration <div class="seg" id="lvMethod"><button data-v="gain" aria-pressed="true">Gain</button><button data-v="free" aria-pressed="false">Free K</button></div>
-      Load spread <div class="seg" id="lvSpread"><button data-v="on" aria-pressed="true" title="Remove the load spread of the calibration file (S_m2 ... S_p2) before the taxel formula, as calibrated_counts.py does">Removed</button><button data-v="off" aria-pressed="false">Kept</button></div>
+      Load spread <div class="seg" id="lvSpread"><button data-v="on" aria-pressed="false" title="Experimental: remove the load spread of the calibration file (S_m2 ... S_p2) before the taxel formula, as calibrated_counts.py does with spread=True">Removed</button><button data-v="off" aria-pressed="true">Kept</button></div>
       <button class="btn" id="lvZero" style="margin-left:10px">Zero</button>
       <span class="muted" id="lvBase">Take the baseline with nothing touching the pads.</span>
     </div>

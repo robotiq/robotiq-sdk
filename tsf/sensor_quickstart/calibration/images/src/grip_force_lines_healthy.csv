@@ -1,4 +1,4 @@
-# Force parameter 1, line test (line-indenter sock on each line L0 to L6 in turn) on a 2F-85 that passed its production test (C-69419) with TSF85 fingers. Load cell between the indenters. 5 repeats.
+# Force parameter 1, line test (line-indenter sock on each line L0 to L6 in turn) on a 2F-85 that passed its production test with TSF85 fingers. Load cell between the indenters. 5 repeats.
 config,speed_request,repeat,grip_force_N
 L0,0,1,17.362
 L0,25,1,16.489

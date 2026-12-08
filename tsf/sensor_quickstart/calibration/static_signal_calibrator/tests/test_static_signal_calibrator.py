@@ -781,7 +781,7 @@ def test_sensor_name_with_path_characters(tmp_path):
 
 
 def test_names_are_safe_in_files():
-    assert an.file_part("TSF140-22011") == "TSF140-22011"
+    assert an.file_part("TSF140-00000") == "TSF140-00000"
     assert an.file_part("A/B:C*?") == "A_B_C"
     assert an.file_part("../..") == "TSF"
     assert an.clean_name(" TH1\x00\x00 ") == "TH1"
@@ -956,9 +956,10 @@ def test_calibrated_counts_remove_the_spread(tmp_path):
     assert [out[i] for i in range(56) if (i % 28) // 4 == 3] == pytest.approx([700.0] * 8)
     assert max(out[i] for i in range(56) if (i % 28) // 4 != 3) < 1e-6
     # to_standard: gain 1200 / Cmax = 1, so the standard counts are the direct counts
-    std = cc.to_standard(list(m), [0.0] * 56, cal)
+    std = cc.to_standard(list(m), [0.0] * 56, cal, spread=True)
     assert std == pytest.approx(list(direct), rel=1e-6)
-    assert cc.to_standard(list(m), [0.0] * 56, cal, spread=False) == pytest.approx(list(m), rel=1e-6)
+    # experimental: off by default
+    assert cc.to_standard(list(m), [0.0] * 56, cal) == pytest.approx(list(m), rel=1e-6)
     # an older file without the S columns: no spread
     old = [l if l.startswith("#") else l.rsplit(",", 4)[0] for l in (tmp_path / "c.csv").read_text().splitlines()]
     old = "\n".join(old)

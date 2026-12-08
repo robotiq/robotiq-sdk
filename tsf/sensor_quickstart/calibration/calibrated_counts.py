@@ -10,7 +10,7 @@ static_signal_calibrator/README.md, "Calibration file") and applies
 calibration.md section 2.12 to every taxel:
 
     m        = raw - baseline                    count above the at-rest level
-    c        = (I + S)^-1 m                      load spread removed, per pad and column
+    c        = (I + S)^-1 m                      load spread removed (optional), per pad and column
     F        = K * c / (Cmax - c)                count -> force, taxel formula
     c_std    = 1200 * F / (F + 6)                force -> standard count
 
@@ -27,6 +27,9 @@ taxel reads of the taxels 2 rows up, 1 up, 1 down and 2 down (S_m2, S_m1,
 S_p1, S_p2), so the 7 counts m of a column are m = (I + S) c, c the counts
 without spread. remove_spread() solves this for c. Files without the S
 columns (older sessions, full-pad sessions write zeros) leave m unchanged.
+The removal is experimental and off by default (to_standard(..., spread=True)
+to use it): it is checked only for clearing rows that are not loaded, and
+could remove a light contact next to a strong one (calibration.md 2.12).
 
 To estimate the force on a taxel from its standard count, use the force curve
 of the file (line `# force_curve: Cmax=..., K=...`), fitted on the sensor's
@@ -38,7 +41,7 @@ Order of the 56 values: pad 0 then pad 1, as `SensorData.fingers[0]` and
 
 Use:
 
-    cal = load_calibration("tsf_calibration_TSF-23334_gain.csv")
+    cal = load_calibration("tsf_calibration_TSF-XXXXX_gain.csv")
     base = Baseline()
     for frame in frames_with_fingers_open:       # about 0.5 s, nothing touching
         base.add(raw_counts(frame))
@@ -191,9 +194,9 @@ def remove_spread(m, cal):
     return out
 
 
-def to_standard(raw, baseline, cal, spread=True):
-    """56 raw counts -> 56 standard counts, the load spread removed first
-    (spread=False: not removed)."""
+def to_standard(raw, baseline, cal, spread=False):
+    """56 raw counts -> 56 standard counts. spread=True removes the load
+    spread first (experimental, see remove_spread())."""
     m = [raw[i] - baseline[i] for i in range(N)]
     c = remove_spread(m, cal) if spread else m
     return [taxel_to_standard(c[i], cal.taxels[i]) for i in range(N)]

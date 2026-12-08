@@ -1,5 +1,5 @@
 # Default profile: grip force of one 2F-85 with TSF85 fingers measured at Robotiq
-# (gripper C-69419 - December 4 2026) on each line L0 to L6 at rFR 1.
+# (a gripper that passed its production test) on each line L0 to L6 at rFR 1.
 # Load cell between the two line indenters - median of 5 grips per line and speed -
 # force read 4.5 to 5 s after contact. Your gripper can grip harder or softer:
 # measure it and save it as 2F-85_<serial>.csv (start from _template.csv).

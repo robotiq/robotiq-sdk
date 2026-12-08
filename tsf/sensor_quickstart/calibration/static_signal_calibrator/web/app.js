@@ -530,7 +530,7 @@ function renderTouchHint() {
    (_free_k), converted as calibrated_counts.py does (calibration.md,
    section 2.12). */
 const STD_CMAX = 1200, STD_K = 6, ZERO_TICKS = 10, LOADED_MIN = 50;
-const L = { now: null, base: null, zero: [], zeroAt: null, method: "gain", spread: true };
+const L = { now: null, base: null, zero: [], zeroAt: null, method: "gain", spread: false };   // load spread removal: experimental, off by default
 function toStandard(c, f) {
   if (!f || !(c > 0)) return 0;
   if (c >= f.Cmax) return STD_CMAX;

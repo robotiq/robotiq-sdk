@@ -93,7 +93,7 @@ at least, and of every line at best.
 
 To make the profile of your gripper:
 
-1. Measure its grip force with a force gauge between the two line
+1. Measure its grip force with a load cell between the two line
    indenters, TSF fitted, on L3 at least, on each line L0 to L6 at best, at
    rFR 1 and rSP 0, 25, …, 250, closing from fully open as in the
    calibration. Read the force between 4.5 s and 5 s after contact, like the
@@ -108,7 +108,7 @@ To make the profile of your gripper:
 How the calibrator reads a profile:
 
 - With `L3` only, it estimates the other lines with the pattern measured on
-  two grippers: above the low-speed floor $F_{3,min}$ (the lowest force of the
+  two grippers (calibration.md 2.3 shows one; the other gave the same trend): above the low-speed floor $F_{3,min}$ (the lowest force of the
   column), $F(L) = F_{3,min} + (F_3 - F_{3,min})\,(1 + 0.068\,(L - 3))$. The Setup page
   marks them "est.".
 - With several lines, a line without its own column gets the force
@@ -130,7 +130,7 @@ the profile selected when the page opens.
 A grip whose force a force sensor measured (column `measured_force_N` of
 `grips.csv`) uses that force instead of the profile, also when rebuilt. The
 calibrator does not measure it itself: it comes from sessions imported from a
-load-cell test, such as `calib_th122268_20261204_1555`.
+load-cell test.
 
 ## Output
 
@@ -139,7 +139,7 @@ load-cell test, such as `calib_th122268_20261204_1555`.
 | File | |
 | --- | --- |
 | `report.html` | Raw data report, one file, opens offline |
-| `tsf_calibration_<sensor>_gain.csv` | Controller calibration, gain method (recommended), see below |
+| `tsf_calibration_<sensor>_gain.csv` | Calibration, gain method (recommended), see below |
 | `tactile_calibration_<sensor>_gain.inc` | The same table as a C++ `SensorCalibration` initialiser, see below |
 | `tsf_calibration_<sensor>_free_k.csv`, `.inc` | The same with the free-K method, Cmax and K free per taxel (see [Fit method](#fit-method)) |
 | `points.csv`, `grips.csv` | Points and grips, written as the test runs; `grips.csv` gives the grip force of each grip (`measured_force_N` when a force sensor measured it) |
@@ -215,7 +215,7 @@ pad,taxel,A,Cmax,K,f_min,f_max,S_m2,S_m1,S_p1,S_p2
 | `Cmax` | Ceiling of the response, in counts: the highest count the taxel can give |
 | `K` | Force at which the response reaches half of Cmax, in N: 6 in the `_gain` file |
 | `f_min`, `f_max` | Lowest and highest force per taxel among the points used in the fit, in N: the range where the formula is measured. Outside it, the formula is extrapolated |
-| `S_m2`, `S_m1`, `S_p1`, `S_p2` | Load spread: the share of the count of the taxel 2 rows up, 1 up, 1 down, 2 down (same column) that this taxel also reads. Median of count ratios over the line grips where the loaded taxel reads more than 100 counts. Zeros for a full-pad session, which cannot measure it. Removed before the formula: [calibration.md](../calibration.md), section 2.12 |
+| `S_m2`, `S_m1`, `S_p1`, `S_p2` | Load spread: the share of the count of the taxel 2 rows up, 1 up, 1 down, 2 down (same column) that this taxel also reads. Median of count ratios over the line grips where the loaded taxel reads more than 100 counts. Zeros for a full-pad session, which cannot measure it. Can be removed before the formula (experimental, off by default): [calibration.md](../calibration.md), section 2.12 |
 
 A taxel with fewer than 6 points, or with an awkward fit (free-fit K outside 0.5
 to 20 N, or Cmax outside 100 to 3000 counts), gets the median Cmax, K, f_min and f_max of its pad's fitted taxels, so

@@ -270,9 +270,8 @@ the TSF, lower the grip force.
 The grip force also depends on the line pressed: it is lowest on line 0, at
 the fingertip, and rises steadily to line 6, at the base of the finger (see the
 figure above). Measure the speed-to-force table
-with a force gauge on line 3 at least, and on every line at best: from
-line 3 alone, the calibrator estimates the other lines within about 2 %, at
-each speed, with:
+with a load cell on line 3 at least, and on every line at best. From line 3
+alone, the calibrator estimates the other lines at each speed with:
 
 $$F(L) = F_{3,min} + (F_3 - F_{3,min})\,\bigl(1 + 0.068\,(L - 3)\bigr)$$
 
@@ -284,6 +283,23 @@ $$F(L) = F_{3,min} + (F_3 - F_{3,min})\,\bigl(1 + 0.068\,(L - 3)\bigr)$$
 | $F_{3,min}$ | Lowest force measured on line 3, at any speed (N): the low-speed floor, about the same on every line |
 | $0.068$ | Share of $F_3 - F_{3,min}$ added per line toward the base, removed per line toward the fingertip |
 
+On the gripper of the figure, this estimate is within about 2 % on most lines
+and speeds, and up to about 10 % on line 6 at high speed. Error of the
+estimate from line 3 against the force measured on each line, in %:
+
+| Line | rSP 0 | 25 | 50 | 75 | 100 | 125 | 150 | 175 | 200 | 225 | 250 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | +4 | +10 | 0 | −1 | −1 | −1 | −1 | 0 | +2 | +3 | +4 |
+| 1 | +23 | +3 | 0 | −2 | −2 | −2 | −1 | −1 | +1 | 0 | +1 |
+| 2 | +11 | +1 | −2 | −4 | −3 | −2 | −1 | 0 | +1 | 0 | +1 |
+| 4 | −3 | −4 | −1 | −1 | −3 | −2 | −1 | −1 | −1 | −1 | +1 |
+| 5 | +14 | −4 | 0 | −2 | −1 | 0 | +2 | +2 | +3 | +4 | +6 |
+| 6 | +22 | −11 | −9 | −6 | −2 | 0 | +4 | +6 | +8 | +8 | +11 |
+
+At speed 0 the force itself repeats poorly from one grip to the next. A
+profile with every line measured, like the default profile, needs no
+estimate.
+
 You can use this property of the gripper to apply a chosen force and measure
 the taxel count response. Measuring the taxel response at speeds 0, 25, …,
 225 and 250 (11 grips) gives enough points to fit the static response model
@@ -294,7 +310,7 @@ and the counts repeat less well there.
 > The gripper is not a metrology tool. The grip force may vary from one
 > gripper to another and decrease over time with the wear of the gripper. We
 > recommend that you check the actual grip force at each speed parameter value
-> with a force gauge, on line 3 at least, with the fixture you calibrate with.
+> with a load cell, on line 3 at least, with the fixture you calibrate with.
 
 ### 2.4 Read the count at a given grip force
 
@@ -339,7 +355,7 @@ They are back within 30 counts of the baseline after about 1.5 s.
 
 ### 2.5 Distribution of the grip force on the TSF taxels
 
-The maximum grip force of a 2F-85 with TSF is about 100 to 150 N
+The maximum grip force of a 2F-85 with TSF is about 140 to 185 N
 ([section 2.3](#23-use-the-2f-85-grip-force-as-reference)). The load per
 taxel can be adjusted by choosing the number of indented taxels. For a grip
 force of 125 N, for example:
@@ -866,9 +882,9 @@ for each frame:
    count of each taxel at rest: fingers open, nothing touching the pads.
    Take it once the counts have settled, and again from time to time to follow
    drift.
-2. **Remove the load spread:** a pressed taxel also raises the taxels up to
-   two rows above and below it in the same column (10 to 20 % of its count on
-   the next row). The calibrator measures these shares on the line grips and
+2. **Remove the load spread (optional, experimental):** a pressed taxel also
+   raises the taxels up to two rows above and below it in the same column
+   (about 4 to 12 % of its count on the next row, median 8 %). The calibrator measures these shares on the line grips and
    writes them in each row of the file (`S_m2`, `S_m1`, `S_p1`, `S_p2`: the
    share of the taxel 2 rows up, 1 up, 1 down, 2 down that this taxel also
    reads). In a column, the count $m_r$ read on row $r$ is its own count $c_r$
@@ -894,6 +910,13 @@ for each frame:
    below 0 (noise) to 0. Under a single line, the line taxels keep their
    count, so the fitted $C_{max}$ and $K$ still apply. Spread between the
    taxels of a row is not removed: it stays in the gains.
+
+   The removal assumes that the spread adds the same way to a row that is
+   itself loaded. This is checked only for rows that are not loaded (one
+   line pressed): it could remove a light contact next to a strong one. Two
+   adjacent lines at different known loads would check it. Until then, the
+   removal is off by default in `calibrated_counts.py`
+   (`to_standard(..., spread=True)` to use it).
 
    <p align="center">
      <img src="images/load-spread-removal.png" width="440" alt="Taxel grid of one pad with line 3 pressed: rows 2 and 4 read 6 to 13 % of the line count, rows 1 and 5 up to 2 %; after the load spread is removed, rows 1, 2, 4 and 5 read 0 %">

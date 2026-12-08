@@ -195,7 +195,7 @@ class SimRig:
     RATE_HZ = 60.0
     CONTACT_GPO = 205
 
-    def __init__(self, clock, force_of, seed=22011):
+    def __init__(self, clock, force_of, seed=1):
         self.clock = clock
         self.force_of = force_of
         rnd = random.Random(seed)
