@@ -98,4 +98,5 @@ Python is written in `pyproject.toml` only.
 sources with one binding broken, so a regression of the tool shows against the
 real tree. `test_check_wheel.py` builds small wheels in a temporary directory.
 `test_editable_wheel.py` tests, on a small wheel and without compiling, the
-rewrite that `_backend/editable_wheel.py` does for an editable install.
+rewrite that `_backend/editable_wheel.py` does for an editable install, and that
+the `.gitignore` names each of the module patterns it keeps.
