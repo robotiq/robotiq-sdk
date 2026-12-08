@@ -71,7 +71,7 @@ class PythonTag(unittest.TestCase):
             self.assertEqual("cp313", cw.python_tag(path))
 
     def test_the_server_pyproject_names_one(self):
-        self.assertRegex(PY, r"cp3\d+")
+        self.assertTrue(cw.PYTHON_TAG.fullmatch(PY), PY)
 
     def test_a_pyproject_without_the_setting_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
