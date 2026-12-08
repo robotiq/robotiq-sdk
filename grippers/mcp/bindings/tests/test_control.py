@@ -1,6 +1,5 @@
 import datetime
 import math
-import pathlib
 import re
 import time
 
@@ -60,20 +59,16 @@ def test_the_default_timeout_is_the_sdks_own(function, seconds):
 CONTROL_HEADER = ("Robotiq", "detail", "control.hpp")
 
 
-def declared_parameters(name):
-    here = pathlib.Path(__file__).resolve()
-    for root in (here.parents[3] / "sdk_cpp", here.parents[2] / "grippers" / "sdk_cpp"):
-        header = root.joinpath("include", *CONTROL_HEADER)
-        if header.is_file():
-            declaration = re.search(rf"MotionResult\s+{name}\(([^)]*)\)", header.read_text(encoding="utf-8"))
-            assert declaration, f"no declaration of {name} in {header}"
-            return [parameter.split("=")[0].split()[-1] for parameter in declaration.group(1).split(",")]
-    pytest.skip("the SDK headers are not next to the tests")
+def declared_parameters(sdk_cpp_root, name):
+    header = sdk_cpp_root.joinpath("include", *CONTROL_HEADER)
+    declaration = re.search(rf"MotionResult\s+{name}\(([^)]*)\)", header.read_text(encoding="utf-8"))
+    assert declaration, f"no declaration of {name} in {header}"
+    return [parameter.split("=")[0].split()[-1] for parameter in declaration.group(1).split(",")]
 
 
 @pytest.mark.parametrize("name", ["moveTo", "open", "close"])
-def test_the_cpp_declaration_orders_speed_before_effort_and_timeout(name):
-    parameters = [parameter.lower() for parameter in declared_parameters(name)]
+def test_the_cpp_declaration_orders_speed_before_effort_and_timeout(sdk_cpp_root, name):
+    parameters = [parameter.lower() for parameter in declared_parameters(sdk_cpp_root, name)]
     speed = next(i for i, parameter in enumerate(parameters) if "speed" in parameter)
     effort = next(i for i, parameter in enumerate(parameters) if "effort" in parameter)
     timeout = next(i for i, parameter in enumerate(parameters) if "timeout" in parameter)
