@@ -9,3 +9,5 @@ updates:
     groups:
       pip:
         patterns: ['*']
+    ignore:
+      - dependency-name: cryptography

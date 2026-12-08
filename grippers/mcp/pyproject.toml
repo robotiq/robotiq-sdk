@@ -23,6 +23,8 @@ classifiers = [
 ]
 dependencies = [
     "anyio==4.16.0",
+    # fastmcp needs cryptography, which has had no Intel macOS wheel since 49.0.0: without this an Intel Mac builds it from source
+    "cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     "fastmcp==4.2.7",
     "pydantic==2.14.4",
     "pyserial==3.5",
