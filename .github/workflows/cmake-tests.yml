@@ -32,7 +32,7 @@ jobs:
     # A hung pty test would otherwise hold the runner for six hours.
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Configure, build, test
         run: |
           cmake -S ${{ inputs.source }} -B build -DCMAKE_BUILD_TYPE=Release ${{ inputs.cmake-args }}

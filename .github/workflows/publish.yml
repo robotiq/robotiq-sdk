@@ -41,10 +41,10 @@ jobs:
     outputs:
       matrix: ${{ steps.legs.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
       - name: Check that the tag names the version in VERSION
@@ -62,7 +62,7 @@ jobs:
           git diff --stat
       - name: Build the sdist of the server
         run: |
-          python -m pip install build
+          python -m pip install -c .github/release-tools/requirements.txt build
           python -m build --sdist --outdir dist ./grippers/mcp
       - name: Check that the sdist of the server does not carry tools/
         run: |
@@ -83,7 +83,7 @@ jobs:
           JSON
           )
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sdist
           path: dist
@@ -102,13 +102,13 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: sdist
           path: dist
@@ -118,37 +118,32 @@ jobs:
       # Silicon and raises that of Intel from 10.13, so an Intel Mac older than macOS 11 gets no wheel.
       - name: Build the wheels from the sdist and test each one
         env:
-          CIBW_BUILD: cp312-*
           CIBW_SKIP: '*-musllinux_*'
           CIBW_ARCHS: ${{ matrix.archs }}
           CIBW_ENVIRONMENT_MACOS: MACOSX_DEPLOYMENT_TARGET=11.0
           CIBW_TEST_REQUIRES: pytest
           CIBW_TEST_COMMAND: pytest -rs {project}/bindings/tests
         run: |
-          python -m pip install cibuildwheel==4.3.5
+          python -m pip install -c .github/release-tools/requirements.txt cibuildwheel
+          python_tag=$(python grippers/mcp/tools/check_wheel.py --python-tag)
+          export CIBW_BUILD="$python_tag-*"
           cibuildwheel --output-dir wheelhouse dist/robotiq_mcp-*.tar.gz
       - name: Check that the leg built the wheels it should, and check them
         env:
           TAGS: ${{ matrix.wheel_platforms }}
         run: |
-          read -ra tags <<< "$TAGS"
-          for tag in "${tags[@]}"; do
-            compgen -G "wheelhouse/*-cp312-abi3-$tag*.whl" > /dev/null || { echo "::error::no cp312-abi3 wheel for $tag"; ls wheelhouse; exit 1; }
-          done
-          wheels=(wheelhouse/*.whl)
-          [ ${#wheels[@]} -eq ${#tags[@]} ] || { echo "::error::expected ${#tags[@]} wheels, found ${#wheels[@]}"; ls wheelhouse; exit 1; }
-          python grippers/mcp/tools/check_wheel.py "${wheels[@]}"
+          python grippers/mcp/tools/check_wheel.py --platforms "$TAGS" wheelhouse/*.whl || { ls wheelhouse; exit 1; }
       - name: Start the server with uvx from these wheels, without building anything
         env:
           PYTHONS: ${{ matrix.uvx_pythons }}
         run: |
-          python -m pip install uv
+          python -m pip install -c .github/release-tools/requirements.txt uv
           wheels=(wheelhouse/robotiq_mcp-*.whl)
           version=$(basename "${wheels[0]}" | cut -d- -f2)
           for python in $PYTHONS; do
             python grippers/mcp/tools/smoke_launch.py -- uvx --no-build --python "$python" --find-links wheelhouse "robotiq-mcp==$version"
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:
           name: wheels-${{ matrix.name }}

@@ -11,3 +11,23 @@ updates:
         patterns: ['*']
     ignore:
       - dependency-name: cryptography
+  - package-ecosystem: pip
+    directory: /.github/release-tools
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build(release)
+    groups:
+      release-tools:
+        patterns: ['*']
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/*
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ['*']

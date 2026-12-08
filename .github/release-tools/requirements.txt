@@ -1,0 +1,4 @@
+# Every install in a workflow names its tool and reads this file with -c: a tool that is not listed here installs unpinned.
+build==1.6.1
+cibuildwheel==4.3.5
+uv==0.13.13

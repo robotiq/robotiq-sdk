@@ -72,8 +72,9 @@ function) and on one that names no function (renamed or removed).
 
 ## check_wheel.py
 
-Fails when a wheel lacks something a published one needs: the `cp312-abi3` tag,
-a stable-ABI module (`_core.abi3.so` or `_core.pyd`), the server and the stubs of
+Fails when a wheel lacks something a published one needs: the `abi3` tag of the
+Python that `wheel.py-api` names in `pyproject.toml` (the check follows a change
+of that setting), a stable-ABI module (`_core.abi3.so` or `_core.pyd`), the server and the stubs of
 the module, the licence texts of the SDK and of what is linked into the module, and the
 metadata the package index and the plugin directory show. A `win_amd64` wheel
 must also hold `robotiq_mcp.libs/msvcp140*.dll`: the module is built
@@ -82,6 +83,14 @@ cibuildwheel on Windows) copies the DLL into the wheel so that a PC without the
 Visual C++ Redistributable can import it. It does not check the platform tag:
 a plain Linux build is tagged `linux_x86_64`, which a package index rejects,
 and that belongs with publication.
+
+`--platforms "TAG TAG"` checks the set of wheels that a build of
+`.github/workflows/publish.yml` must have made: one wheel for each platform tag
+(shell patterns, such as `manylinux_*_x86_64`) and no other, each carrying the
+`abi3` tag. When the set is wrong the check says so and stops, without opening
+the wheels. `--python-tag` prints the Python that `wheel.py-api` names (for
+example `cp312`), which the workflow gives cibuildwheel to build for, so that
+Python is written in `pyproject.toml` only.
 
 ## Tests
 

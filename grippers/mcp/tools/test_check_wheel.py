@@ -4,10 +4,13 @@
 import contextlib
 import io
 import pathlib
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import check_wheel as cw  # noqa: E402
@@ -29,6 +32,49 @@ METADATA = (
     "License-Expression: BSD-3-Clause AND MIT\nProject-URL: Homepage, x\nProject-URL: Issues, y\n"
     "Author-Email: Robotiq <a@b>\n"
 )
+PY = cw.python_tag()
+
+
+def wheel_name(platform="linux_x86_64", python=PY, abi="abi3"):
+    return f"robotiq_mcp-3.2.0-{python}-{abi}-{platform}.whl"
+
+
+def write_wheel(directory, names, metadata, filename=wheel_name(), sdk_licence=SDK_LICENCE):
+    path = pathlib.Path(directory) / filename
+    with zipfile.ZipFile(path, "w") as archive:
+        for name in names:
+            archive.writestr(name, sdk_licence if name.endswith("/grippers-sdk-LICENSE") else "")
+        archive.writestr(f"{DIST}/METADATA", metadata)
+    return str(path)
+
+
+class PythonTag(unittest.TestCase):
+    def pyproject(self, directory, text):
+        path = pathlib.Path(directory) / "pyproject.toml"
+        path.write_text(text)
+        return path
+
+    def test_it_is_the_py_api_of_the_pyproject_it_is_given(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.pyproject(tmp, '[tool.scikit-build]\nwheel.py-api = "cp313"\n')
+            self.assertEqual("cp313", cw.python_tag(path))
+
+    def test_the_server_pyproject_names_one(self):
+        self.assertRegex(PY, r"cp3\d+")
+
+    def test_a_pyproject_without_the_setting_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.pyproject(tmp, '[tool.scikit-build]\nwheel.packages = ["robotiq_mcp"]\n')
+            with self.assertRaises(SystemExit) as raised:
+                cw.python_tag(path)
+        self.assertIn("py-api", str(raised.exception))
+
+    def test_a_setting_that_is_not_a_python_tag_is_refused(self):
+        for value in ("", "abi3", "3.12", "py3", "cp312x"):
+            with self.subTest(value), tempfile.TemporaryDirectory() as tmp:
+                path = self.pyproject(tmp, f'[tool.scikit-build]\nwheel.py-api = "{value}"\n')
+                with self.assertRaises(SystemExit):
+                    cw.python_tag(path)
 
 
 class Problems(unittest.TestCase):
@@ -106,15 +152,21 @@ class Notice(unittest.TestCase):
 class Tag(unittest.TestCase):
     def test_the_stable_abi_tag_passes_on_any_platform(self):
         for platform in ("linux_x86_64", "manylinux_2_28_x86_64", "macosx_11_0_arm64", "win_amd64"):
-            self.assertEqual([], cw.tag_problems(f"robotiq_mcp-3.2.0-cp312-abi3-{platform}.whl"))
+            self.assertEqual([], cw.tag_problems(wheel_name(platform), PY))
 
     def test_a_version_specific_or_untagged_wheel_is_refused(self):
-        for name in ("robotiq_mcp-3.2.0-cp312-cp312-linux_x86_64.whl", "robotiq_mcp-3.2.0-py3-none-any.whl"):
-            self.assertEqual(1, len(cw.tag_problems(name)), name)
+        for name in (wheel_name(abi=PY), "robotiq_mcp-3.2.0-py3-none-any.whl"):
+            self.assertEqual(1, len(cw.tag_problems(name, PY)), name)
+
+    def test_the_python_of_the_tag_is_the_one_given(self):
+        self.assertEqual([], cw.tag_problems(wheel_name(python="cp399"), "cp399"))
+        found = cw.tag_problems(wheel_name(python="cp312"), "cp399")
+        self.assertEqual(1, len(found))
+        self.assertIn("cp399-abi3", found[0])
 
 
 class Runtime(unittest.TestCase):
-    WINDOWS = "robotiq_mcp-3.2.0-cp312-abi3-win_amd64.whl"
+    WINDOWS = wheel_name("win_amd64")
     VENDORED = "robotiq_mcp.libs/msvcp140-0123abcd.dll"
 
     def test_a_windows_wheel_that_carries_the_cpp_runtime_passes(self):
@@ -130,19 +182,43 @@ class Runtime(unittest.TestCase):
 
     def test_the_other_platforms_need_no_cpp_runtime(self):
         for platform in ("manylinux_2_28_x86_64", "macosx_11_0_arm64", "macosx_11_0_x86_64"):
-            self.assertEqual([], cw.runtime_problems(f"robotiq_mcp-3.2.0-cp312-abi3-{platform}.whl", GOOD))
+            self.assertEqual([], cw.runtime_problems(wheel_name(platform), GOOD))
+
+
+class WheelSet(unittest.TestCase):
+    LINUX = ("manylinux_*_x86_64",)
+    MACOS = ("macosx_11_0_arm64", "macosx_11_0_x86_64")
+
+    def test_one_wheel_for_each_platform_passes(self):
+        names = [wheel_name(platform) for platform in self.MACOS]
+        self.assertEqual([], cw.wheel_set_problems(names, self.MACOS, PY))
+
+    def test_a_platform_tag_is_a_pattern(self):
+        self.assertEqual([], cw.wheel_set_problems([wheel_name("manylinux_2_28_x86_64")], self.LINUX, PY))
+
+    def test_a_missing_platform_is_named(self):
+        found = cw.wheel_set_problems([wheel_name("macosx_11_0_arm64")], self.MACOS, PY)
+        self.assertTrue(any("macosx_11_0_x86_64" in problem for problem in found), found)
+
+    def test_a_wheel_nobody_asked_for_is_refused(self):
+        names = [wheel_name("manylinux_2_28_x86_64"), wheel_name("musllinux_1_2_x86_64")]
+        found = cw.wheel_set_problems(names, self.LINUX, PY)
+        self.assertEqual(1, len(found))
+        self.assertIn("expected 1 wheel", found[0])
+
+    def test_two_wheels_for_one_platform_are_refused(self):
+        names = [wheel_name("manylinux_2_28_x86_64"), wheel_name("manylinux_2_17_x86_64")]
+        found = cw.wheel_set_problems(names, self.LINUX, PY)
+        self.assertTrue(any("2 wheels for manylinux_*_x86_64" in problem for problem in found), found)
+
+    def test_a_wheel_of_another_python_does_not_count(self):
+        found = cw.wheel_set_problems([wheel_name("manylinux_2_28_x86_64", python="cp399")], self.LINUX, PY)
+        self.assertEqual(1, len(found))
+        self.assertIn(f"{PY}-abi3", found[0])
 
 
 class Main(unittest.TestCase):
-    def wheel(
-        self, directory, names, metadata, filename="robotiq_mcp-3.2.0-cp312-abi3-linux_x86_64.whl", sdk_licence=SDK_LICENCE
-    ):
-        path = pathlib.Path(directory) / filename
-        with zipfile.ZipFile(path, "w") as archive:
-            for name in names:
-                archive.writestr(name, sdk_licence if name.endswith("/grippers-sdk-LICENSE") else "")
-            archive.writestr(f"{DIST}/METADATA", metadata)
-        return str(path)
+    wheel = staticmethod(write_wheel)
 
     def test_a_complete_wheel_exits_zero(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -168,9 +244,52 @@ class Main(unittest.TestCase):
 
     def test_a_wheel_tagged_for_one_python_exits_one(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = self.wheel(tmp, GOOD, METADATA, "robotiq_mcp-3.2.0-cp312-cp312-linux_x86_64.whl")
+            path = self.wheel(tmp, GOOD, METADATA, wheel_name(abi=PY))
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(1, cw.main([path]))
+
+    def test_the_python_tag_that_the_pyproject_names_decides(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cw, "python_tag", return_value="cp399"):
+            named = self.wheel(tmp, GOOD, METADATA, wheel_name(python="cp399"))
+            other = self.wheel(tmp, GOOD, METADATA, wheel_name(python="cp312"))
+            self.assertEqual(0, cw.main([named]))
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(1, cw.main([other]))
+
+    def test_the_wheels_that_a_leg_expects_exit_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [self.wheel(tmp, GOOD, METADATA, wheel_name(platform)) for platform in WheelSet.MACOS]
+            self.assertEqual(0, cw.main(paths, WheelSet.MACOS))
+
+    def test_a_leg_that_lacks_a_wheel_exits_one_and_names_the_platform(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.wheel(tmp, GOOD, METADATA, wheel_name("macosx_11_0_arm64"))
+            captured = io.StringIO()
+            with contextlib.redirect_stderr(captured):
+                status = cw.main([path], WheelSet.MACOS)
+        self.assertEqual(1, status)
+        self.assertIn("macosx_11_0_x86_64", captured.getvalue())
+
+    def test_the_set_of_a_leg_is_held_to_the_python_that_the_pyproject_names(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cw, "python_tag", return_value="cp399"):
+            named = [self.wheel(tmp, GOOD, METADATA, wheel_name(platform, "cp399")) for platform in WheelSet.MACOS]
+            other_directory = pathlib.Path(tmp) / "other"
+            other_directory.mkdir()
+            other = [self.wheel(other_directory, GOOD, METADATA, wheel_name(platform)) for platform in WheelSet.MACOS]
+            self.assertEqual(0, cw.main(named, WheelSet.MACOS))
+            captured = io.StringIO()
+            with contextlib.redirect_stderr(captured):
+                self.assertEqual(1, cw.main(other, WheelSet.MACOS))
+        self.assertIn("cp399-abi3", captured.getvalue())
+
+    def test_a_wrong_set_of_wheels_stops_before_any_is_opened(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(1, cw.main(["wheelhouse/*.whl"], ("win_amd64",)))
+
+    def test_no_platforms_means_no_expectation_on_the_set(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [self.wheel(tmp, GOOD, METADATA, wheel_name(platform)) for platform in WheelSet.MACOS]
+            self.assertEqual(0, cw.main(paths))
 
     def test_a_windows_wheel_without_the_cpp_runtime_exits_one_and_names_it(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -189,6 +308,84 @@ class Main(unittest.TestCase):
             bad = self.wheel(bad_directory, GOOD[:3], METADATA)
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(1, cw.main([good, bad]))
+
+
+class Command(unittest.TestCase):
+    PLATFORMS = "macosx_11_0_arm64 macosx_11_0_x86_64"
+
+    def run_tool(self, *arguments, script=cw.__file__):
+        return subprocess.run([sys.executable, "-I", script, *arguments], capture_output=True, text=True)
+
+    def project(self, directory, pyproject):
+        tools = pathlib.Path(directory) / "tools"
+        tools.mkdir()
+        shutil.copy(cw.__file__, tools / "check_wheel.py")
+        if pyproject is not None:
+            (pathlib.Path(directory) / "pyproject.toml").write_text(pyproject)
+        return str(tools / "check_wheel.py")
+
+    def test_it_prints_the_python_tag_of_the_pyproject(self):
+        done = self.run_tool("--python-tag")
+        self.assertEqual((0, f"{PY}\n"), (done.returncode, done.stdout))
+
+    def test_it_prints_the_python_tag_that_its_pyproject_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = self.project(tmp, '[tool.scikit-build]\nwheel.py-api = "cp399"\n')
+            done = self.run_tool("--python-tag", script=script)
+        self.assertEqual((0, "cp399\n"), (done.returncode, done.stdout))
+
+    def test_a_pyproject_without_a_python_tag_makes_it_exit_one_and_print_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = self.project(tmp, "[tool.scikit-build]\n")
+            done = self.run_tool("--python-tag", script=script)
+        self.assertEqual((1, ""), (done.returncode, done.stdout))
+        self.assertIn("py-api", done.stderr)
+
+    def test_a_missing_pyproject_makes_it_exit_one_and_print_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = self.project(tmp, None)
+            done = self.run_tool("--python-tag", script=script)
+        self.assertEqual((1, ""), (done.returncode, done.stdout))
+
+    def test_the_python_tag_of_its_pyproject_decides_the_set_of_a_leg(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = self.project(tmp, '[tool.scikit-build]\nwheel.py-api = "cp399"\n')
+            platforms = self.PLATFORMS.split()
+            paths = [write_wheel(tmp, GOOD, METADATA, wheel_name(platform, "cp399")) for platform in platforms]
+            done = self.run_tool("--platforms", self.PLATFORMS, *paths, script=script)
+        self.assertEqual((0, ""), (done.returncode, done.stderr))
+
+    def test_the_platforms_of_a_leg_are_one_argument(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [write_wheel(tmp, GOOD, METADATA, wheel_name(platform)) for platform in self.PLATFORMS.split()]
+            done = self.run_tool("--platforms", self.PLATFORMS, *paths)
+        self.assertEqual((0, ""), (done.returncode, done.stderr))
+
+    def test_a_leg_with_a_wheel_missing_exits_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_wheel(tmp, GOOD, METADATA, wheel_name("macosx_11_0_arm64"))
+            done = self.run_tool("--platforms", self.PLATFORMS, path)
+        self.assertEqual(1, done.returncode)
+        self.assertIn("macosx_11_0_x86_64", done.stderr)
+
+    def test_no_wheel_is_a_usage_error(self):
+        self.assertEqual(2, self.run_tool().returncode)
+
+    def test_an_empty_list_of_platforms_is_a_usage_error_and_no_wheel_is_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [write_wheel(tmp, GOOD, METADATA, wheel_name(platform)) for platform in self.PLATFORMS.split()]
+            for empty in ("", "  "):
+                with self.subTest(repr(empty)):
+                    done = self.run_tool("--platforms", empty, *paths)
+                    self.assertEqual(2, done.returncode)
+                    self.assertIn("--platforms", done.stderr)
+
+    def test_the_python_tag_is_refused_together_with_a_wheel_or_with_platforms(self):
+        for arguments in (("--python-tag", "x.whl"), ("--python-tag", "--platforms", self.PLATFORMS)):
+            with self.subTest(arguments):
+                done = self.run_tool(*arguments)
+                self.assertEqual((2, ""), (done.returncode, done.stdout))
+                self.assertIn("--python-tag", done.stderr)
 
 
 if __name__ == "__main__":
