@@ -9,7 +9,7 @@ Public SDKs, quickstart tools and firmware utilities for Robotiq products, one f
 | Folder | Product | Status |
 |--------|---------|--------|
 | [tsf/](tsf/) | TSF-85 tactile sensor: C++ SDK, Python quick-connect and web viewer, firmware flashing tool, device setup utilities | available |
-| [grippers/](grippers/) | 2F-85, 2F-140, Hand-E, Hand-E 100 and Hand-E C10 grippers: C++ SDK, for Linux, Windows, macOS and freestanding/RTOS targets; provisional [Python bindings](grippers/sdk_python/); an [MCP server](grippers/mcp/) for the 2F-85 and 2F-140, in development | available |
+| [grippers/](grippers/) | 2F-85, 2F-140, Hand-E, Hand-E 100 and Hand-E C10 grippers: C++ SDK, for Linux, Windows, macOS and freestanding/RTOS targets; an [MCP server](grippers/mcp/) for the 2F-85 and 2F-140, in development, with its own compiled [bindings](grippers/mcp/bindings/) of the SDK | available |
 
 Each product folder has its own README with requirements, build steps and quickstart commands.
 

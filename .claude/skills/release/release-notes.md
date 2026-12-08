@@ -24,7 +24,7 @@
 ## Compatibility
 
 - **Grippers:** source-compatible with vPREV. The public API is unchanged apart from additions, <behaviour changes worth knowing>. `find_package(grippers X)` is unchanged.
-- **Python bindings (`robotiq-grippers`) and the MCP server:** <provisional: what changed in the names of the bindings, and which `robotiq-mcp` version pins this release>.
+- **MCP server (`robotiq-mcp`):** <tools unchanged, or what changed in them. Its wheel carries the compiled bindings, which are not an API>.
 - **TSF-85:** <source-compatible / tools unchanged for users, or what changes>. Supported hardware and firmware: hardware versions 2.2 and 2.3 with firmware 2.4.0 <update if it changed>.
 
 **Full changelog:** https://github.com/robotiq/robotiq-sdk/compare/vPREV...vX.Y.Z

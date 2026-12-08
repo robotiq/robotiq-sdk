@@ -1,9 +1,9 @@
 name: publish
 
-# Builds every file that a release ships: the sdist and the wheels of robotiq-grippers on Linux, Windows and
-# macOS, and the wheel and sdist of robotiq-mcp. Each platform then starts the server with uvx from those wheels,
-# without building anything and with a simulated gripper, the way a user with no compiler would. Nothing is
-# published: the files stay as artifacts of the run.
+# Builds every file that a release ships: the sdist of robotiq-mcp and its wheels on Linux, Windows and macOS,
+# which carry the compiled bindings. Each platform then starts the server with uvx from those wheels, without
+# building anything and with a simulated gripper, the way a user with no compiler would. Nothing is published:
+# the files stay as artifacts of the run.
 #
 # It runs on release tags, once a week on main (a platform that stops building shows up before a release needs
 # it), by hand, and on pull requests that touch the packages. A pull request builds Linux and Windows only: the
@@ -24,7 +24,6 @@ on:
     paths:
       - .github/workflows/publish.yml
       - VERSION
-      - grippers/sdk_python/**
       - grippers/mcp/**
 
 permissions:
@@ -60,18 +59,14 @@ jobs:
         run: |
           [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::not X.Y.Z: $VERSION"; exit 1; }
           printf '%s\n' "$VERSION" > VERSION
-          sed -i -E "s/\"robotiq-grippers==[0-9]+\.[0-9]+\.[0-9]+\"/\"robotiq-grippers==$VERSION\"/" grippers/mcp/pyproject.toml
-          grep -q "\"robotiq-grippers==$VERSION\"" grippers/mcp/pyproject.toml \
-            || { echo "::error::the robotiq-grippers pin of grippers/mcp/pyproject.toml was not rewritten"; exit 1; }
           git diff --stat
-      - name: Build the sdist of the bindings, then the wheel and the sdist of the server
+      - name: Build the sdist of the server
         run: |
           python -m pip install build
-          python -m build --sdist --outdir dist/grippers ./grippers/sdk_python
-          python -m build --outdir dist/mcp ./grippers/mcp
+          python -m build --sdist --outdir dist ./grippers/mcp
       - name: Check that the sdist of the server does not carry tools/
         run: |
-          files=$(tar -tzf dist/mcp/robotiq_mcp-*.tar.gz)
+          files=$(tar -tzf dist/robotiq_mcp-*.tar.gz)
           if grep -q '^[^/]*/tools/' <<< "$files"; then
             echo "::error::the sdist of the server carries tools/, which is not part of the package"
             exit 1
@@ -90,14 +85,8 @@ jobs:
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: grippers-sdist
-          path: dist/grippers
-          if-no-files-found: error
-          overwrite: true
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mcp-dist
-          path: dist/mcp
+          name: sdist
+          path: dist
           if-no-files-found: error
           overwrite: true
 
@@ -121,12 +110,8 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: grippers-sdist
-          path: dist/grippers
-      - uses: actions/download-artifact@v4
-        with:
-          name: mcp-dist
-          path: dist/mcp
+          name: sdist
+          path: dist
       # One abi3 wheel per OS and architecture (the musllinux one is skipped), built from the sdist and tested on
       # the fake gripper with the tests the sdist carries. The Intel wheel is built on the arm64 runner and tested
       # under Rosetta 2. One macOS deployment target covers both architectures: 11.0 is the minimum of Apple
@@ -138,10 +123,10 @@ jobs:
           CIBW_ARCHS: ${{ matrix.archs }}
           CIBW_ENVIRONMENT_MACOS: MACOSX_DEPLOYMENT_TARGET=11.0
           CIBW_TEST_REQUIRES: pytest
-          CIBW_TEST_COMMAND: pytest -rs {project}/tests
+          CIBW_TEST_COMMAND: pytest -rs {project}/bindings/tests
         run: |
           python -m pip install cibuildwheel==4.3.5
-          cibuildwheel --output-dir wheelhouse dist/grippers/robotiq_grippers-*.tar.gz
+          cibuildwheel --output-dir wheelhouse dist/robotiq_mcp-*.tar.gz
       - name: Check that the leg built the wheels it should, and check them
         env:
           TAGS: ${{ matrix.wheel_platforms }}
@@ -152,15 +137,16 @@ jobs:
           done
           wheels=(wheelhouse/*.whl)
           [ ${#wheels[@]} -eq ${#tags[@]} ] || { echo "::error::expected ${#tags[@]} wheels, found ${#wheels[@]}"; ls wheelhouse; exit 1; }
-          python grippers/sdk_python/tools/check_wheel.py "${wheels[@]}"
+          python grippers/mcp/tools/check_wheel.py "${wheels[@]}"
       - name: Start the server with uvx from these wheels, without building anything
         env:
           PYTHONS: ${{ matrix.uvx_pythons }}
         run: |
           python -m pip install uv
-          version=$(basename dist/mcp/robotiq_mcp-*.whl | cut -d- -f2)
+          wheels=(wheelhouse/robotiq_mcp-*.whl)
+          version=$(basename "${wheels[0]}" | cut -d- -f2)
           for python in $PYTHONS; do
-            python grippers/mcp/tools/smoke_launch.py -- uvx --no-build --python "$python" --find-links wheelhouse --find-links dist/mcp "robotiq-mcp==$version"
+            python grippers/mcp/tools/smoke_launch.py -- uvx --no-build --python "$python" --find-links wheelhouse "robotiq-mcp==$version"
           done
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}

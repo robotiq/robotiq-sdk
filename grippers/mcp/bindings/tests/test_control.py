@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-import robotiq_grippers as rg
+from robotiq_mcp import _core as rg
 
 MOTIONS = {
     "move_to": lambda gripper, profile, *args, **options: rg.move_to(gripper, 0.04, profile, *args, **options),
@@ -62,7 +62,7 @@ CONTROL_HEADER = ("Robotiq", "detail", "control.hpp")
 
 def declared_parameters(name):
     here = pathlib.Path(__file__).resolve()
-    for root in (here.parents[2] / "sdk_cpp", here.parents[1] / "grippers" / "sdk_cpp"):
+    for root in (here.parents[3] / "sdk_cpp", here.parents[2] / "grippers" / "sdk_cpp"):
         header = root.joinpath("include", *CONTROL_HEADER)
         if header.is_file():
             declaration = re.search(rf"MotionResult\s+{name}\(([^)]*)\)", header.read_text(encoding="utf-8"))
@@ -196,9 +196,3 @@ def test_the_final_status_exposes_its_fields(gripper, profile, options):
     assert isinstance(flags.raw(), int)
     assert isinstance(status.current, int)
     assert status.fault_status.raw() == 0
-
-
-def test_open_and_close_do_not_shadow_the_builtins_on_a_star_import():
-    assert "open" not in rg.__all__
-    assert "close" not in rg.__all__
-    assert callable(rg.open) and callable(rg.close)

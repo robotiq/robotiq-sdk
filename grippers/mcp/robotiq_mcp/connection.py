@@ -4,10 +4,10 @@ import stat
 import sys
 from collections.abc import Callable, Mapping, MutableMapping, Sequence
 
-import robotiq_grippers as sdk
 from serial.tools.list_ports import comports
 from serial.tools.list_ports_common import ListPortInfo
 
+from robotiq_mcp import _core as sdk
 from robotiq_mcp.defaults import REAL_BACKEND, SIMULATED_BACKEND
 from robotiq_mcp.errors import DiscoveryError
 from robotiq_mcp.models import GripperConfiguration

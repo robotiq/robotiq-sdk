@@ -24,14 +24,14 @@ jobs:
           python-version: |
             3.13
             3.12
-      - name: Build the bindings wheel from this repository
-        uses: ./.github/actions/build-bindings-wheel
+      - name: Build the server wheel from this repository
+        uses: ./.github/actions/build-mcp-wheel
       - name: Test the server without hardware on Python 3.12 and 3.13
         run: |
           pytest=$(python3.12 -c "import tomllib; print(next(r for r in tomllib.load(open('grippers/mcp/pyproject.toml', 'rb'))['dependency-groups']['dev'] if r.startswith('pytest')))")
           for py in python3.12 python3.13; do
             "$py" -m venv "$RUNNER_TEMP/venv-$py"
-            "$RUNNER_TEMP/venv-$py/bin/pip" install "$pytest" dist/*.whl ./grippers/mcp
+            "$RUNNER_TEMP/venv-$py/bin/pip" install "$pytest" dist/*.whl
             timeout 300 "$RUNNER_TEMP/venv-$py/bin/pytest" grippers/mcp/tests
           done
 

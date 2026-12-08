@@ -126,7 +126,7 @@ class Enumerators(unittest.TestCase):
 
     def test_the_real_headers_and_bindings_share_enums_to_compare(self):
         header_text = " ".join(path.read_text(encoding="utf-8") for path in cp.public_headers(INCLUDE))
-        binding_text = " ".join(path.read_text(encoding="utf-8") for path in (PROJECT / "src").glob("*.cpp"))
+        binding_text = " ".join(path.read_text(encoding="utf-8") for path in (PROJECT / "bindings" / "src").glob("*.cpp"))
         shared = set(cp.enumerators(header_text)) & set(cp.bound_enumerators(binding_text))
         self.assertGreaterEqual(shared, {"GripperFault", "ControllerFault", "FaultSeverity", "MotionOutcome"})
 
@@ -523,11 +523,11 @@ class Main(unittest.TestCase):
 
     def copy_src(self, tmp):
         target = pathlib.Path(tmp) / "src"
-        shutil.copytree(PROJECT / "src", target)
+        shutil.copytree(PROJECT / "bindings" / "src", target)
         return target
 
     def test_the_real_tree_passes(self):
-        result = self.run_main(PROJECT / "src")
+        result = self.run_main(PROJECT / "bindings" / "src")
         self.assertEqual(0, result.returncode, result.stderr)
 
     def test_a_missing_binding_in_the_real_sources_fails_and_names_the_function(self):

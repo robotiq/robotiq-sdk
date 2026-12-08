@@ -27,6 +27,8 @@ __pycache__/
 /tsf/sensor_quickstart/calibration/static_signal_calibrator/data/
 *.FCBak
 
-# Created by `uv run` in grippers/mcp/; its robotiq-grippers source is a local path until the package is published.
+# Created by `uv run` in grippers/mcp/, which also drops the compiled module next to the package for an editable install.
 /grippers/mcp/uv.lock
 /grippers/mcp/dist/
+/grippers/mcp/robotiq_mcp/_core*.so
+/grippers/mcp/robotiq_mcp/_core*.pyd

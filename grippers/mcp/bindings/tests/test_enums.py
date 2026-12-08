@@ -1,6 +1,6 @@
 import pytest
 
-import robotiq_grippers as rg
+from robotiq_mcp import _core as rg
 
 
 @pytest.mark.parametrize("name", ["GripperFault", "ControllerFault"])

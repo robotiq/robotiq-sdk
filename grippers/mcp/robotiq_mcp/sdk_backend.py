@@ -2,8 +2,8 @@ import threading
 from collections.abc import Callable
 from datetime import timedelta
 
-import robotiq_grippers as sdk
-from robotiq_grippers import (
+from robotiq_mcp import _core as sdk
+from robotiq_mcp._core import (
     ActivationResult,
     DeviceProfile,
     Gripper,
@@ -11,7 +11,6 @@ from robotiq_grippers import (
     MotionOutcome,
     ObjectDetection,
 )
-
 from robotiq_mcp.backend import (
     HEALTH_HOLDS_THE_ADVICE,
     RECOVERY_EFFECT,

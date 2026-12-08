@@ -63,13 +63,13 @@ MCP_API=(grippers/mcp/robotiq_mcp/server.py grippers/mcp/robotiq_mcp/models.py g
 git diff --stat "$last" origin/main -- "${MCP_API[@]}"
 echo; echo "-- removed or changed lines (a renamed or removed tool, argument, outcome value or field is breaking) --"
 git diff -U0 "$last" origin/main -- "${MCP_API[@]}" | grep '^-' | grep -v '^--- ' || echo "(none: additions only)"
-echo; echo "== python bindings: changes since $last (the stubs and Robotiq/detail/, which no header diff above shows) =="
-PY_API=(grippers/sdk_python/robotiq_grippers grippers/sdk_cpp/include/Robotiq/detail)
+echo; echo "== Robotiq/detail/: changes since $last (the control functions the server's bindings bind, which no header diff above shows) =="
+PY_API=(grippers/sdk_cpp/include/Robotiq/detail)
 for path in "${PY_API[@]}"; do
   git cat-file -e "origin/main:$path" 2>/dev/null || echo "WARNING: $path is not at origin/main (moved?): update PY_API, the diff below is empty"
 done
 git diff --stat "$last" origin/main -- "${PY_API[@]}"
-echo; echo "-- removed or changed lines (a renamed or removed name, argument or result field of the bindings) --"
+echo; echo "-- removed or changed lines (a changed control function can change what a tool of the server answers) --"
 git diff -U0 "$last" origin/main -- "${PY_API[@]}" | grep '^-' | grep -v '^--- ' || echo "(none: additions only)"
 echo; echo "-- tsf tools changed since $last (behaviour, not headers: read their PRs for what changed for users) --"
 git diff --stat=100 "$last" origin/main -- "${T_TOOLS[@]}"

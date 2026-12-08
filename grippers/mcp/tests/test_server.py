@@ -8,7 +8,6 @@ from types import SimpleNamespace
 
 import fastmcp
 import pytest
-import robotiq_grippers as sdk
 from fakes.gripper import (
     HEALTHY,
     INACTIVE,
@@ -24,6 +23,7 @@ from fastmcp.exceptions import ToolError
 from pydantic import TypeAdapter, ValidationError
 
 from robotiq_mcp import __version__, server
+from robotiq_mcp import _core as sdk
 from robotiq_mcp.backend import RECOVERY_EFFECT, BackendState
 from robotiq_mcp.defaults import DEFAULT_EFFORT, GRIPPER_NAME, REAL_BACKEND, SIMULATED_BACKEND
 from robotiq_mcp.discovery import discover_grippers
