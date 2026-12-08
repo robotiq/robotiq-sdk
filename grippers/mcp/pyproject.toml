@@ -19,7 +19,7 @@ classifiers = [
 ]
 dependencies = [
     "anyio==4.16.0",
-    "fastmcp==4.2.6",
+    "fastmcp==4.2.7",
     "pydantic==2.14.4",
     "pyserial==3.5",
     "robotiq-grippers==3.2.0",
