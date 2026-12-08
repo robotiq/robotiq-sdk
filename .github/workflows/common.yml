@@ -7,6 +7,8 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
+  # To run the macOS legs on a branch before it merges.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -21,11 +23,14 @@ jobs:
   # The one build where robotiq_link_common() reuses a module. Builds and
   # tests common, grippers and tsf together, which makes it the only macOS
   # job for the C++ code: one macOS runner instead of one per SDK.
+  # No macOS on pull requests: about one macOS job in seven found no runner
+  # within its time limit and failed the gate, though the code was fine. It
+  # runs on main, on release tags and by hand.
   dev-aggregate:
     uses: ./.github/workflows/cmake-tests.yml
     with:
       source: dev
-      os: '["ubuntu-latest", "macos-latest"]'
+      os: ${{ github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]' }}
 
   format:
     runs-on: ubuntu-latest
