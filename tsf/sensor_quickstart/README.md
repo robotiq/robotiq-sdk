@@ -255,7 +255,7 @@ the first time they run.
     Foundation.
   - **Linux**: the distribution's Python, through its package manager (`apt`,
     `dnf`, `pacman` or `zypper`), which asks for your password
-- **Python packages** (pyserial, websockets, pyrobotiqgripper): installed into
+- **Python packages** (pyserial, websockets, pyrobotiqgripper, numpy): installed into
   a private virtual environment, `.venvSimpleCheck`, so nothing else on the
   computer is affected
 - **Internet access** on the first run only, to download the above. After
@@ -362,6 +362,15 @@ after the dash of the label no longer give the hardware revision: read it here.
 
 ---
 
+## Calibration
+
+[calibration/calibration.md](calibration/calibration.md) suggests a method to
+make the static count response uniform across taxels and sensors. The
+[TSF static signal calibrator](calibration/static_signal_calibrator/) runs it
+with a 2F-85 from a web page.
+
+---
+
 ## Learn More
 
 - **Python**: [python.org](https://www.python.org/)
@@ -391,7 +400,7 @@ sensor_quickstart/
 ├── ft_modbus.py             # Force/torque reader (Modbus RTU)
 ├── gripper_control.py       # Gripper control (pyrobotiqgripper)
 ├── serial_ports.py          # USB serial port search shared by the devices
-├── requirements.txt         # Dependencies (pyserial, websockets, pyrobotiqgripper)
+├── requirements.txt         # Dependencies (pyserial, websockets, pyrobotiqgripper, numpy)
 ├── run_quick_connect.sh     # Linux and macOS launcher (terminal)
 ├── run_quick_connect_mac.sh # macOS launcher (terminal)
 ├── run_quick_connect.bat    # Windows launcher (terminal)
