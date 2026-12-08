@@ -2,6 +2,7 @@
 
 **Contents**
 
+- [Quick start](#quick-start)
 - [1 Introduction](#1-introduction)
 - [2 Static force calibration](#2-static-force-calibration)
   - [2.1 Typical static response](#21-typical-static-response)
@@ -16,6 +17,22 @@
   - [2.10 Comparison of calibration methods](#210-comparison-of-calibration-methods)
   - [2.11 Contacts that cover part of a taxel](#211-contacts-that-cover-part-of-a-taxel)
   - [2.12 Apply the calibration file to the sensor counts](#212-apply-the-calibration-file-to-the-sensor-counts)
+
+## Quick start
+
+> [!WARNING]
+> This calibration method is experimental: it is our best guess so far.
+
+1. Print the [line indenter socks](calibration_accessories/Calibration_socks_line_indenter/).
+2. Measure the grip force of your gripper on each line with a load cell, and
+   save it in a copy of the
+   [force profile template](static_signal_calibrator/force_profiles/_template.csv).
+3. Run the [static calibration program](static_signal_calibrator/README.md).
+4. Get the calibration file `tsf_calibration_<sensor>_gain.csv` from
+   `static_signal_calibrator/data/calib_<sensor>_<date>/`.
+5. Convert the raw counts into standard counts with
+   [calibrated_counts.py](calibrated_counts.py)
+   ([section 2.12](#212-apply-the-calibration-file-to-the-sensor-counts)).
 
 ## 1 Introduction
 

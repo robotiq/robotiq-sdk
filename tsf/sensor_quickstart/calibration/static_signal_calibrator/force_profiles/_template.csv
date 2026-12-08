@@ -1,5 +1,5 @@
 # Grip force of 2F-85 <serial> with <finger model> measured on <date> at rFR 1.
-# Force gauge between the two line indenters - median of the grips at each speed -
+# Load cell between the two line indenters - median of the grips at each speed -
 # force read 4.5 to 5 s after contact. Fill L3 at least and every line you measured:
 # leave the other columns empty. Save the copy as 2F-85_<serial>.csv in this folder.
 rSP,L0,L1,L2,L3,L4,L5,L6
