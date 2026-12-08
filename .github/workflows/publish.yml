@@ -99,7 +99,7 @@ jobs:
           echo "target=$target" >> "$GITHUB_OUTPUT"
       - name: Build the sdist of the server
         run: |
-          python -m pip install -c .github/release-tools/requirements.txt build
+          python -m pip install --require-hashes -r .github/release-tools/requirements.txt
           python -m build --sdist --outdir dist ./grippers/mcp
       - name: Check that the sdist of the server does not carry tools/
         run: |
@@ -162,7 +162,7 @@ jobs:
           CIBW_TEST_REQUIRES: pytest
           CIBW_TEST_COMMAND: pytest -rs {project}/bindings/tests
         run: |
-          python -m pip install -c .github/release-tools/requirements.txt cibuildwheel
+          python -m pip install --require-hashes -r .github/release-tools/requirements.txt
           python_tag=$(python grippers/mcp/tools/check_wheel.py --python-tag)
           export CIBW_BUILD="$python_tag-*"
           cibuildwheel --output-dir wheelhouse dist/robotiq_mcp-*.tar.gz
@@ -175,7 +175,7 @@ jobs:
         env:
           PYTHONS: ${{ matrix.uvx_pythons }}
         run: |
-          python -m pip install -c .github/release-tools/requirements.txt uv
+          python -m pip install --require-hashes -r .github/release-tools/requirements.txt
           wheels=(wheelhouse/robotiq_mcp-*.whl)
           version=$(basename "${wheels[0]}" | cut -d- -f2)
           for python in $PYTHONS; do
@@ -265,7 +265,7 @@ jobs:
           TARGET: ${{ needs.sdists.outputs.target }}
           PYTHONS: ${{ matrix.uvx_pythons }}
         run: |
-          python -m pip install -c .github/release-tools/requirements.txt uv
+          python -m pip install --require-hashes -r .github/release-tools/requirements.txt
           index=()
           if [[ $TARGET == testpypi ]]; then
             index=(--index https://test.pypi.org/simple/ --index-strategy unsafe-best-match)
