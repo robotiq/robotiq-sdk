@@ -15,6 +15,7 @@ from robotiq_mcp.backend import (
     HEALTH_HOLDS_THE_ADVICE,
     RECOVERY_EFFECT,
     REQUEST_STAYS,
+    SWEEP_WARNING,
     BackendActivation,
     BackendHealth,
     BackendMotion,
@@ -78,15 +79,20 @@ CHECK_THE_CONTROLLER_CAUSE = (
     f"cause remains. {DO_NOT_START_IT}"
 )
 FAULT_LATCHED_MOTION = "Nothing was sent: a major fault is latched ({fault}). {advice}"
+WAIT_FOR_THE_YES = "Do not activate it before they say yes."
+ASK_BEFORE_THE_MOTION = (
+    "After the activation, say that the gripper is active and ask whether to continue with the motion they asked "
+    "for, naming it. Send it only when they say yes."
+)
 ASK_FOR_THE_ACTIVATION = (
-    "when the calibration is not running, tell the user they can ask for the activation once the jaws are empty "
-    f"and clear. {DO_NOT_START_IT}"
+    "when the calibration is not running, ask the user once whether to activate it now, and tell them that "
+    f"{SWEEP_WARNING}. {WAIT_FOR_THE_YES}"
 )
 CALL_THE_ACTIVATION = "when the calibration is not running, call gripper_activate."
 IS_NOT_ACTIVATED = "is not activated, or its calibration is still running"
 NOT_ACTIVE_MOTION = (
-    f"Nothing was sent: the gripper {IS_NOT_ACTIVATED}. Activating it moves the fingers through their full "
-    f"range. Read gripper_get_health, and {ASK_FOR_THE_ACTIVATION}"
+    f"Nothing was sent: the gripper {IS_NOT_ACTIVATED}. Read gripper_get_health, and {ASK_FOR_THE_ACTIVATION} "
+    f"{ASK_BEFORE_THE_MOTION}"
 )
 NOT_ACTIVE_MOTION_SIMULATED = (
     f"Nothing was sent: the gripper {IS_NOT_ACTIVATED}. Read gripper_get_health, and {CALL_THE_ACTIVATION}"
