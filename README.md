@@ -1,8 +1,11 @@
 # Robotiq SDK
 
-Public SDKs, quickstart tools and firmware utilities for Robotiq products, one folder per product.
+> [!IMPORTANT]
+> **Came from `tactile_sensors`? The TSF-85 tactile sensor's install and quickstart instructions are in [tsf/](tsf/README.md).**
+>
+> This repository was `github.com/robotiq/tactile_sensors`, and the old URL redirects here. Existing clones keep working; update their remote with `git remote set-url origin https://github.com/robotiq/robotiq-sdk.git`.
 
-> **Moved from `tactile_sensors`:** this repository was `github.com/robotiq/tactile_sensors`. The TSF-85 content now lives in [tsf/](tsf/), and the old URL redirects here. Existing clones keep working; update their remote with `git remote set-url origin https://github.com/robotiq/robotiq-sdk.git`.
+Public SDKs, quickstart tools and firmware utilities for Robotiq products, one folder per product.
 
 > **Moved from `Robotiq/grippers`:** the grippers C++ SDK now lives in [grippers/](grippers/), with its full history. [Robotiq/grippers](https://github.com/Robotiq/grippers) no longer changes; its tags and pinned commits keep working.
 
