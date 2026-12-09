@@ -20,12 +20,23 @@ No gripper at hand? See [Try it without a gripper](#try-it-without-a-gripper).
   three (macOS on release tags and once a week, not on pull requests). A real gripper has been driven
   through Claude Code on all three. The busy-port message is untried on macOS and Windows.
 - Python 3.12 or later.
-- Until the first release is published: `uv`, a C++ toolchain and CMake 3.26 or later,
-  to build the package from this repository.
+- `uv`, which downloads and starts the package. Ready-made packages exist for Linux with glibc on
+  x86_64, macOS (Apple silicon and Intel) and Windows on x86_64. On any other platform `uv` builds the
+  package from its source, which needs a C++ toolchain and CMake 3.26 or later.
 
 ## Try it in Claude Code
 
-From the root of the repository:
+```
+claude mcp add robotiq -e ROBOTIQ_GRIPPER_MODEL=2f_85 -- uvx robotiq-mcp
+```
+
+The first start downloads the package and its dependencies, which can take a minute. If the client
+stops waiting, start it again: what was already downloaded is kept.
+
+## Run it from a checkout of the repository
+
+For work on the server itself. It needs `uv`, a C++ toolchain and CMake 3.26 or later. From the
+root of the repository:
 
 ```
 claude mcp add robotiq -e ROBOTIQ_GRIPPER_MODEL=2f_85 -- uv run --directory grippers/mcp robotiq-mcp
@@ -45,11 +56,8 @@ shows that the server starts, that the tools answer and how Claude behaves with 
 says nothing about how a real gripper moves, grips or releases, and it is not a substitute for
 a test on one.
 
-From the root of the repository (the same `uv` and C++ toolchain as above are needed until
-the first release is published):
-
 ```
-claude mcp add robotiq-simulated -e ROBOTIQ_GRIPPER_MODEL=2f_85 -e ROBOTIQ_GRIPPER_SIMULATED=1 -- uv run --directory grippers/mcp robotiq-mcp
+claude mcp add robotiq-simulated -e ROBOTIQ_GRIPPER_MODEL=2f_85 -e ROBOTIQ_GRIPPER_SIMULATED=1 -- uvx robotiq-mcp
 ```
 
 Then try:
