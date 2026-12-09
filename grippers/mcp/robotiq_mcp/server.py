@@ -9,7 +9,7 @@ from fastmcp import FastMCP
 from pydantic import Field
 
 from robotiq_mcp import __version__
-from robotiq_mcp.backend import RECOVERY_EFFECT
+from robotiq_mcp.backend import RECOVERY_EFFECT, SWEEP_WARNING
 from robotiq_mcp.connection import TESTED_MODELS, UNTESTED_MODELS, configure, simulation_requested
 from robotiq_mcp.defaults import DEFAULT_EFFORT, REAL_BACKEND, SIMULATED_BACKEND
 from robotiq_mcp.discovery import discover_grippers
@@ -51,11 +51,18 @@ Speed = Annotated[
     ),
 ]
 
-ASK_FIRST = (
-    "Call gripper_activate or gripper_recover only when the user's own message asks for it: both sweep the "
-    "fingers through their full range. Otherwise say the user can ask for it."
+ASK_BEFORE_ACTIVATING = (
+    "Call gripper_activate only after the user has said yes: ask them first, unless their own message already "
+    "asks for it. Once the gripper is active, ask before repeating a motion that was refused."
 )
-INSTRUCTIONS = (
+RECOVER_ON_REQUEST = (
+    "Call gripper_recover only when the user's own message asks for it, and otherwise say the user can ask for it."
+)
+ASK_FIRST = (
+    f"gripper_activate and gripper_recover both sweep the fingers through their full range. {ASK_BEFORE_ACTIVATING} "
+    f"{RECOVER_ON_REQUEST}"
+)
+BASE_INSTRUCTIONS = (
     "Tools for controlling a Robotiq 2F adaptive gripper. Call gripper_list_grippers to discover the "
     "gripper's name, and pass it as gripper_name to every other tool. Openings are in millimetres: 0.0 is "
     "fully closed; fully open is the model's max opening, reported by gripper_list_grippers. Openings are "
@@ -70,18 +77,21 @@ INSTRUCTIONS = (
     "them while the server is connected, because after incomplete they can still move. If the user names a "
     "gripper that gripper_list_grippers does not list, do not use another one in its place: say which "
     "grippers there are and ask which one they mean. A motion is refused while the gripper is not active "
-    f"(active=false in gripper_get_health) or a major fault is latched. {ASK_FIRST}"
+    "(active=false in gripper_get_health) or a major fault is latched."
 )
+INSTRUCTIONS = f"{BASE_INSTRUCTIONS} {ASK_FIRST}"
 
 SIMULATED_NOTE = (
-    " This server drives a simulated gripper: nothing real moves. Say the results are simulated, and skip the "
-    "finger warnings and the wait for the user to ask for gripper_activate; finger wording in details and "
-    "descriptions is written for a real gripper and does not describe this one. Only while results say "
+    " This server drives a simulated gripper: nothing real moves. Say the results are simulated, skip the "
+    "finger warnings, and call gripper_activate without asking when a motion is refused because the gripper is "
+    "not active; finger wording in details and descriptions is written for a real gripper and does not "
+    "describe this one. Only while results say "
     f'backend="{SIMULATED_BACKEND}": any other value, such as "{REAL_BACKEND}", is real and every warning stands.'
 )
+SIMULATED_INSTRUCTIONS = f"{BASE_INSTRUCTIONS} {RECOVER_ON_REQUEST}{SIMULATED_NOTE}"
 ACTIVATE_WHEN = (
-    "call it only when the user's own message asks for the activation, and tell them first that the fingers "
-    "will sweep their full range and the jaws must be empty and clear"
+    "call it only when the user has said yes: ask them once first, unless their own message already asks for "
+    f"the activation. Always tell them before the call that {SWEEP_WARNING}"
 )
 ACTIVATE_WHEN_SIMULATED = (
     "this server drives a simulated gripper, so call it when a motion is refused because the gripper is not "
@@ -118,7 +128,7 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
     activate_when = ACTIVATE_WHEN_SIMULATED if simulated else ACTIVATE_WHEN
     mcp = FastMCP(
         SIMULATED_SERVER_NAME if simulated else SERVER_NAME,
-        instructions=INSTRUCTIONS + SIMULATED_NOTE if simulated else INSTRUCTIONS,
+        instructions=SIMULATED_INSTRUCTIONS if simulated else INSTRUCTIONS,
         version=__version__,
     )
     command_locks: dict[str, asyncio.Lock] = {}

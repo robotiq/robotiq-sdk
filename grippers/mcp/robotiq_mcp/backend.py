@@ -11,6 +11,7 @@ RECOVERY_EFFECT = (
     "releases anything the gripper holds and moves the fingers through their full range, so the jaws should be "
     "cleared first if they can be"
 )
+SWEEP_WARNING = "the fingers will sweep their full range and the jaws must be empty and clear"
 Outcome = Literal["reached", "stopped_on_object", "incomplete", "refused"]
 RecoveryOutcome = Literal["recovered", "incomplete", "refused"]
 ActivationOutcome = Literal["activated", "incomplete", "refused"]

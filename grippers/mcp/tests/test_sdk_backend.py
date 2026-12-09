@@ -7,7 +7,7 @@ from fakes.locks import HANG_CAP_S
 
 from robotiq_mcp import _core as sdk
 from robotiq_mcp import sdk_backend
-from robotiq_mcp.backend import RECOVERY_EFFECT, GripperBackend
+from robotiq_mcp.backend import RECOVERY_EFFECT, SWEEP_WARNING, GripperBackend
 from robotiq_mcp.defaults import GRIPPER_NAME
 from robotiq_mcp.errors import ConfigurationError
 from robotiq_mcp.sdk_backend import SdkBackend
@@ -653,13 +653,28 @@ def test_a_latched_fault_leaves_the_recovery_to_the_user_instead_of_pointing_at_
 
 
 @pytest.mark.parametrize("surface", ["refused_motion", "health"])
-def test_a_gripper_that_is_not_active_leaves_the_activation_to_the_user_instead_of_pointing_at_the_tool(
+def test_a_gripper_that_is_not_active_makes_the_model_ask_the_user_instead_of_pointing_at_the_tool(
     backend, calls, monkeypatch, surface
 ):
     detail = detail_seen(surface, backend, calls, monkeypatch, health_of(active=False))
 
     assert sdk_backend.ASK_FOR_THE_ACTIVATION in detail
     assert "gripper_activate" not in detail
+
+
+def test_the_question_about_the_activation_warns_of_the_sweep_and_waits_for_a_yes():
+    assert SWEEP_WARNING in sdk_backend.ASK_FOR_THE_ACTIVATION
+    assert sdk_backend.WAIT_FOR_THE_YES in sdk_backend.ASK_FOR_THE_ACTIVATION
+
+
+def test_a_refused_motion_has_the_model_ask_before_repeating_it_and_a_health_reading_does_not(
+    backend, calls, monkeypatch
+):
+    refused = detail_seen("refused_motion", backend, calls, monkeypatch, health_of(active=False))
+    health = detail_seen("health", backend, calls, monkeypatch, health_of(active=False))
+
+    assert sdk_backend.ASK_BEFORE_THE_MOTION in refused
+    assert sdk_backend.ASK_BEFORE_THE_MOTION not in health
 
 
 @pytest.mark.parametrize("surface", SURFACES)
@@ -676,10 +691,9 @@ def test_no_detail_asks_for_an_agreement(backend, calls, monkeypatch, surface, h
     assert "agree" not in detail_seen(surface, backend, calls, monkeypatch, health)
 
 
-def test_the_advice_tells_the_model_not_to_start_the_recovery_or_the_activation_itself():
+def test_the_advice_tells_the_model_not_to_start_the_recovery_itself():
     assert sdk_backend.DO_NOT_START_THE_RECOVERY in sdk_backend.CHECK_THE_CAUSE
     assert sdk_backend.DO_NOT_START_IT in sdk_backend.CHECK_THE_CONTROLLER_CAUSE
-    assert sdk_backend.DO_NOT_START_IT in sdk_backend.ASK_FOR_THE_ACTIVATION
 
 
 def test_the_advice_that_offers_a_recovery_says_what_it_does_to_an_object_in_the_jaws():

@@ -24,7 +24,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from robotiq_mcp import __version__, server
 from robotiq_mcp import _core as sdk
-from robotiq_mcp.backend import RECOVERY_EFFECT, BackendState
+from robotiq_mcp.backend import RECOVERY_EFFECT, SWEEP_WARNING, BackendState
 from robotiq_mcp.defaults import DEFAULT_EFFORT, GRIPPER_NAME, REAL_BACKEND, SIMULATED_BACKEND
 from robotiq_mcp.discovery import discover_grippers
 from robotiq_mcp.errors import DiscoveryError
@@ -33,11 +33,12 @@ from robotiq_mcp.sdk_backend import NOT_ACTIVE_MOTION, SdkBackend
 from robotiq_mcp.server import (
     ACTIVATE_WHEN,
     ACTIVATE_WHEN_SIMULATED,
-    ASK_FIRST,
+    ASK_BEFORE_ACTIVATING,
     INSTRUCTIONS,
     OBJECT_STAYS_IN_THE_JAWS,
+    RECOVER_ON_REQUEST,
     RECOVER_WHEN,
-    SIMULATED_NOTE,
+    SIMULATED_INSTRUCTIONS,
     Finite,
     build_mcp,
     main,
@@ -380,9 +381,10 @@ def test_the_instructions_tell_the_caller_to_ask_when_a_named_gripper_is_not_lis
     assert "ask which one they mean" in INSTRUCTIONS
 
 
-def test_the_instructions_leave_the_activation_and_the_recovery_to_the_user_who_asks_for_them():
+def test_the_instructions_have_the_model_ask_before_the_activation_and_leave_the_recovery_to_a_request():
     assert "active=false in gripper_get_health" in INSTRUCTIONS
-    assert ASK_FIRST in INSTRUCTIONS
+    assert ASK_BEFORE_ACTIVATING in INSTRUCTIONS
+    assert RECOVER_ON_REQUEST in INSTRUCTIONS
     assert "power-cycle" not in INSTRUCTIONS
 
 
@@ -401,9 +403,17 @@ def simulated_instructions():
 def test_only_a_simulated_server_tells_the_caller_that_nothing_real_moves():
     simulated = simulated_instructions()
 
-    assert simulated == INSTRUCTIONS + SIMULATED_NOTE
+    assert simulated == SIMULATED_INSTRUCTIONS
     assert f'backend="{SIMULATED_BACKEND}"' in simulated
     assert "simulated" not in INSTRUCTIONS
+
+
+def test_a_simulated_server_does_not_tell_the_model_to_ask_before_the_activation():
+    assert ASK_BEFORE_ACTIVATING not in simulated_instructions()
+
+
+def test_a_simulated_server_leaves_the_recovery_to_a_request_like_a_real_one():
+    assert RECOVER_ON_REQUEST in simulated_instructions()
 
 
 def test_the_instructions_of_both_servers_fit_the_limit_of_older_clients():
@@ -786,6 +796,8 @@ def test_the_activation_description_says_what_the_sweep_does_and_when_it_is_refu
     description = words(tools["gripper_activate"].description)
     assert "full range" in description
     assert ACTIVATE_WHEN in description
+    assert SWEEP_WARNING in ACTIVATE_WHEN
+    assert not any("unless" in sentence and SWEEP_WARNING in sentence for sentence in ACTIVATE_WHEN.split(". "))
     assert "gripper_recover" not in description
     assert "do not call it again" in description
 
