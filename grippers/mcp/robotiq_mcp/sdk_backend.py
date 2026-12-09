@@ -51,7 +51,7 @@ STOPPED = (
 )
 TIMED_OUT = (
     "The call stopped waiting after {timeout:g} s but the motion was not cancelled: the request stays in "
-    "force and the fingers may still move later while the gripper stays active. There is no "
+    "force and the fingers may still move later while the gripper stays active. This server has no "
     "stop command; another motion replaces it. Read gripper_get_health, then gripper_get_state, before acting."
 )
 NOT_SENT = "Nothing was sent: the SDK could not convert the request for this gripper's profile."

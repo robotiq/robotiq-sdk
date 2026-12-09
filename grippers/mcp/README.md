@@ -146,7 +146,7 @@ Claude asks again unless the variables are set.
 - `incomplete` means the call stopped waiting (after 10 s) or that a major fault
   latched during the motion. Nothing is cancelled: a timed-out motion stays in force
   and the fingers may still move later. An activation that timed out may still be
-  calibrating. There is no stop command; another motion replaces a motion.
+  calibrating. This server has no stop command; another motion replaces a motion.
 - `reached` with `object_detected: false` does not prove that nothing is held: a thin
   or flat part near the closed end may not be detected, and the opening cannot reveal
   it either. `object_detected` is null when the motion did not finish or was refused.
@@ -182,7 +182,7 @@ used.
 
 The fingers can pinch and crush: keep hands, and anything that must not be pinched,
 clear of them while Claude is connected. Interrupting Claude does not stop a motion
-in progress and the SDK has no stop command. To stop the gripper, cut its 24 V
+in progress and this server has no stop command. To stop the gripper, cut its 24 V
 supply; unplugging the USB cable sends no stop, and a request already sent may keep
 running. When Claude disconnects or the server exits, nothing is sent to the gripper: it
 is not opened, stopped or deactivated, the SDK only stops talking to it. After about a
