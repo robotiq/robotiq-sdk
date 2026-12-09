@@ -145,7 +145,7 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
         annotations={**READ_ONLY, "open_world_hint": False, "title": "List grippers"},
         description=describe(
             f"""
-            List the configured grippers. Call it before any other tool, and again after any
+            List the configured grippers. Call it before any other gripper tool, and again after any
             reconnect or when the model or the fully-open width is needed.
 
             Returns each gripper's name, model, backend, fully-open width in millimetres and finger
@@ -292,7 +292,7 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
 
     @mcp.tool(
         name="gripper_activate",
-        annotations={**RECOVERS, "title": "Activate gripper"},
+        annotations={**RECOVERS, "title": "Activate gripper (sweeps the fingers through their full range)"},
         meta=approval,
         description=describe(
             f"""
@@ -313,7 +313,7 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
 
     @mcp.tool(
         name="gripper_recover",
-        annotations={**RECOVERS, "title": "Recover gripper from a fault"},
+        annotations={**RECOVERS, "title": "Recover gripper from a fault (releases what it holds, sweeps the fingers)"},
         meta=approval,
         description=describe(
             f"""

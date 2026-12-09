@@ -130,6 +130,13 @@ def test_every_tool_has_a_title_on_the_wire_and_says_whether_it_reads_or_changes
         assert isinstance(tool.annotations.destructive_hint, bool), tool.name
 
 
+def test_the_titles_of_the_two_tools_that_sweep_the_fingers_say_so(mcp):
+    listed = listed_on_the_wire(mcp)
+
+    assert "sweep" in listed["gripper_activate"].title
+    assert "sweep" in listed["gripper_recover"].title
+
+
 def test_every_gripper_tool_requires_a_target_the_configuration_a_model_and_a_move_a_position(tools):
     for name, tool in tools.items():
         if name not in {"gripper_list_grippers", "gripper_configure"}:
