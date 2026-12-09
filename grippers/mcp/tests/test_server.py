@@ -57,6 +57,8 @@ EXPECTED_TOOLS = {
     "gripper_activate",
 }
 MOTIONS = {"gripper_open", "gripper_close", "gripper_move_to"}
+FINGER_TOOLS = MOTIONS | {"gripper_activate", "gripper_recover"}
+USER_APPROVAL_KEY = "anthropic/requiresUserInteraction"
 
 
 def mcp_of(gripper):
@@ -104,6 +106,14 @@ def call(mcp, tool, **arguments):
     return asyncio.run(run())
 
 
+def listed_on_the_wire(mcp):
+    async def listed():
+        async with Client(mcp) as client:
+            return {tool.name: tool for tool in await client.list_tools()}
+
+    return asyncio.run(listed())
+
+
 def test_the_server_offers_the_nine_tools_and_nothing_else(tools):
     assert set(tools) == EXPECTED_TOOLS
 
@@ -113,11 +123,7 @@ def test_every_tool_name_fits_in_sixty_four_characters(tools):
 
 
 def test_every_tool_has_a_title_on_the_wire_and_says_whether_it_reads_or_changes_things(mcp):
-    async def listed():
-        async with Client(mcp) as client:
-            return await client.list_tools()
-
-    for tool in asyncio.run(listed()):
+    for tool in listed_on_the_wire(mcp).values():
         assert tool.title, tool.name
         assert tool.annotations.title == tool.title, tool.name
         assert isinstance(tool.annotations.read_only_hint, bool), tool.name
@@ -443,6 +449,23 @@ def test_the_listing_says_what_each_backend_means(tools):
 
     assert f'"{REAL_BACKEND}"' in description
     assert f'"{SIMULATED_BACKEND}"' in description
+
+
+@pytest.mark.parametrize("name", sorted(FINGER_TOOLS))
+def test_every_tool_that_moves_the_fingers_has_the_client_ask_the_user_on_every_call(mcp, name):
+    assert listed_on_the_wire(mcp)[name].meta[USER_APPROVAL_KEY] is True
+
+
+@pytest.mark.parametrize("name", sorted(EXPECTED_TOOLS - FINGER_TOOLS))
+def test_a_tool_that_moves_nothing_does_not_ask(mcp, name):
+    assert USER_APPROVAL_KEY not in (listed_on_the_wire(mcp)[name].meta or {})
+
+
+def test_a_simulated_server_never_asks_since_nothing_real_moves():
+    simulated = listed_on_the_wire(build_mcp(service_of(MockGripperBackend()), simulated=True))
+
+    assert set(simulated) == EXPECTED_TOOLS
+    assert all(USER_APPROVAL_KEY not in (tool.meta or {}) for tool in simulated.values())
 
 
 def test_the_instructions_say_openings_assume_the_parallel_finger_mode():

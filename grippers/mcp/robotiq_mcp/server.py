@@ -118,6 +118,7 @@ MOVES = {
     "open_world_hint": True,
 }
 RECOVERS = {**MOVES, "idempotent_hint": False}
+APPROVAL_ON_EVERY_CALL = {"anthropic/requiresUserInteraction": True}
 
 
 def describe(text: str) -> str:
@@ -126,6 +127,7 @@ def describe(text: str) -> str:
 
 def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
     activate_when = ACTIVATE_WHEN_SIMULATED if simulated else ACTIVATE_WHEN
+    approval = None if simulated else APPROVAL_ON_EVERY_CALL
     mcp = FastMCP(
         SIMULATED_SERVER_NAME if simulated else SERVER_NAME,
         instructions=SIMULATED_INSTRUCTIONS if simulated else INSTRUCTIONS,
@@ -225,6 +227,7 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
     @mcp.tool(
         name="gripper_open",
         annotations={**MOVES, "title": "Open gripper"},
+        meta=approval,
         description=(
             "Open one gripper fully. Use it when the user asks to open the gripper or to let go of a part. "
             "To release a firmly held part, pass a high effort: the SDK documents that a release needs high "
@@ -241,6 +244,7 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
     @mcp.tool(
         name="gripper_close",
         annotations={**MOVES, "title": "Close gripper"},
+        meta=approval,
         description=(
             "Close one gripper fully. Use it when the user asks to close the gripper or to grip a part. "
             'A full close with nothing between the fingers is outcome="reached".'
@@ -256,6 +260,7 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
     @mcp.tool(
         name="gripper_move_to",
         annotations={**MOVES, "title": "Move gripper to an opening"},
+        meta=approval,
         description=(
             "Move one gripper to a specific opening. Use it when the user gives an opening in millimetres or "
             "asks for a partial open or close; for fully open or fully closed use gripper_open or gripper_close."
@@ -288,6 +293,7 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
     @mcp.tool(
         name="gripper_activate",
         annotations={**RECOVERS, "title": "Activate gripper"},
+        meta=approval,
         description=describe(
             f"""
             Activate one gripper that is not active (active=false in gripper_get_health), for example one
@@ -308,6 +314,7 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
     @mcp.tool(
         name="gripper_recover",
         annotations={**RECOVERS, "title": "Recover gripper from a fault"},
+        meta=approval,
         description=describe(
             f"""
             Reset one gripper that reports a latched major fault.

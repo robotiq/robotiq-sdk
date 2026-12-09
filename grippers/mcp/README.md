@@ -68,7 +68,9 @@ variable name is not caught, and a real gripper is used if one is connected.
 
 The simulated gripper starts like one that was just powered: it is not active, so its first
 motion is refused until `gripper_activate` has run. The instructions of the simulated server tell
-the model to call it without asking the user, since no finger moves for real.
+the model to call it without asking the user, since no finger moves for real. The simulated tools do
+not carry the mark that makes Claude Code ask before every call (see [Safety](#safety)): its usual
+permission settings apply.
 
 Keep the simulated server under its own name and do not allow-list its tools: a permission rule
 belongs to the server's name, so it would still apply if that name were later pointed at a real
@@ -188,8 +190,12 @@ second without messages the gripper reports a minor communication fault that cle
 itself; what the fingers do is not documented here. This is
 not a safety-rated function: the user stays present and able to cut the power. The
 limits the server applies are the gripper's own range, not a safe bound for a given
-part. Keep the motion tools, `gripper_activate` and `gripper_recover` on ask-each-time in the client and do
-not allow-list them.
+part. On a real gripper the server marks the motion tools, `gripper_activate` and `gripper_recover`
+(`_meta["anthropic/requiresUserInteraction"]`) so that a client which honours the mark asks the user
+before every call. Claude Code 2.1.246 or later does: in every permission mode, auto and bypass
+included, with no "always allow", and it denies the call where nobody can answer (`-p`, `dontAsk`).
+A client that ignores the mark falls back on its own settings: there, keep the motion tools,
+`gripper_activate` and `gripper_recover` on ask-each-time and do not allow-list them.
 After a 24 V cut the gripper comes back not activated and does nothing by itself (seen on
 a 2F-85 after a short cut, with the server left running and no reconnect needed): motions
 are refused until the user says yes to the activation (`gripper_activate`), which sweeps the
