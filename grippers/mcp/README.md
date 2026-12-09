@@ -16,9 +16,8 @@ No gripper at hand? See [Try it without a gripper](#try-it-without-a-gripper).
 ## Requirements
 
 - Linux, macOS or Windows. CI builds the package and starts the server with a simulated gripper on all
-  three (macOS on release tags and once a week, not on pull requests). A real gripper has been tried on
-  Linux only: finding the port, the `COM` names, the busy and permission messages and the FTDI lookup
-  are untried on macOS and Windows.
+  three (macOS on release tags and once a week, not on pull requests). A real gripper has been driven
+  through Claude Code on all three.
 - Python 3.12 or later.
 - Until the first release is published: `uv`, a C++ toolchain and CMake 3.26 or later,
   to build the package from this repository.
