@@ -80,9 +80,9 @@ metadata the package index and the plugin directory show. A `win_amd64` wheel
 must also hold `robotiq_mcp.libs/msvcp140*.dll`: the module is built
 against the dynamic C++ runtime, and `delvewheel` (the repair step of
 cibuildwheel on Windows) copies the DLL into the wheel so that a PC without the
-Visual C++ Redistributable can import it. It does not check the platform tag:
-a plain Linux build is tagged `linux_x86_64`, which a package index rejects,
-and that belongs with publication.
+Visual C++ Redistributable can import it. Alone it does not check the platform
+tag: a plain Linux build is tagged `linux_x86_64`, which a package index
+rejects, and `--platforms` below is what names the tags to expect.
 
 `--platforms "TAG TAG"` checks the set of wheels that a build of
 `.github/workflows/publish.yml` must have made: one wheel for each platform tag
@@ -91,6 +91,13 @@ and that belongs with publication.
 the wheels. `--python-tag` prints the Python that `wheel.py-api` names (for
 example `cp312`), which the workflow gives cibuildwheel to build for, so that
 Python is written in `pyproject.toml` only.
+
+`--release X.Y.Z` checks the files that are about to be published, the sdist
+and the wheels together (`dist/*`): exactly one `robotiq_mcp-X.Y.Z.tar.gz`, at
+least one wheel of that version, no other file, and `Version: X.Y.Z` in the
+metadata of every wheel. A stale file left in the folder, or a build of
+another version, stops the run before anything is uploaded. It combines with
+`--platforms`, which then counts the wheels only.
 
 ## Tests
 
