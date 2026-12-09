@@ -12,7 +12,8 @@ on:
         description: The runners, as a JSON list.
         type: string
         # No macOS: its runners are scarce and queue for minutes, so macOS
-        # runs once, on the dev/ aggregate (common.yml).
+        # runs once, on the dev/ aggregate (common.yml), and not on pull
+        # requests.
         default: '["ubuntu-latest", "windows-latest"]'
       cmake-args:
         description: Extra arguments to the configure step.

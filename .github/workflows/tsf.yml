@@ -8,6 +8,8 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
+  # To run the macOS legs on a branch before it merges.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -30,15 +32,18 @@ jobs:
   # target (.sh, _mac.sh, .bat), and on the oldest Python they accept on
   # Linux only: byte-compile everything, run the web viewer on synthetic data
   # (tools/smoke_web_viewer.py), then the unit tests.
+  # No macOS on pull requests, for the reason given in common.yml: the last
+  # argument of format() adds its leg on main, on release tags and by hand.
   python:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-latest, python: '3.10' }
-          - { os: ubuntu-latest, python: '3.13' }
-          - { os: windows-latest, python: '3.13' }
-          - { os: macos-latest, python: '3.13' }
+        include: >-
+          ${{ fromJSON(format('[{0}{1}]',
+          '{"os": "ubuntu-latest", "python": "3.10"},
+          {"os": "ubuntu-latest", "python": "3.13"},
+          {"os": "windows-latest", "python": "3.13"}',
+          github.event_name != 'pull_request' && ', {"os": "macos-latest", "python": "3.13"}' || '')) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
