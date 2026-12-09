@@ -1,19 +1,24 @@
 # robotiq-mcp
 
-MCP server that lets Claude open, close, move, read and recover a Robotiq 2F
+MCP server that lets Claude Code open, close, move, read and recover a Robotiq 2F
 gripper over a serial port (RS-485), usually through a USB adapter. It speaks MCP over
 stdio and drives it through
 compiled Python bindings of the SDK, which the package carries as a private module
 (`grippers/mcp/bindings`).
+
+**Claude Code is the only supported client**, running on the computer the gripper is plugged
+into. Claude chat in a browser or a mobile app and Claude Code on the web run on Anthropic's
+servers, which cannot reach a USB port. Cowork and chat in the Claude desktop app are not
+supported. Cowork runs commands in a virtual machine, not on the computer, so it cannot
+install `uv`, which the server needs.
 
 No gripper at hand? See [Try it without a gripper](#try-it-without-a-gripper).
 
 ## Requirements
 
 - Linux, macOS or Windows. CI builds the package and starts the server with a simulated gripper on all
-  three (macOS on release tags and once a week, not on pull requests). A real gripper has been tried on
-  Linux only: finding the port, the `COM` names, the busy and permission messages and the FTDI lookup
-  are untried on macOS and Windows.
+  three (macOS on release tags and once a week, not on pull requests). A real gripper has been driven
+  through Claude Code on all three. The busy-port message is untried on macOS and Windows.
 - Python 3.12 or later.
 - Until the first release is published: `uv`, a C++ toolchain and CMake 3.26 or later,
   to build the package from this repository.

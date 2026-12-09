@@ -1,7 +1,7 @@
 [project]
 name = "robotiq-mcp"
 dynamic = ["version"]
-description = "MCP server that lets Claude open, close, move, read and recover a Robotiq 2F gripper over a serial port (RS-485)"
+description = "MCP server that lets Claude Code open, close, move, read and recover a Robotiq 2F gripper over a serial port (RS-485)"
 readme = "README.md"
 license = "BSD-3-Clause AND MIT"
 license-files = ["LICENSE", "licenses/*"]

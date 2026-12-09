@@ -24,7 +24,7 @@ as STM32 microcontrollers.
 - [Robust example walkthrough](docs/05-robust-example-walkthrough.md)
 - [Embedded / bare-metal builds](docs/06-embedded-builds.md).
 - [Compiled bindings](mcp/bindings/README.md) of the SDK for the MCP server, private to it, with their [design](docs/adr/0001-nanobind-for-python-bindings.md) and [how they ship](docs/adr/0002-ship-the-bindings-inside-the-mcp-wheel.md).
-- [MCP server](mcp/README.md), in development: an MCP server that lets Claude drive a 2F gripper.
+- [MCP server](mcp/README.md), in development: an MCP server that lets Claude Code drive a 2F gripper.
 
 ## Feature requests and bug reports
 Submit here:
