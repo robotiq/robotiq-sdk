@@ -7,9 +7,9 @@ compiled Python bindings of the SDK, which the package carries as a private modu
 (`grippers/mcp/bindings`).
 
 **Claude Code is the only supported client**, running on the computer the gripper is plugged
-into. Claude chat (in a browser or a mobile app), Cowork and Claude Code on the web are not
-supported. Browser and cloud sessions run on Anthropic's servers, which cannot reach a USB
-port.
+into. Claude chat in a browser or a mobile app and Claude Code on the web run on Anthropic's
+servers, which cannot reach a USB port. Cowork and chat in the Claude desktop app are not
+supported and have not been tried with a real gripper.
 
 No gripper at hand? See [Try it without a gripper](#try-it-without-a-gripper).
 
@@ -17,7 +17,7 @@ No gripper at hand? See [Try it without a gripper](#try-it-without-a-gripper).
 
 - Linux, macOS or Windows. CI builds the package and starts the server with a simulated gripper on all
   three (macOS on release tags and once a week, not on pull requests). A real gripper has been driven
-  through Claude Code on all three.
+  through Claude Code on all three. The busy-port message is untried on macOS and Windows.
 - Python 3.12 or later.
 - Until the first release is published: `uv`, a C++ toolchain and CMake 3.26 or later,
   to build the package from this repository.
