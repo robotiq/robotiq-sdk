@@ -9,7 +9,8 @@ compiled Python bindings of the SDK, which the package carries as a private modu
 **Claude Code is the only supported client**, running on the computer the gripper is plugged
 into. Claude chat in a browser or a mobile app and Claude Code on the web run on Anthropic's
 servers, which cannot reach a USB port. Cowork and chat in the Claude desktop app are not
-supported and have not been tried with a real gripper.
+supported. Cowork runs commands in a virtual machine, not on the computer, so it cannot
+install `uv`, which the server needs.
 
 No gripper at hand? See [Try it without a gripper](#try-it-without-a-gripper).
 
