@@ -18,5 +18,5 @@ runs:
       env:
         OUTPUT_DIRECTORY: ${{ inputs.output-directory }}
       run: |
-        python3.12 -m pip install -c .github/release-tools/requirements.txt build
+        python3.12 -m pip install --require-hashes -r .github/release-tools/requirements.txt
         python3.12 -m build --outdir "$OUTPUT_DIRECTORY" ./grippers/mcp
