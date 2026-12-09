@@ -5,11 +5,16 @@ The compiled module goes into the package folder of the source tree, and the whe
 """
 
 import base64
+import fnmatch
 import hashlib
 import pathlib
 import zipfile
 
-MODULE_SUFFIXES = (".so", ".pyd")
+MODULE_PATTERNS = ("_core*.so", "_core*.pyd")
+
+
+def is_module(name):
+    return any(fnmatch.fnmatch(name, pattern) for pattern in MODULE_PATTERNS)
 
 
 def _record_line(name, data):
@@ -24,7 +29,7 @@ def make_editable(wheel, package_directory):
     with zipfile.ZipFile(wheel) as archive:
         for name in archive.namelist():
             path = pathlib.PurePosixPath(name)
-            if path.parent.name == package and path.name.startswith("_core") and path.suffix in MODULE_SUFFIXES:
+            if path.parent.name == package and is_module(path.name):
                 modules[path.name] = archive.read(name)
             elif ".dist-info/" in name and not name.endswith("/RECORD"):
                 kept[name] = archive.read(name)

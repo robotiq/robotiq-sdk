@@ -11,7 +11,8 @@ git fetch --quiet --tags origin
 # data files. tsf: the C++ SDK headers, plus the files of the user-facing tools (launchers, quick_connect.py,
 # the web viewer, the firmware tool), whose behaviour is read from the PRs.
 G_HEADERS=grippers/sdk_cpp/include
-G_EXCLUDE=':!grippers/sdk_cpp/include/Robotiq/detail'
+G_DETAIL=grippers/sdk_cpp/include/Robotiq/detail
+G_EXCLUDE=":!$G_DETAIL"
 G_DATA=grippers/sdk_cpp/data
 T_HEADERS=tsf/sdk_cpp/*.h
 T_TOOLS=(tsf/sensor_quickstart tsf/firmware ':!tsf/sensor_quickstart/web/vendor')
@@ -64,13 +65,10 @@ git diff --stat "$last" origin/main -- "${MCP_API[@]}"
 echo; echo "-- removed or changed lines (a renamed or removed tool, argument, outcome value or field is breaking) --"
 git diff -U0 "$last" origin/main -- "${MCP_API[@]}" | grep '^-' | grep -v '^--- ' || echo "(none: additions only)"
 echo; echo "== Robotiq/detail/: changes since $last (the control functions the server's bindings bind, which no header diff above shows) =="
-PY_API=(grippers/sdk_cpp/include/Robotiq/detail)
-for path in "${PY_API[@]}"; do
-  git cat-file -e "origin/main:$path" 2>/dev/null || echo "WARNING: $path is not at origin/main (moved?): update PY_API, the diff below is empty"
-done
-git diff --stat "$last" origin/main -- "${PY_API[@]}"
+git cat-file -e "origin/main:$G_DETAIL" 2>/dev/null || echo "WARNING: $G_DETAIL is not at origin/main (moved?): update G_DETAIL, the diff below is empty"
+git diff --stat "$last" origin/main -- "$G_DETAIL"
 echo; echo "-- removed or changed lines (a changed control function can change what a tool of the server answers) --"
-git diff -U0 "$last" origin/main -- "${PY_API[@]}" | grep '^-' | grep -v '^--- ' || echo "(none: additions only)"
+git diff -U0 "$last" origin/main -- "$G_DETAIL" | grep '^-' | grep -v '^--- ' || echo "(none: additions only)"
 echo; echo "-- tsf tools changed since $last (behaviour, not headers: read their PRs for what changed for users) --"
 git diff --stat=100 "$last" origin/main -- "${T_TOOLS[@]}"
 

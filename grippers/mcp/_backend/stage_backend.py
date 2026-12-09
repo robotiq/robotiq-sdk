@@ -36,8 +36,7 @@ IGNORED_NAMES = (
     ".env",
     ".pytest_cache",
     ".mypy_cache",
-    "_core*.so",
-    "_core*.pyd",
+    *editable_wheel.MODULE_PATTERNS,
 )
 
 get_requires_for_build_wheel = _skb.get_requires_for_build_wheel
