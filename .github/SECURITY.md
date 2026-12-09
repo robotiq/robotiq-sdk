@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Email support@robotiq.com with the subject "Security report". Please do not open a public issue or pull request for a vulnerability, and do not publish it before we have answered you.
+Email github@robotiq.com with the subject "Security report". Please do not open a public issue or pull request for a vulnerability, and do not publish it before we have answered you.
 
 Please include:
 

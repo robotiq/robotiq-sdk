@@ -150,7 +150,7 @@ To uninstall, run `claude plugin uninstall robotiq-connector@robotiq-plugins`, o
 
 ## Getting help
 
-Write to support@robotiq.com or open an issue at https://github.com/robotiq/robotiq-sdk/issues. Please include:
+Write to github@robotiq.com or open an issue at https://github.com/robotiq/robotiq-sdk/issues. Please include:
 
 - your operating system, your gripper model and the output of `claude --version`;
 - the output of `claude plugin list`, `claude mcp list` and `uvx --version`;

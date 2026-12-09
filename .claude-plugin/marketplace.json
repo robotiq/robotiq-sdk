@@ -3,7 +3,7 @@
   "description": "Robotiq plugins for Claude",
   "owner": {
     "name": "Robotiq",
-    "email": "support@robotiq.com"
+    "email": "github@robotiq.com"
   },
   "plugins": [
     {

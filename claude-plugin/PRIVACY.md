@@ -28,4 +28,4 @@ Only the arguments of the tool calls Claude makes, such as the opening to move t
 
 ## Contact
 
-Questions about this policy: support@robotiq.com. A change to it is published here with a new date.
+Questions about this policy: github@robotiq.com. A change to it is published here with a new date.
