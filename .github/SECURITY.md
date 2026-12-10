@@ -15,7 +15,7 @@ We read every report, investigate it with reasonable care, and tell you what we 
 
 ## What counts
 
-A flaw in this plugin that could make the gripper move without the user's approval, run code that the README does not describe, or send data to a place that the README does not name.
+A flaw in this plugin that could make the gripper move before the user has confirmed the safety notice, run code that the README does not describe, or send data to a place that the README does not name.
 
 ## What this covers
 
