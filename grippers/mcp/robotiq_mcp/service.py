@@ -6,7 +6,9 @@ from datetime import UTC, datetime
 from robotiq_mcp.backend import (
     HEALTH_HOLDS_THE_ADVICE,
     REQUEST_STAYS,
+    SAFETY_NOTICE,
     BackendActivation,
+    BackendMotion,
     BackendRecovery,
     GripperBackend,
 )
@@ -48,6 +50,11 @@ NO_FAULT = (
 )
 
 
+NOTICE_NOT_CONFIRMED = (
+    "Nothing was sent: the user has not confirmed the safety notice in this session. "
+    f"Tell the user: {SAFETY_NOTICE} Then call gripper_activate: the client asks the user to confirm it, and on "
+    "a gripper that is already active nothing moves. Once it has run, repeat the motion the user asked for."
+)
 NOT_CONFIGURABLE = "This server cannot be configured from a conversation."
 ALREADY_IN_USE = (
     "The gripper has already been used, so its model and port cannot change now: nothing was changed. Restart the "
@@ -61,9 +68,12 @@ class GripperService:
         self,
         find_backends: Callable[[], Mapping[str, GripperBackend]],
         configure: Callable[[str, str | None], GripperConfiguration] | None = None,
+        require_notice: bool = True,
     ) -> None:
         self._find_backends = find_backends
         self._configure = configure
+        self._require_notice = require_notice
+        self._noticed: set[str] = set()
         self._backends: dict[str, GripperBackend] | None = None
         self._command_locks: dict[str, threading.Lock] = {}
         self._search_lock = threading.Lock()
@@ -141,7 +151,10 @@ class GripperService:
         applied_effort = clamp(DEFAULT_EFFORT if effort is None else effort, MIN_EFFORT, MAX_EFFORT)
         applied_speed = clamp(fastest_mm_s if speed_mm_s is None else speed_mm_s, slowest_mm_s, fastest_mm_s)
         with self._command_locks[gripper_name]:
-            motion = backend.move_to(target_mm, applied_effort, applied_speed, MOTION_TIMEOUT_S)
+            if self._require_notice and gripper_name not in self._noticed:
+                motion = BackendMotion("refused", None, NOTICE_NOT_CONFIRMED)
+            else:
+                motion = backend.move_to(target_mm, applied_effort, applied_speed, MOTION_TIMEOUT_S)
         return GripperMotionResult(
             gripper_name=gripper_name,
             commanded_opening_mm=round(target_mm, MM_DECIMALS),
@@ -169,6 +182,7 @@ class GripperService:
     def activate(self, gripper_name: str) -> GripperActivationResult:
         backend = self._backend(gripper_name)
         with self._command_locks[gripper_name]:
+            self._noticed.add(gripper_name)
             health = backend.health()
             if not health.reachable:
                 activation = BackendActivation("refused", ACTIVATION_NOT_REACHABLE)
@@ -186,6 +200,7 @@ class GripperService:
     def recover(self, gripper_name: str) -> GripperRecoveryResult:
         backend = self._backend(gripper_name)
         with self._command_locks[gripper_name]:
+            self._noticed.add(gripper_name)
             health = backend.health()
             if not health.reachable:
                 recovery = BackendRecovery("refused", NOT_REACHABLE)

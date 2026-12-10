@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from robotiq_mcp import __version__
+from robotiq_mcp.backend import SAFETY_NOTICE
 from robotiq_mcp.connection import (
     BAD_SIMULATED_VALUE,
     MODEL_VARIABLE,
@@ -64,6 +65,10 @@ def test_the_readme_states_the_values_the_code_uses():
 
 def test_the_readme_says_to_keep_the_activation_and_the_recovery_on_ask_each_time():
     assert "`gripper_activate` and `gripper_recover` on ask-each-time" in readme_text()
+
+
+def test_the_readme_quotes_the_safety_notice_the_server_has_the_model_give():
+    assert " ".join(SAFETY_NOTICE.split()) in readme_text()
 
 
 def test_the_documented_simulation_command_selects_the_simulation():

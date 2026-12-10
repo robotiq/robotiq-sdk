@@ -51,7 +51,7 @@ STOPPED = (
 )
 TIMED_OUT = (
     "The call stopped waiting after {timeout:g} s but the motion was not cancelled: the request stays in "
-    "force and the fingers may still move later while the gripper stays active. There is no "
+    "force and the fingers may still move later while the gripper stays active. This server has no "
     "stop command; another motion replaces it. Read gripper_get_health, then gripper_get_state, before acting."
 )
 NOT_SENT = "Nothing was sent: the SDK could not convert the request for this gripper's profile."
@@ -79,20 +79,16 @@ CHECK_THE_CONTROLLER_CAUSE = (
     f"cause remains. {DO_NOT_START_IT}"
 )
 FAULT_LATCHED_MOTION = "Nothing was sent: a major fault is latched ({fault}). {advice}"
-WAIT_FOR_THE_YES = "Do not activate it before they say yes."
-ASK_BEFORE_THE_MOTION = (
-    "After the activation, say that the gripper is active and ask whether to continue with the motion they asked "
-    "for, naming it. Send it only when they say yes."
-)
-ASK_FOR_THE_ACTIVATION = (
-    "when the calibration is not running, ask the user once whether to activate it now, and tell them that "
-    f"{SWEEP_WARNING}. {WAIT_FOR_THE_YES}"
+CARRY_ON_WITH_THE_MOTION = "Once it is active, carry on with the motion the user asked for."
+CONFIRM_THE_ACTIVATION = (
+    "when the calibration is not running, tell the user that "
+    f"{SWEEP_WARNING}, then call gripper_activate: the client asks the user to confirm it"
 )
 CALL_THE_ACTIVATION = "when the calibration is not running, call gripper_activate."
 IS_NOT_ACTIVATED = "is not activated, or its calibration is still running"
 NOT_ACTIVE_MOTION = (
-    f"Nothing was sent: the gripper {IS_NOT_ACTIVATED}. Read gripper_get_health, and {ASK_FOR_THE_ACTIVATION} "
-    f"{ASK_BEFORE_THE_MOTION}"
+    f"Nothing was sent: the gripper {IS_NOT_ACTIVATED}. Read gripper_get_health, and {CONFIRM_THE_ACTIVATION}. "
+    f"{CARRY_ON_WITH_THE_MOTION}"
 )
 NOT_ACTIVE_MOTION_SIMULATED = (
     f"Nothing was sent: the gripper {IS_NOT_ACTIVATED}. Read gripper_get_health, and {CALL_THE_ACTIVATION}"
@@ -115,7 +111,7 @@ LINK_DOWN = (
 )
 NOT_ACTIVE = (
     f"The gripper {IS_NOT_ACTIVATED} (the fingers may be moving). Motions are refused until it is active: "
-    f"{ASK_FOR_THE_ACTIVATION}"
+    f"{CONFIRM_THE_ACTIVATION}."
 )
 NOT_ACTIVE_SIMULATED = f"The gripper {IS_NOT_ACTIVATED}. Motions are refused until it is active: {CALL_THE_ACTIVATION}"
 FAULT_LATCHED_HEALTH = "A major fault is latched ({fault}). {advice}"

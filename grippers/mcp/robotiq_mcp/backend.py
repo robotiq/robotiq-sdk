@@ -12,6 +12,13 @@ RECOVERY_EFFECT = (
     "cleared first if they can be"
 )
 SWEEP_WARNING = "the fingers will sweep their full range and the jaws must be empty and clear"
+SAFETY_NOTICE = (
+    "This is an industrial gripper, not a toy: its fingers can pinch and crush. Someone must stay at the "
+    "gripper the whole time, with hands clear of the fingers and able to reach its 24 V supply at once. "
+    "Interrupting the model does not stop a motion in progress, and this server has no stop command: to stop "
+    "the gripper, cut its 24 V supply. Activating or recovering sweeps the fingers through their full range, "
+    "so the jaws must be empty and clear. The Safety section of the README has the rest."
+)
 Outcome = Literal["reached", "stopped_on_object", "incomplete", "refused"]
 RecoveryOutcome = Literal["recovered", "incomplete", "refused"]
 ActivationOutcome = Literal["activated", "incomplete", "refused"]

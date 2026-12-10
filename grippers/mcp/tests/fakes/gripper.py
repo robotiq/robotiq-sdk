@@ -26,8 +26,8 @@ def instant(_seconds: float) -> None:
     return None
 
 
-def service_of(gripper: GripperBackend) -> GripperService:
-    return GripperService(lambda: {GRIPPER_NAME: gripper})
+def service_of(gripper: GripperBackend, require_notice: bool = False) -> GripperService:
+    return GripperService(lambda: {GRIPPER_NAME: gripper}, require_notice=require_notice)
 
 
 @dataclass(frozen=True)

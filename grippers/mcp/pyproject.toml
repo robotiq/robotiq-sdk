@@ -9,7 +9,6 @@ requires-python = ">=3.12"
 authors = [{ name = "Robotiq", email = "support@robotiq.com" }]
 keywords = ["robotiq", "gripper", "robotics", "modbus"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Operating System :: MacOS",
     "Operating System :: Microsoft :: Windows",
