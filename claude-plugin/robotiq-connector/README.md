@@ -66,6 +66,16 @@ The program does not remember your answers, so Claude asks again in each new ses
 - "Close the gripper at half effort and slowly, then tell me how it ended." Claude closes with the effort and the speed you asked for, then says whether the fingers reached their position, stopped on an object or did not finish.
 - "Move the gripper to 40 millimetres." Claude moves the fingers to that opening, which is accurate to within a millimetre or two.
 
+## Try it without a gripper
+
+The program can drive a simulated 2F-85 instead of a real gripper: nothing moves and no USB port is needed. In a terminal, in the folder where you start Claude Code, run:
+
+```
+claude mcp add robotiq-simulated -e ROBOTIQ_GRIPPER_MODEL=2f_85 -e ROBOTIQ_GRIPPER_SIMULATED=1 -- uvx robotiq-mcp==3.4.0
+```
+
+Then start Claude Code there and ask, for example, "Which grippers are connected, and which backend answers?" and "Move the gripper to 40 millimetres." The listing reports the backend `simulated`, and every result names it. The simulated gripper starts not active, so its first motion is refused, with nothing sent, until `gripper_activate` has run. The simulated program does not carry the mark that makes Claude Code ask you to confirm the activation of a real gripper, so that confirmation cannot be tried this way. Remove the server with `claude mcp remove robotiq-simulated`. Keep it under its own name and never allow-list its tools: a permission rule belongs to the server's name.
+
 ## What Claude can do
 
 Claude calls these tools for you. You never type their names.
