@@ -9,7 +9,7 @@ from fastmcp import FastMCP
 from pydantic import Field
 
 from robotiq_mcp import __version__
-from robotiq_mcp.backend import RECOVERY_EFFECT, SWEEP_WARNING
+from robotiq_mcp.backend import RECOVERY_EFFECT, SAFETY_NOTICE, SWEEP_WARNING
 from robotiq_mcp.connection import TESTED_MODELS, UNTESTED_MODELS, configure, simulation_requested
 from robotiq_mcp.defaults import DEFAULT_EFFORT, REAL_BACKEND, SIMULATED_BACKEND
 from robotiq_mcp.discovery import discover_grippers
@@ -51,16 +51,17 @@ Speed = Annotated[
     ),
 ]
 
-ASK_BEFORE_ACTIVATING = (
-    "Call gripper_activate only after the user has said yes: ask them first, unless their own message already "
-    "asks for it. Once the gripper is active, ask before repeating a motion that was refused."
+NOTICE_BEFORE_ACTIVATING = (
+    "Before the first motion of a session, and when a motion is refused because the gripper is not active, give "
+    "the user the safety notice from the description of gripper_activate, then call it: the client asks the user "
+    "to confirm. Motions are refused until it has been called once; after that, do not ask for each motion yourself."
 )
 RECOVER_ON_REQUEST = (
     "Call gripper_recover only when the user's own message asks for it, and otherwise say the user can ask for it."
 )
 ASK_FIRST = (
-    f"gripper_activate and gripper_recover both sweep the fingers through their full range. {ASK_BEFORE_ACTIVATING} "
-    f"{RECOVER_ON_REQUEST}"
+    f"gripper_activate and gripper_recover both sweep the fingers through their full range. "
+    f"{NOTICE_BEFORE_ACTIVATING} {RECOVER_ON_REQUEST}"
 )
 BASE_INSTRUCTIONS = (
     "Tools for controlling a Robotiq 2F adaptive gripper. Call gripper_list_grippers to discover the "
@@ -90,8 +91,13 @@ SIMULATED_NOTE = (
 )
 SIMULATED_INSTRUCTIONS = f"{BASE_INSTRUCTIONS} {RECOVER_ON_REQUEST}{SIMULATED_NOTE}"
 ACTIVATE_WHEN = (
-    "call it only when the user has said yes: ask them once first, unless their own message already asks for "
-    f"the activation. Always tell them before the call that {SWEEP_WARNING}"
+    f"tell the user that {SWEEP_WARNING} before every call, and call it again whenever a motion is refused "
+    "because the gripper is not active; the client asks the user to confirm each call"
+)
+NOTICE_ROLE = (
+    "Call it before the first motion of a session, even for a gripper that is already active, which it leaves "
+    "alone: the motion tools refuse until it has been called once, and it is how the user confirms the safety "
+    f"notice. Safety notice to give the user before the call: {SAFETY_NOTICE}"
 )
 ACTIVATE_WHEN_SIMULATED = (
     "this server drives a simulated gripper, so call it when a motion is refused because the gripper is not "
@@ -118,7 +124,7 @@ MOVES = {
     "open_world_hint": True,
 }
 RECOVERS = {**MOVES, "idempotent_hint": False}
-APPROVAL_ON_EVERY_CALL = {"anthropic/requiresUserInteraction": True}
+CONSENT_ON_EVERY_CALL = {"anthropic/requiresUserInteraction": True}
 
 
 def describe(text: str) -> str:
@@ -127,7 +133,13 @@ def describe(text: str) -> str:
 
 def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
     activate_when = ACTIVATE_WHEN_SIMULATED if simulated else ACTIVATE_WHEN
-    approval = None if simulated else APPROVAL_ON_EVERY_CALL
+    consent = None if simulated else CONSENT_ON_EVERY_CALL
+    notice_role = "" if simulated else NOTICE_ROLE
+    activate_title = (
+        "Activate gripper (sweeps the fingers through their full range if it is not active)"
+        if simulated
+        else "Activate gripper after the safety notice (sweeps the fingers through their full range if it is not active)"
+    )
     mcp = FastMCP(
         SIMULATED_SERVER_NAME if simulated else SERVER_NAME,
         instructions=SIMULATED_INSTRUCTIONS if simulated else INSTRUCTIONS,
@@ -227,7 +239,6 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
     @mcp.tool(
         name="gripper_open",
         annotations={**MOVES, "title": "Open gripper"},
-        meta=approval,
         description=(
             "Open one gripper fully. Use it when the user asks to open the gripper or to let go of a part. "
             "To release a firmly held part, pass a high effort: the SDK documents that a release needs high "
@@ -244,7 +255,6 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
     @mcp.tool(
         name="gripper_close",
         annotations={**MOVES, "title": "Close gripper"},
-        meta=approval,
         description=(
             "Close one gripper fully. Use it when the user asks to close the gripper or to grip a part. "
             'A full close with nothing between the fingers is outcome="reached".'
@@ -260,7 +270,6 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
     @mcp.tool(
         name="gripper_move_to",
         annotations={**MOVES, "title": "Move gripper to an opening"},
-        meta=approval,
         description=(
             "Move one gripper to a specific opening. Use it when the user gives an opening in millimetres or "
             "asks for a partial open or close; for fully open or fully closed use gripper_open or gripper_close."
@@ -292,12 +301,13 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
 
     @mcp.tool(
         name="gripper_activate",
-        annotations={**RECOVERS, "title": "Activate gripper (sweeps the fingers through their full range)"},
-        meta=approval,
+        annotations={**RECOVERS, "title": activate_title},
+        meta=consent,
         description=describe(
             f"""
             Activate one gripper that is not active (active=false in gripper_get_health), for example one
             that was just powered or whose 24 V was cut. The motion tools refuse until it is active.
+            {notice_role}
 
             The calibration moves the fingers through their full range, which can crush or drop anything
             between them, and a calibration done on an object is wrong: {activate_when}.
@@ -314,7 +324,7 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
     @mcp.tool(
         name="gripper_recover",
         annotations={**RECOVERS, "title": "Recover gripper from a fault (releases what it holds, sweeps the fingers)"},
-        meta=approval,
+        meta=consent,
         description=describe(
             f"""
             Reset one gripper that reports a latched major fault.
@@ -345,5 +355,6 @@ def main() -> None:
     service = GripperService(
         lambda: discover_grippers(environment),
         lambda model, port: configure(environment, model, port),
+        require_notice=not simulated,
     )
     build_mcp(service, simulated).run(transport="stdio", show_banner=False)

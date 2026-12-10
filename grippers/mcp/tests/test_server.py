@@ -24,7 +24,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from robotiq_mcp import __version__, server
 from robotiq_mcp import _core as sdk
-from robotiq_mcp.backend import RECOVERY_EFFECT, SWEEP_WARNING, BackendState
+from robotiq_mcp.backend import RECOVERY_EFFECT, SAFETY_NOTICE, SWEEP_WARNING, BackendState
 from robotiq_mcp.defaults import DEFAULT_EFFORT, GRIPPER_NAME, REAL_BACKEND, SIMULATED_BACKEND
 from robotiq_mcp.discovery import discover_grippers
 from robotiq_mcp.errors import DiscoveryError
@@ -33,8 +33,9 @@ from robotiq_mcp.sdk_backend import NOT_ACTIVE_MOTION, SdkBackend
 from robotiq_mcp.server import (
     ACTIVATE_WHEN,
     ACTIVATE_WHEN_SIMULATED,
-    ASK_BEFORE_ACTIVATING,
     INSTRUCTIONS,
+    NOTICE_BEFORE_ACTIVATING,
+    NOTICE_ROLE,
     OBJECT_STAYS_IN_THE_JAWS,
     RECOVER_ON_REQUEST,
     RECOVER_WHEN,
@@ -43,7 +44,7 @@ from robotiq_mcp.server import (
     build_mcp,
     main,
 )
-from robotiq_mcp.service import GripperService
+from robotiq_mcp.service import NOTICE_NOT_CONFIRMED, GripperService
 
 EXPECTED_TOOLS = {
     "gripper_list_grippers",
@@ -57,7 +58,7 @@ EXPECTED_TOOLS = {
     "gripper_activate",
 }
 MOTIONS = {"gripper_open", "gripper_close", "gripper_move_to"}
-FINGER_TOOLS = MOTIONS | {"gripper_activate", "gripper_recover"}
+CONSENT_TOOLS = {"gripper_activate", "gripper_recover"}
 USER_APPROVAL_KEY = "anthropic/requiresUserInteraction"
 
 
@@ -394,9 +395,9 @@ def test_the_instructions_tell_the_caller_to_ask_when_a_named_gripper_is_not_lis
     assert "ask which one they mean" in INSTRUCTIONS
 
 
-def test_the_instructions_have_the_model_ask_before_the_activation_and_leave_the_recovery_to_a_request():
+def test_the_instructions_have_the_model_tell_the_safety_notice_before_the_activation_and_leave_the_recovery_to_a_request():
     assert "active=false in gripper_get_health" in INSTRUCTIONS
-    assert ASK_BEFORE_ACTIVATING in INSTRUCTIONS
+    assert NOTICE_BEFORE_ACTIVATING in INSTRUCTIONS
     assert RECOVER_ON_REQUEST in INSTRUCTIONS
     assert "power-cycle" not in INSTRUCTIONS
 
@@ -421,8 +422,10 @@ def test_only_a_simulated_server_tells_the_caller_that_nothing_real_moves():
     assert "simulated" not in INSTRUCTIONS
 
 
-def test_a_simulated_server_does_not_tell_the_model_to_ask_before_the_activation():
-    assert ASK_BEFORE_ACTIVATING not in simulated_instructions()
+def test_a_simulated_server_does_not_tell_the_model_to_give_the_safety_notice():
+    assert NOTICE_BEFORE_ACTIVATING not in simulated_instructions()
+    assert SAFETY_NOTICE not in simulated_instructions()
+    assert SAFETY_NOTICE not in descriptions_of(simulated=True)["gripper_activate"]
 
 
 def test_a_simulated_server_leaves_the_recovery_to_a_request_like_a_real_one():
@@ -458,13 +461,13 @@ def test_the_listing_says_what_each_backend_means(tools):
     assert f'"{SIMULATED_BACKEND}"' in description
 
 
-@pytest.mark.parametrize("name", sorted(FINGER_TOOLS))
-def test_every_tool_that_moves_the_fingers_has_the_client_ask_the_user_on_every_call(mcp, name):
+@pytest.mark.parametrize("name", sorted(CONSENT_TOOLS))
+def test_the_activation_and_the_recovery_have_the_client_ask_the_user_on_every_call(mcp, name):
     assert listed_on_the_wire(mcp)[name].meta[USER_APPROVAL_KEY] is True
 
 
-@pytest.mark.parametrize("name", sorted(EXPECTED_TOOLS - FINGER_TOOLS))
-def test_a_tool_that_moves_nothing_does_not_ask(mcp, name):
+@pytest.mark.parametrize("name", sorted(EXPECTED_TOOLS - CONSENT_TOOLS))
+def test_the_other_tools_leave_the_approval_to_the_users_own_settings(mcp, name):
     assert USER_APPROVAL_KEY not in (listed_on_the_wire(mcp)[name].meta or {})
 
 
@@ -473,6 +476,98 @@ def test_a_simulated_server_never_asks_since_nothing_real_moves():
 
     assert set(simulated) == EXPECTED_TOOLS
     assert all(USER_APPROVAL_KEY not in (tool.meta or {}) for tool in simulated.values())
+
+
+def gated(health=HEALTHY):
+    gripper = MockGripperBackend(object_width_mm=40.0, sleep_fn=instant, health=health)
+    return gripper, build_mcp(service_of(gripper, require_notice=True))
+
+
+MOTION_CALLS = [
+    ("gripper_open", {}),
+    ("gripper_close", {}),
+    ("gripper_move_to", {"position_mm": 40.0}),
+]
+
+
+@pytest.mark.parametrize(("tool", "arguments"), MOTION_CALLS)
+def test_a_motion_is_refused_and_nothing_is_sent_until_the_safety_notice_is_confirmed(tool, arguments):
+    gripper, mcp = gated()
+
+    motion = call(mcp, tool, gripper_name=GRIPPER_NAME, **arguments)
+
+    assert motion.outcome == "refused"
+    assert NOTICE_NOT_CONFIRMED in motion.detail
+    assert SAFETY_NOTICE in motion.detail
+    assert gripper.calls == []
+
+
+@pytest.mark.parametrize(("tool", "arguments"), MOTION_CALLS)
+def test_the_activation_confirms_the_notice_even_on_a_gripper_that_is_already_active(tool, arguments):
+    gripper, mcp = gated(HEALTHY)
+
+    call(mcp, "gripper_activate", gripper_name=GRIPPER_NAME)
+    motion = call(mcp, tool, gripper_name=GRIPPER_NAME, **arguments)
+
+    assert motion.outcome in ("reached", "stopped_on_object")
+    assert len(gripper.calls) == 1
+
+
+def test_the_recovery_confirms_the_notice_whatever_its_outcome():
+    _, mcp = gated(HEALTHY)
+
+    recovery = call(mcp, "gripper_recover", gripper_name=GRIPPER_NAME)
+    motion = call(mcp, "gripper_close", gripper_name=GRIPPER_NAME)
+
+    assert recovery.outcome == "refused"
+    assert motion.outcome in ("reached", "stopped_on_object")
+
+
+def test_the_reads_work_before_the_notice_is_confirmed():
+    _, mcp = gated()
+
+    assert call(mcp, "gripper_get_health", gripper_name=GRIPPER_NAME).active is True
+    assert call(mcp, "gripper_get_state", gripper_name=GRIPPER_NAME).opening_mm is not None
+
+
+def test_a_gripper_that_is_not_active_is_still_refused_after_the_notice_is_confirmed_until_it_is_activated():
+    gripper, mcp = gated(INACTIVE)
+    gripper.current_health = INACTIVE
+
+    call(mcp, "gripper_recover", gripper_name=GRIPPER_NAME)
+    refused = call(mcp, "gripper_close", gripper_name=GRIPPER_NAME)
+
+    assert refused.outcome == "refused"
+    assert NOTICE_NOT_CONFIRMED not in refused.detail
+
+
+def test_the_notice_gate_over_the_sdk_backend_on_the_simulated_gripper():
+    backend = SdkBackend("2f_85", sdk.profile_named("2f_85"), sdk.make_fake_gripper)
+    mcp = build_mcp(service_of(backend, require_notice=True))
+
+    before_the_notice = call(mcp, "gripper_close", gripper_name=GRIPPER_NAME)
+    activated = call(mcp, "gripper_activate", gripper_name=GRIPPER_NAME)
+    closed = call(mcp, "gripper_close", gripper_name=GRIPPER_NAME)
+
+    assert before_the_notice.outcome == "refused" and NOTICE_NOT_CONFIRMED in before_the_notice.detail
+    assert activated.outcome == "activated"
+    assert closed.outcome == "reached"
+
+
+@pytest.mark.parametrize(("value", "required"), [("1", False), ("0", True), ("", True)])
+def test_a_real_server_requires_the_notice_and_a_simulated_one_does_not(monkeypatch, value, required):
+    required_by = []
+    monkeypatch.setenv("ROBOTIQ_GRIPPER_SIMULATED", value)
+    monkeypatch.setattr(
+        server,
+        "GripperService",
+        lambda *args, **options: required_by.append(options["require_notice"]) or GripperService(*args, **options),
+    )
+    monkeypatch.setattr(FastMCP, "run", lambda self, **options: None)
+
+    main()
+
+    assert required_by == [required]
 
 
 def test_the_instructions_say_openings_assume_the_parallel_finger_mode():
@@ -826,6 +921,8 @@ def test_the_activation_description_says_what_the_sweep_does_and_when_it_is_refu
     description = words(tools["gripper_activate"].description)
     assert "full range" in description
     assert ACTIVATE_WHEN in description
+    assert NOTICE_ROLE in description
+    assert SAFETY_NOTICE in description
     assert SWEEP_WARNING in ACTIVATE_WHEN
     assert not any("unless" in sentence and SWEEP_WARNING in sentence for sentence in ACTIVATE_WHEN.split(". "))
     assert "gripper_recover" not in description
@@ -841,3 +938,4 @@ def test_a_simulated_server_describes_the_activation_as_a_call_for_when_a_motion
 
     assert ACTIVATE_WHEN_SIMULATED in description
     assert ACTIVATE_WHEN not in description
+    assert NOTICE_ROLE not in description

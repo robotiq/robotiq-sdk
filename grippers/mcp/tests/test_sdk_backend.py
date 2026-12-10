@@ -653,28 +653,28 @@ def test_a_latched_fault_leaves_the_recovery_to_the_user_instead_of_pointing_at_
 
 
 @pytest.mark.parametrize("surface", ["refused_motion", "health"])
-def test_a_gripper_that_is_not_active_makes_the_model_ask_the_user_instead_of_pointing_at_the_tool(
+def test_a_gripper_that_is_not_active_makes_the_model_warn_the_user_and_call_the_activation(
     backend, calls, monkeypatch, surface
 ):
     detail = detail_seen(surface, backend, calls, monkeypatch, health_of(active=False))
 
-    assert sdk_backend.ASK_FOR_THE_ACTIVATION in detail
-    assert "gripper_activate" not in detail
+    assert sdk_backend.CONFIRM_THE_ACTIVATION in detail
+    assert "gripper_activate" in detail
 
 
-def test_the_question_about_the_activation_warns_of_the_sweep_and_waits_for_a_yes():
-    assert SWEEP_WARNING in sdk_backend.ASK_FOR_THE_ACTIVATION
-    assert sdk_backend.WAIT_FOR_THE_YES in sdk_backend.ASK_FOR_THE_ACTIVATION
+def test_the_call_to_the_activation_warns_of_the_sweep_and_has_the_client_ask_the_user():
+    assert SWEEP_WARNING in sdk_backend.CONFIRM_THE_ACTIVATION
+    assert "the client asks the user to confirm it" in sdk_backend.CONFIRM_THE_ACTIVATION
 
 
-def test_a_refused_motion_has_the_model_ask_before_repeating_it_and_a_health_reading_does_not(
+def test_a_refused_motion_has_the_model_carry_on_with_it_once_active_and_a_health_reading_does_not(
     backend, calls, monkeypatch
 ):
     refused = detail_seen("refused_motion", backend, calls, monkeypatch, health_of(active=False))
     health = detail_seen("health", backend, calls, monkeypatch, health_of(active=False))
 
-    assert sdk_backend.ASK_BEFORE_THE_MOTION in refused
-    assert sdk_backend.ASK_BEFORE_THE_MOTION not in health
+    assert sdk_backend.CARRY_ON_WITH_THE_MOTION in refused
+    assert sdk_backend.CARRY_ON_WITH_THE_MOTION not in health
 
 
 @pytest.mark.parametrize("surface", SURFACES)
@@ -716,7 +716,7 @@ def test_a_simulated_gripper_that_is_not_active_tells_the_model_to_activate_it(c
     detail = detail_seen(surface, backend, calls, monkeypatch, health_of(active=False))
 
     assert advice in detail
-    assert sdk_backend.ASK_FOR_THE_ACTIVATION not in detail
+    assert sdk_backend.CONFIRM_THE_ACTIVATION not in detail
 
 
 def test_the_real_recovery_of_the_sdk_completes_on_the_simulated_gripper():
