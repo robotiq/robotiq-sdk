@@ -39,6 +39,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: clang-format check
         run: git ls-files ':(glob)common/**/*.[ch]pp' | xargs clang-format --dry-run --Werror
+      - name: Batch files are stored with CRLF
+        run: "! git ls-files --eol -- '*.bat' | grep -v '^i/crlf'"
 
   # The required check: add new jobs to needs, never to the rule.
   common-ci-gate:

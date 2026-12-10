@@ -7,8 +7,9 @@
 *.png binary
 *.pdf binary
 
-# Batch files are only reliable with CRLF, whatever the checkout platform.
-*.bat text eol=crlf
+# Batch files are only reliable with CRLF, whatever the checkout platform. They are stored with
+# CRLF and never converted, so a checkout and the archive GitHub builds hold the same bytes.
+*.bat -text whitespace=cr-at-eol
 # Shell scripts must stay LF even when checked out on Windows.
 *.sh text eol=lf
 
