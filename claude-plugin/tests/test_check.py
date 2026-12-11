@@ -10,7 +10,7 @@ import sys
 import tempfile
 import unittest
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -119,13 +119,15 @@ class MainTest(unittest.TestCase):
     PASS = [sys.executable, "-c", "pass"]
     FAIL = [sys.executable, "-c", "raise SystemExit(1)"]
 
-    def run_main(self, findings: list[check.Finding], commands: list[list[str]]) -> tuple[int, str]:
+    def run_main(
+        self, findings: list[check.Finding], commands: list[list[str]], argv: Sequence[str] = ()
+    ) -> tuple[int, str]:
         output = io.StringIO()
         with contextlib.ExitStack() as stack:
             stack.enter_context(mock.patch.object(check, "check_repository", return_value=findings))
             stack.enter_context(mock.patch.object(check, "claude_commands", return_value=commands))
             stack.enter_context(contextlib.redirect_stdout(output))
-            return check.main(), output.getvalue()
+            return check.main(argv), output.getvalue()
 
     def test_a_clean_repository_and_passing_validations_exit_zero(self) -> None:
         self.assertEqual(self.run_main([], [self.PASS, self.PASS])[0], 0)
@@ -143,6 +145,13 @@ class MainTest(unittest.TestCase):
         code, output = self.run_main([], [["no-such-command-anywhere"]])
         self.assertEqual(code, 1)
         self.assertIn("claude is not installed", output)
+
+    def test_skipping_the_validation_runs_no_claude_command(self) -> None:
+        self.assertEqual(self.run_main([], [["no-such-command-anywhere"]], ["--skip-validate"]), (0, ""))
+
+    def test_a_finding_still_fails_a_run_that_skips_the_validation(self) -> None:
+        code, output = self.run_main([check.Finding("launcher", "bad")], [self.PASS], ["--skip-validate"])
+        self.assertEqual((code, output), (1, "launcher: bad\n"))
 
     def test_the_checks_run_on_the_repository_root(self) -> None:
         with (

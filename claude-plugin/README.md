@@ -35,6 +35,8 @@ uv pip install --python .venv/bin/python --group dev
 PYTHON=.venv/bin/python scripts/check.sh
 ```
 
+The `plugin` workflow runs the same checks on every pull request, except `claude plugin validate`, which needs the `claude` command: run `scripts/check.sh` before you tag a release. `scripts/check.sh --skip-validate` is the workflow's command.
+
 ## License
 
 BSD 3-Clause, see [robotiq-connector/LICENSE](robotiq-connector/LICENSE).

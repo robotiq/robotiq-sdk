@@ -1,0 +1,48 @@
+name: plugin
+
+# No path filters: plugin-ci-gate is meant to be a required check, and a
+# workflow skipped by a path filter would leave it pending.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  plugin-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      # claude plugin validate needs the claude command and stays a step of
+      # the release: see claude-plugin/README.md.
+      - name: Check the plugin without claude plugin validate
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --upgrade pip
+          "$RUNNER_TEMP/venv/bin/pip" install --group claude-plugin/pyproject.toml:dev
+          PYTHON="$RUNNER_TEMP/venv/bin/python" claude-plugin/scripts/check.sh --skip-validate
+
+  # The one status check to require for the plugin, once a maintainer adds it
+  # to the branch rules. Depends on every job above: add new jobs here, never
+  # to the rule. `if: always()` makes it run when a dependency failed;
+  # anything but success fails the gate.
+  plugin-ci-gate:
+    if: always()
+    needs: [plugin-checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/actions
+      - uses: ./.github/actions/ci-gate
+        with:
+          needs: ${{ toJSON(needs) }}

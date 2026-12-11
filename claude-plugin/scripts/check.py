@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import argparse
 import ast
 import json
 import re
 import struct
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -333,13 +334,20 @@ def claude_commands(root: Path) -> list[list[str]]:
     ]
 
 
-def main() -> int:
+def main(argv: Sequence[str] = ()) -> int:
+    parser = argparse.ArgumentParser(description="Check the plugin against the rules of Anthropic's plugin directory.")
+    parser.add_argument(
+        "--skip-validate",
+        action="store_true",
+        help="do not run `claude plugin validate`, which needs the claude command",
+    )
+    options = parser.parse_args(argv)
     root = Path(__file__).resolve().parents[2]
     failed = False
     for finding in check_repository(root):
         print(f"{finding.rule}: {finding.message}")
         failed = True
-    for command in claude_commands(root):
+    for command in [] if options.skip_validate else claude_commands(root):
         try:
             failed = subprocess.run(command, check=False).returncode != 0 or failed
         except FileNotFoundError:
@@ -349,4 +357,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
