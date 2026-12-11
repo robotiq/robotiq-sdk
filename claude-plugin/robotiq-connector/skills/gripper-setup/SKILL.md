@@ -5,8 +5,6 @@ description: Use when the user asks to operate a connected Robotiq gripper (open
 
 # Set up the Robotiq gripper tools
 
-This plugin is supported in Claude Code only, running on the computer the gripper is plugged into: in a terminal, in an IDE or in the Code tab of the Claude desktop app. It is not supported in Claude chat (in a browser, in the desktop app or in a mobile app), in Cowork, or in Claude Code on the web or any other cloud session. Chat does not run a plugin's local program, and a cloud session runs on Anthropic's servers, which cannot reach a USB port.
-
 The gripper tools come from a small local program that this plugin starts with `uvx`, a command of the free tool uv. When uv is missing, the program cannot start and the gripper tools do not exist.
 
 Where you run decides what you can do. Work this out first, before you run anything:

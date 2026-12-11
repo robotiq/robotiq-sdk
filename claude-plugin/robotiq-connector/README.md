@@ -9,7 +9,7 @@ You talk to the gripper in plain words, such as "open it", "close it slowly on t
 ## What you need
 
 - A Robotiq 2F-85 or 2F-140 gripper, with its USB-RS485 adapter and its 24 V power supply. The gripper plugs into the adapter, and the adapter into a USB port of your computer. The program also accepts the names of the Hand-E gripper (`hand_e`, `hand_e_100` and `hand_e_c10`), but they have not been tested and this plugin does not cover them.
-- Claude Code 2.1.246 or later, running on that same computer. An older version does not ask you before the gripper's activation (see Safety). Claude chat, Cowork and cloud sessions are not supported.
+- Claude Code 2.1.246 or later, running on that same computer. An older version does not ask you before the gripper's activation (see Safety).
 - `uv`, a free tool that starts the plugin's program. You install it once, in step 1 below.
 
 **Tested systems.** A real gripper was driven through Claude Code on Linux, macOS and Windows. Before that, the plugin was installed and started with Claude Code 2.1.333 and a simulated gripper.
@@ -131,7 +131,7 @@ Robotiq collects and stores nothing through this plugin: no account, no usage da
 
 | What you see | What to do |
 |---|---|
-| Claude says the gripper plugin is supported in Claude Code only | You are in Claude chat, in Cowork or in a cloud session, which the plugin does not support. Open Claude Code on the computer the gripper is plugged into, and ask again. |
+| Claude says the gripper plugin is supported in Claude Code only | You are not in Claude Code on the computer the gripper is plugged into (see the top of this page). Open Claude Code there, and ask again. |
 | The gripper tools do not appear, or `/mcp` lists `plugin:robotiq-connector:gripper` as failed | The first start can take a minute. Wait, then select it in `/mcp` and choose Reconnect (in the Code tab of the desktop app you can ask Claude to reconnect it). If it fails again, see "You need the real error" below. |
 | Claude says `uv` is missing | Install it (step 1, or say yes when Claude offers), then close Claude Code and open it again from a new terminal window (in the Code tab of the desktop app, ask Claude to reconnect the gripper program first; quit the app completely only if that fails). |
 | The gripper model is not set | Tell Claude which gripper you have, 2F-85 or 2F-140 (check the gripper's label or manual). |
