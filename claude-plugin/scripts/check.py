@@ -11,6 +11,7 @@ import re
 import struct
 import subprocess
 import sys
+import tomllib
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,13 +23,39 @@ SKILL_PATH = Path("skills/gripper-setup/SKILL.md")
 VERSION_PATH = Path("VERSION")
 BACKEND_PATH = Path("grippers/mcp/robotiq_mcp/backend.py")
 SERVER = "gripper"
-LAUNCHER = "uvx"
+LAUNCHER = "uv"
+PLUGIN_ROOT = "${CLAUDE_PLUGIN_ROOT}"
+PROJECT_FILE = "pyproject.toml"
+LOCK_FILE = "uv.lock"
+SCRIPT_FILE = "server.py"
+LAUNCHER_ARGS = [
+    "run",
+    "--directory",
+    PLUGIN_ROOT,
+    "--project",
+    PLUGIN_ROOT,
+    "--frozen",
+    "--isolated",
+    "--no-dev",
+    "--no-build",
+    "--no-config",
+    "--no-python-downloads",
+    f"{PLUGIN_ROOT}/{SCRIPT_FILE}",
+]
 PIN = re.compile(r"robotiq-mcp==[0-9]+\.[0-9]+\.[0-9]+")
+PROJECT_KEYS = {"name", "version", "requires-python", "dependencies"}
+REQUIRES_PYTHON = ">=3.12"
+REGISTRY = "https://pypi.org/simple"
+WHEEL_HOST = "https://files.pythonhosted.org/"
+SCRIPT_BLOCK = re.compile(r"^# /// script\s*$", re.MULTILINE)
 PIN_IN_TEXT = re.compile(r"(?<![\w-])robotiq-mcp==[0-9][\w.+-]*")
 OPTION_KEY = "userConfig"
 PLUGIN_FILES = {
     ".claude-plugin/plugin.json",
     ".mcp.json",
+    PROJECT_FILE,
+    LOCK_FILE,
+    SCRIPT_FILE,
     "README.md",
     "LICENSE",
     "assets/robotiq-logo.png",
@@ -84,19 +111,90 @@ def check_launcher(servers: Any) -> list[Finding]:
     if list(entries) != [SERVER]:
         return [Finding("launcher", f"the only server must be named {SERVER}")]
     server = entries[SERVER]
-    args = server.get("args")
-    pinned = isinstance(args, list) and len(args) == 1 and isinstance(args[0], str) and bool(PIN.fullmatch(args[0]))
-    if set(server) - {"command", "args"} or server.get("command") != LAUNCHER or not pinned:
-        return [Finding("launcher", f"the server must run `{LAUNCHER} robotiq-mcp==X.Y.Z` with nothing else")]
+    if set(server.keys()) != {"command", "args"} or server["command"] != LAUNCHER or server["args"] != LAUNCHER_ARGS:
+        return [Finding("launcher", f"the server must run `{LAUNCHER} {' '.join(LAUNCHER_ARGS)}` with nothing else")]
     return []
 
 
-def check_pin_stated(servers: Any, text: str | None, rule: str, name: str) -> list[Finding]:
-    if text is None or check_launcher(servers):
+def locked_pin(project: Any) -> str | None:
+    dependencies = project.get("project", {}).get("dependencies")
+    if (
+        isinstance(dependencies, list)
+        and len(dependencies) == 1
+        and isinstance(dependencies[0], str)
+        and PIN.fullmatch(dependencies[0])
+    ):
+        return dependencies[0]
+    return None
+
+
+def check_project(project: Any, pin: str | None) -> list[Finding]:
+    findings = []
+    if set(project) != {"project"}:
+        findings.append(
+            Finding(
+                "project",
+                f"{PROJECT_FILE} must hold only the [project] table",
+            )
+        )
+    table = project.get("project", {})
+    if set(table) != PROJECT_KEYS:
+        findings.append(
+            Finding(
+                "project",
+                f"[project] must hold only {', '.join(sorted(PROJECT_KEYS))}",
+            )
+        )
+    if table.get("requires-python") != REQUIRES_PYTHON:
+        findings.append(
+            Finding("project", f"requires-python must be {REQUIRES_PYTHON}, the Python the program's wheels need")
+        )
+    if pin is None:
+        findings.append(Finding("project", f"{PROJECT_FILE} must depend on robotiq-mcp==X.Y.Z and on nothing else"))
+    return findings
+
+
+def check_lock(lock: Any, pin: str | None) -> list[Finding]:
+    packages = lock.get("package", [])
+    own = [package for package in packages if package.get("source") == {"virtual": "."}]
+    findings = []
+    if lock.get("requires-python") != REQUIRES_PYTHON:
+        findings.append(Finding("lock", f"{LOCK_FILE} must be locked for requires-python {REQUIRES_PYTHON}"))
+    if len(own) != 1:
+        findings.append(Finding("lock", f"{LOCK_FILE} must hold the project itself once"))
+    for package in (package for package in packages if package not in own):
+        name = package.get("name")
+        wheels = package.get("wheels")
+        if package.get("source") != {"registry": REGISTRY}:
+            findings.append(Finding("lock", f"{name} in {LOCK_FILE} does not come from PyPI"))
+        elif not wheels or not all(
+            str(wheel.get("url", "")).startswith(WHEEL_HOST) and str(wheel.get("hash", "")).startswith("sha256:")
+            for wheel in wheels
+        ):
+            findings.append(Finding("lock", f"{name} in {LOCK_FILE} must have only wheels from PyPI, each with a hash"))
+    if pin is not None:
+        version = pin.removeprefix("robotiq-mcp==")
+        if {package["version"] for package in packages if package.get("name") == "robotiq-mcp"} != {version}:
+            findings.append(
+                Finding("lock", f"{LOCK_FILE} must lock robotiq-mcp at {version}, the pin of {PROJECT_FILE}")
+            )
+        required = [{"name": "robotiq-mcp", "specifier": f"=={version}"}]
+        if any(package.get("metadata", {}).get("requires-dist") != required for package in own):
+            findings.append(Finding("lock", f"{LOCK_FILE} was locked for another requirement than {pin}: run uv lock"))
+    return findings
+
+
+def check_script(text: str | None) -> list[Finding]:
+    if text is not None and SCRIPT_BLOCK.search(text):
+        return [Finding("script", f"{SCRIPT_FILE} must not hold a `# /// script` block")]
+    return []
+
+
+def check_pin_stated(pin: str | None, text: str | None, rule: str, name: str) -> list[Finding]:
+    if text is None or pin is None:
         return []
-    (pin,) = servers["mcpServers"][SERVER]["args"]
     if {found.rstrip(".") for found in PIN_IN_TEXT.findall(text)} != {pin}:
-        return [Finding(rule, f"{name} must name {pin}, the launcher's pin, and no other version")]
+        return [Finding(rule, f"{name} must name {pin}, the pin of {PROJECT_FILE}, and no other version")]
     return []
 
 
@@ -116,11 +214,10 @@ def safety_notice(root: Path) -> str | None:
     return None
 
 
-def check_notice_quoted(servers: Any, readme: str | None, root: Path) -> list[Finding]:
+def check_notice_quoted(pin: str | None, readme: str | None, root: Path) -> list[Finding]:
     version = read_text(root / VERSION_PATH)
-    if readme is None or version is None or check_launcher(servers):
+    if readme is None or version is None or pin is None:
         return []
-    (pin,) = servers["mcpServers"][SERVER]["args"]
     if pin != f"robotiq-mcp=={version.strip()}":
         return []
     notice = safety_notice(root)
@@ -162,7 +259,7 @@ def listing_fields(marketplace: Any, manifest: Any, skill: str) -> Iterator[tupl
 
 def check_listing_text(marketplace: Any, manifest: Any, skill: str) -> list[Finding]:
     findings = [
-        Finding("listing-text", f"{field} contains '{match.group(0)}', a word the directory reserves or distrusts")
+        Finding("listing-text", f"{field} contains '{match.group(0)}', a word a listing must avoid")
         for field, text in listing_fields(marketplace, manifest, skill)
         if (match := AVOIDED_WORDS.search(text))
     ]
@@ -279,8 +376,7 @@ def check_attributes(root: Path, tracked: list[str]) -> list[Finding]:
             findings.append(
                 Finding(
                     "files",
-                    f"{name} sets export-ignore, export-subst, filter, ident or working-tree-encoding: "
-                    "the directory refuses these attributes",
+                    f"{name} must not set export-ignore, export-subst, filter, ident or working-tree-encoding",
                 )
             )
     return findings
@@ -305,6 +401,9 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
         marketplace = load(root / ".claude-plugin" / "marketplace.json")
         manifest = load(plugin / ".claude-plugin" / "plugin.json")
         servers = load(plugin / ".mcp.json")
+        project = tomllib.loads((plugin / PROJECT_FILE).read_text(encoding="utf-8"))
+        lock = tomllib.loads((plugin / LOCK_FILE).read_text(encoding="utf-8"))
+        pin = locked_pin(project)
         files = tracked_files(root) if tracked is None else tracked
         skill = (plugin / SKILL_PATH).read_text(encoding="utf-8") if (plugin / SKILL_PATH).is_file() else ""
     except subprocess.CalledProcessError as error:
@@ -315,9 +414,12 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
     try:
         return [
             *check_launcher(servers),
-            *check_pin_stated(servers, readme, "readme", "the README"),
-            *check_pin_stated(servers, skill, "skill", "the setup skill"),
-            *check_notice_quoted(servers, readme, root),
+            *check_project(project, pin),
+            *check_lock(lock, pin),
+            *check_script(read_text(plugin / SCRIPT_FILE)),
+            *check_pin_stated(pin, readme, "readme", "the README"),
+            *check_pin_stated(pin, skill, "skill", "the setup skill"),
+            *check_notice_quoted(pin, readme, root),
             *check_options(manifest),
             *check_manifest_keys(manifest),
             *check_listing_text(marketplace, manifest, skill),
@@ -339,7 +441,7 @@ def claude_commands(root: Path) -> list[list[str]]:
 
 
 def main(argv: Sequence[str] = ()) -> int:
-    parser = argparse.ArgumentParser(description="Check the plugin against the rules of Anthropic's plugin directory.")
+    parser = argparse.ArgumentParser(description="Check the plugin's files, manifest and listing text.")
     parser.add_argument(
         "--skip-validate",
         action="store_true",
@@ -355,7 +457,7 @@ def main(argv: Sequence[str] = ()) -> int:
         try:
             failed = subprocess.run(command, check=False).returncode != 0 or failed
         except FileNotFoundError:
-            print("claude is not installed: it is needed to run the directory validation")
+            print("claude is not installed: it is needed to run claude plugin validate")
             return 1
     return 1 if failed else 0
 

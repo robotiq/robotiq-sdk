@@ -15,7 +15,7 @@ Nothing. The plugin and its program have no account, no analytics and no telemet
 ## What leaves your computer
 
 - **The result of each tool call goes to Claude**, because that is how Claude reads the gripper: its opening, its status, how a move ended and, when no USB port can be chosen, the names of the USB serial ports your computer lists. Anthropic handles it under [its privacy policy](https://www.anthropic.com/legal/privacy).
-- **Downloads.** The plugin's files, the program and the libraries it needs, and sometimes a Python build and the `uv` tool, are downloaded from github.com, pypi.org, files.pythonhosted.org, releases.astral.sh, astral.sh and release-assets.githubusercontent.com. Those hosts see the download requests like any download. Robotiq does not run them. The plugin's README lists what is fetched, from where and when.
+- **Downloads.** The plugin's files, the program and the libraries it needs, and sometimes a Python build and the `uv` tool, are downloaded from github.com, files.pythonhosted.org, releases.astral.sh, astral.sh and release-assets.githubusercontent.com. Those hosts see the download requests like any download. Robotiq does not run them. The plugin's README lists what is fetched, from where and when.
 
 ## What the program sees
 
