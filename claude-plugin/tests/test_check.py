@@ -58,6 +58,8 @@ SERVERS = {
 SKILL_BODY = "Check that uv is installed. To see the real error, run uvx robotiq-mcp==3.2.0 in a terminal.\n"
 SKILL = f"---\nname: gripper-setup\ndescription: Set up the Robotiq gripper tools.\n---\n\n{SKILL_BODY}"
 README = f"Let Claude drive a gripper. It runs uvx robotiq-mcp==3.2.0 and nothing else. {HOSTS_TEXT}"
+NOTICE = "This is a gripper. Keep clear of the fingers."
+BACKEND = 'SAFETY_NOTICE = (\n    "This is a gripper. "\n    "Keep clear of the fingers."\n)\n'
 
 
 def png(width: int, height: int) -> bytes:
@@ -494,6 +496,44 @@ class CheckTest(unittest.TestCase):
                 self.build()
                 self.add("README.md", text.encode())()
                 self.assertEqual(self.rules(), set())
+
+    def quote_notice(
+        self, readme: str = f"{README}> {NOTICE}\n", backend: str | None = BACKEND, version: str = "3.2.0\n"
+    ) -> Callable[[], None]:
+        def apply() -> None:
+            (self.root / "VERSION").write_text(version)
+            if backend is not None:
+                self.add("grippers/mcp/robotiq_mcp/backend.py", backend.encode(), under="root")()
+            self.add("README.md", readme.encode())()
+
+        return apply
+
+    def test_the_readme_quotes_the_notice_of_the_server_the_pin_names(self) -> None:
+        self.expect(
+            "notice",
+            {
+                "README without the notice": self.quote_notice(readme=README),
+                "README with another notice": self.quote_notice(readme=f"{README}> Be careful.\n"),
+                "README with a changed word": self.quote_notice(
+                    readme=f"{README}> {NOTICE.replace('fingers', 'hands')}\n"
+                ),
+                "server without a backend file": self.quote_notice(backend=None),
+                "backend without the notice": self.quote_notice(backend="OTHER = 'x'\n"),
+                "backend that does not parse": self.quote_notice(backend="SAFETY_NOTICE = (\n"),
+                "notice that is not a string": self.quote_notice(backend="SAFETY_NOTICE = 3\n"),
+                "notice built at run time": self.quote_notice(backend='SAFETY_NOTICE = "a" + str(1)\n'),
+            },
+        )
+
+    def test_the_notice_may_be_spaced_differently_in_the_readme(self) -> None:
+        self.build()
+        self.quote_notice(readme=f"{README}> This is  a gripper.\nKeep clear of the fingers.\n")()
+        self.assertEqual(self.rules(), set())
+
+    def test_the_notice_is_compared_only_when_the_pin_is_the_version_of_the_repository(self) -> None:
+        self.build()
+        self.quote_notice(readme=README, version="3.3.0\n")()
+        self.assertEqual(self.rules(), set())
 
     def test_the_manifest_declares_the_hosts_it_reaches(self) -> None:
         self.expect(

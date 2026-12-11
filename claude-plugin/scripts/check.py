@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import json
 import re
 import struct
@@ -13,6 +14,8 @@ from typing import Any
 PLUGIN_PATH = Path("claude-plugin/robotiq-connector")
 PRIVACY_PATH = PLUGIN_PATH.parent / "PRIVACY.md"
 SKILL_PATH = Path("skills/gripper-setup/SKILL.md")
+VERSION_PATH = Path("VERSION")
+BACKEND_PATH = Path("grippers/mcp/robotiq_mcp/backend.py")
 SERVER = "gripper"
 LAUNCHER = "uvx"
 PIN = re.compile(r"robotiq-mcp==[0-9]+\.[0-9]+\.[0-9]+")
@@ -89,6 +92,37 @@ def check_pin_stated(servers: Any, text: str | None, rule: str, name: str) -> li
     (pin,) = servers["mcpServers"][SERVER]["args"]
     if {found.rstrip(".") for found in PIN_IN_TEXT.findall(text)} != {pin}:
         return [Finding(rule, f"{name} must name {pin}, the launcher's pin, and no other version")]
+    return []
+
+
+def safety_notice(root: Path) -> str | None:
+    source = read_text(root / BACKEND_PATH)
+    if source is None:
+        return None
+    try:
+        for node in ast.parse(source).body:
+            if isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == "SAFETY_NOTICE" for target in node.targets
+            ):
+                notice = ast.literal_eval(node.value)
+                return notice if isinstance(notice, str) else None
+    except (SyntaxError, ValueError):
+        return None
+    return None
+
+
+def check_notice_quoted(servers: Any, readme: str | None, root: Path) -> list[Finding]:
+    version = read_text(root / VERSION_PATH)
+    if readme is None or version is None or check_launcher(servers):
+        return []
+    (pin,) = servers["mcpServers"][SERVER]["args"]
+    if pin != f"robotiq-mcp=={version.strip()}":
+        return []
+    notice = safety_notice(root)
+    if notice is None:
+        return [Finding("notice", f"the safety notice of {pin} could not be read from {BACKEND_PATH}")]
+    if " ".join(notice.split()) not in " ".join(readme.split()):
+        return [Finding("notice", f"the README must quote the safety notice of {pin} as {BACKEND_PATH} holds it")]
     return []
 
 
@@ -278,6 +312,7 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
             *check_launcher(servers),
             *check_pin_stated(servers, readme, "readme", "the README"),
             *check_pin_stated(servers, skill, "skill", "the setup skill"),
+            *check_notice_quoted(servers, readme, root),
             *check_options(manifest),
             *check_manifest_keys(manifest),
             *check_listing_text(marketplace, manifest, skill),
