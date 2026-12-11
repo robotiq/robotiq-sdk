@@ -259,7 +259,7 @@ def listing_fields(marketplace: Any, manifest: Any, skill: str) -> Iterator[tupl
 
 def check_listing_text(marketplace: Any, manifest: Any, skill: str) -> list[Finding]:
     findings = [
-        Finding("listing-text", f"{field} contains '{match.group(0)}', a word the directory reserves or distrusts")
+        Finding("listing-text", f"{field} contains '{match.group(0)}', a word a listing must avoid")
         for field, text in listing_fields(marketplace, manifest, skill)
         if (match := AVOIDED_WORDS.search(text))
     ]
@@ -376,8 +376,7 @@ def check_attributes(root: Path, tracked: list[str]) -> list[Finding]:
             findings.append(
                 Finding(
                     "files",
-                    f"{name} sets export-ignore, export-subst, filter, ident or working-tree-encoding: "
-                    "the directory refuses these attributes",
+                    f"{name} must not set export-ignore, export-subst, filter, ident or working-tree-encoding",
                 )
             )
     return findings
@@ -442,7 +441,7 @@ def claude_commands(root: Path) -> list[list[str]]:
 
 
 def main(argv: Sequence[str] = ()) -> int:
-    parser = argparse.ArgumentParser(description="Check the plugin against the rules of Anthropic's plugin directory.")
+    parser = argparse.ArgumentParser(description="Check the plugin's files, manifest and listing text.")
     parser.add_argument(
         "--skip-validate",
         action="store_true",
@@ -458,7 +457,7 @@ def main(argv: Sequence[str] = ()) -> int:
         try:
             failed = subprocess.run(command, check=False).returncode != 0 or failed
         except FileNotFoundError:
-            print("claude is not installed: it is needed to run the directory validation")
+            print("claude is not installed: it is needed to run claude plugin validate")
             return 1
     return 1 if failed else 0
 

@@ -27,7 +27,7 @@ The release pull request of the SDK changes only `VERSION`, so it never moves th
 
 ## Check a change
 
-`scripts/check.sh` runs ruff, mypy in strict mode, the tests, the repository checks that mirror Anthropic's directory rules, and `claude plugin validate` on the plugin and on the marketplace. It needs the `claude` command and `uv`, and ruff and mypy in the Python it runs. From this folder:
+`scripts/check.sh` runs ruff, mypy in strict mode, the tests, the repository checks of the plugin's files, manifest and listing text, and `claude plugin validate` on the plugin and on the marketplace. It needs the `claude` command and `uv`, and ruff and mypy in the Python it runs. From this folder:
 
 ```
 uv venv --python 3.12 .venv
