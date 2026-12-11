@@ -73,7 +73,6 @@ SERVERS = {
         }
     }
 }
-LOCK = "version = 1\n"
 SCRIPT = "from robotiq_mcp.server import main\n\nmain()\n"
 SKILL_BODY = "Check that uv is installed. To see the real error, run uvx robotiq-mcp==3.2.0 in a terminal.\n"
 SKILL = f"---\nname: gripper-setup\ndescription: Set up the Robotiq gripper tools.\n---\n\n{SKILL_BODY}"
@@ -86,6 +85,26 @@ def project(version: str = "3.2.0") -> str:
     return (
         f'[project]\nname = "robotiq-connector"\nversion = "0.0.0"\nrequires-python = ">=3.12"\n'
         f'dependencies = ["robotiq-mcp=={version}"]\n'
+    )
+
+
+PYPI = 'source = { registry = "https://pypi.org/simple" }'
+WHEEL = '{ url = "https://files.pythonhosted.org/packages/aa/bb/x.whl", hash = "sha256:' + "0" * 64 + '" }'
+
+
+def package(name: str, version: str = "1.0.0", source: str = PYPI, wheels: str | None = None) -> str:
+    listed = f"wheels = [\n    {WHEEL if wheels is None else wheels},\n]\n" if wheels != "" else ""
+    return f'\n[[package]]\nname = "{name}"\nversion = "{version}"\n{source}\n{listed}'
+
+
+def lock(version: str = "3.2.0", extra: str = "") -> str:
+    return (
+        'version = 1\nrequires-python = ">=3.12"\n\n'
+        '[[package]]\nname = "robotiq-connector"\nversion = "0.0.0"\nsource = { virtual = "." }\n'
+        'dependencies = [\n    { name = "robotiq-mcp" },\n]\n\n'
+        f'[package.metadata]\nrequires-dist = [{{ name = "robotiq-mcp", specifier = "=={version}" }}]\n'
+        + package("robotiq-mcp", version)
+        + extra
     )
 
 
@@ -115,7 +134,7 @@ def write_tree(root: Path) -> None:
     write_json(plugin / ".claude-plugin" / "plugin.json", MANIFEST)
     write_json(plugin / ".mcp.json", SERVERS)
     (plugin / "pyproject.toml").write_text(project())
-    (plugin / "uv.lock").write_text(LOCK)
+    (plugin / "uv.lock").write_text(lock())
     (plugin / "server.py").write_text(SCRIPT)
     (plugin / "assets").mkdir()
     (plugin / "assets" / "robotiq-logo.png").write_bytes(png(512, 512))
@@ -201,6 +220,7 @@ class CheckTest(unittest.TestCase):
         self.manifest = self.plugin / ".claude-plugin" / "plugin.json"
         self.servers = self.plugin / ".mcp.json"
         self.project = self.plugin / "pyproject.toml"
+        self.lock = self.plugin / "uv.lock"
         self.marketplace = self.root / ".claude-plugin" / "marketplace.json"
         write_tree(self.root)
 
@@ -233,6 +253,19 @@ class CheckTest(unittest.TestCase):
     def set_pin(self, version: str) -> Callable[[], None]:
         def apply() -> None:
             self.project.write_text(project(version))
+            self.lock.write_text(lock(version))
+
+        return apply
+
+    def set_lock(self, text: str) -> Callable[[], None]:
+        def apply() -> None:
+            self.lock.write_text(text)
+
+        return apply
+
+    def set_project(self, text: str) -> Callable[[], None]:
+        def apply() -> None:
+            self.project.write_text(text)
 
         return apply
 
@@ -324,6 +357,79 @@ class CheckTest(unittest.TestCase):
                 "other package": dependencies("other==1.0.0"),
                 "second dependency": dependencies("robotiq-mcp==3.2.0", "other==1.0.0"),
                 "no dependency": dependencies(),
+                "dependency from a URL": dependencies("robotiq-mcp @ https://example.org/robotiq_mcp.whl"),
+                "build system": self.set_project(
+                    project() + '\n[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n'
+                ),
+                "tool table": self.set_project(project() + "\n[tool.uv]\nmanaged = true\n"),
+                "dependency group": self.set_project(project() + '\n[dependency-groups]\ndev = ["other"]\n'),
+                "dynamic field": self.set_project(project().replace('version = "0.0.0"', 'dynamic = ["version"]')),
+                "extra field": self.set_project(project() + 'description = "x"\n'),
+                "older Python": self.set_project(project().replace(">=3.12", ">=3.11")),
+                "pinned Python": self.set_project(project().replace(">=3.12", "==3.12.*")),
+            },
+        )
+
+    def test_the_lock_fixes_the_pin_and_every_package_to_wheels_from_pypi(self) -> None:
+        def without_robotiq_mcp() -> str:
+            return lock().split('[[package]]\nname = "robotiq-mcp"')[0]
+
+        other = "https://example.org/x.whl"
+        self.expect(
+            "lock",
+            {
+                "another version": self.set_lock(lock("3.3.0")),
+                "locked for another requirement": self.set_lock(
+                    lock().replace('specifier = "==3.2.0"', 'specifier = "==3.1.0"')
+                ),
+                "package of another version": self.set_lock(
+                    lock().replace('name = "robotiq-mcp"\nversion = "3.2.0"', 'name = "robotiq-mcp"\nversion = "3.1.0"')
+                ),
+                "no robotiq-mcp": self.set_lock(without_robotiq_mcp()),
+                "another Python": self.set_lock(
+                    lock().replace('requires-python = ">=3.12"', 'requires-python = ">=3.11"')
+                ),
+                "no project": self.set_lock(lock().replace('source = { virtual = "." }', PYPI)),
+                "package without wheels": self.set_lock(lock(extra=package("other", wheels=""))),
+                "package with an empty list of wheels": self.set_lock(
+                    lock(extra=package("other").replace(WHEEL, "").replace("wheels = [\n    ,\n]", "wheels = []"))
+                ),
+                "package from git": self.set_lock(
+                    lock(extra=package("other", source='source = { git = "https://example.org/o.git" }'))
+                ),
+                "package from a path": self.set_lock(
+                    lock(extra=package("other", source='source = { directory = "../o" }'))
+                ),
+                "package from a URL": self.set_lock(
+                    lock(extra=package("other", source=f'source = {{ url = "{other}" }}'))
+                ),
+                "package from another registry": self.set_lock(
+                    lock(extra=package("other", source='source = { registry = "https://example.org/simple" }'))
+                ),
+                "wheel without a hash": self.set_lock(
+                    lock(extra=package("other", wheels='{ url = "https://files.pythonhosted.org/packages/o.whl" }'))
+                ),
+                "wheel from another host": self.set_lock(
+                    lock(extra=package("other", wheels='{ url = "https://example.org/o.whl", hash = "sha256:0" }'))
+                ),
+            },
+        )
+
+    def test_a_lock_with_other_packages_from_pypi_is_accepted(self) -> None:
+        self.build()
+        self.set_lock(lock(extra=package("anyio") + package("pydantic")))()
+        self.assertEqual(self.rules(), set())
+
+    def test_a_project_that_moves_on_without_the_lock_is_refused(self) -> None:
+        self.build()
+        self.set_project(project("3.3.0"))()
+        self.assertEqual(self.rules(), {"lock", "readme", "skill"})
+
+    def test_the_script_holds_no_inline_dependencies(self) -> None:
+        self.expect(
+            "script",
+            {
+                "script block": self.add("server.py", b"# /// script\n# dependencies = []\n# ///\n" + SCRIPT.encode()),
             },
         )
 
@@ -445,9 +551,8 @@ class CheckTest(unittest.TestCase):
                 "setup.py": self.add("setup.py"),
                 "Dockerfile": self.add("Dockerfile"),
                 "virtual environment": self.add(".venv/pyvenv.cfg"),
-                "missing lock file": lambda: (self.plugin / "uv.lock").unlink(),
                 "missing script": lambda: (self.plugin / "server.py").unlink(),
-                "large lock file": self.add("uv.lock", b"a" * 262_144),
+                "large lock file": self.add("uv.lock", lock().encode() + b"#" * 262_144),
                 ".npmrc": self.add(".npmrc"),
                 "bunfig.toml": self.add("bunfig.toml"),
                 "bin directory": self.add("bin/tool"),
@@ -683,6 +788,18 @@ class CheckTest(unittest.TestCase):
         self.build()
         self.servers.unlink()
         self.assertEqual(self.rules(), {"structure"})
+
+    def test_a_missing_or_unreadable_project_or_lock_is_reported_as_a_structure_problem(self) -> None:
+        self.expect(
+            "structure",
+            {
+                "no project file": lambda: self.project.unlink(),
+                "no lock file": lambda: self.lock.unlink(),
+                "project that is not TOML": self.set_project("[project\n"),
+                "lock that is not TOML": self.set_lock("[[package\n"),
+                "lock that is not text": self.add("uv.lock", b"\xff\xfe\x00\x01"),
+            },
+        )
 
     def test_invalid_json_is_reported_as_a_structure_problem(self) -> None:
         self.build()

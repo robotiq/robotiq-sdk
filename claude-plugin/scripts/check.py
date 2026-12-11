@@ -43,6 +43,11 @@ LAUNCHER_ARGS = [
     f"{PLUGIN_ROOT}/{SCRIPT_FILE}",
 ]
 PIN = re.compile(r"robotiq-mcp==[0-9]+\.[0-9]+\.[0-9]+")
+PROJECT_KEYS = {"name", "version", "requires-python", "dependencies"}
+REQUIRES_PYTHON = ">=3.12"
+REGISTRY = "https://pypi.org/simple"
+WHEEL_HOST = "https://files.pythonhosted.org/"
+SCRIPT_BLOCK = re.compile(r"^# /// script\s*$", re.MULTILINE)
 PIN_IN_TEXT = re.compile(r"(?<![\w-])robotiq-mcp==[0-9][\w.+-]*")
 OPTION_KEY = "userConfig"
 PLUGIN_FILES = {
@@ -123,9 +128,65 @@ def locked_pin(project: Any) -> str | None:
     return None
 
 
-def check_pin(pin: str | None) -> list[Finding]:
+def check_project(project: Any, pin: str | None) -> list[Finding]:
+    findings = []
+    if set(project) != {"project"}:
+        findings.append(
+            Finding(
+                "project",
+                f"{PROJECT_FILE} must hold only the [project] table",
+            )
+        )
+    table = project.get("project", {})
+    if set(table) != PROJECT_KEYS:
+        findings.append(
+            Finding(
+                "project",
+                f"[project] must hold only {', '.join(sorted(PROJECT_KEYS))}",
+            )
+        )
+    if table.get("requires-python") != REQUIRES_PYTHON:
+        findings.append(
+            Finding("project", f"requires-python must be {REQUIRES_PYTHON}, the Python the program's wheels need")
+        )
     if pin is None:
-        return [Finding("project", f"{PROJECT_FILE} must depend on robotiq-mcp==X.Y.Z and on nothing else")]
+        findings.append(Finding("project", f"{PROJECT_FILE} must depend on robotiq-mcp==X.Y.Z and on nothing else"))
+    return findings
+
+
+def check_lock(lock: Any, pin: str | None) -> list[Finding]:
+    packages = lock.get("package", [])
+    own = [package for package in packages if package.get("source") == {"virtual": "."}]
+    findings = []
+    if lock.get("requires-python") != REQUIRES_PYTHON:
+        findings.append(Finding("lock", f"{LOCK_FILE} must be locked for requires-python {REQUIRES_PYTHON}"))
+    if len(own) != 1:
+        findings.append(Finding("lock", f"{LOCK_FILE} must hold the project itself once"))
+    for package in (package for package in packages if package not in own):
+        name = package.get("name")
+        wheels = package.get("wheels")
+        if package.get("source") != {"registry": REGISTRY}:
+            findings.append(Finding("lock", f"{name} in {LOCK_FILE} does not come from PyPI"))
+        elif not wheels or not all(
+            str(wheel.get("url", "")).startswith(WHEEL_HOST) and str(wheel.get("hash", "")).startswith("sha256:")
+            for wheel in wheels
+        ):
+            findings.append(Finding("lock", f"{name} in {LOCK_FILE} must have only wheels from PyPI, each with a hash"))
+    if pin is not None:
+        version = pin.removeprefix("robotiq-mcp==")
+        if {package["version"] for package in packages if package.get("name") == "robotiq-mcp"} != {version}:
+            findings.append(
+                Finding("lock", f"{LOCK_FILE} must lock robotiq-mcp at {version}, the pin of {PROJECT_FILE}")
+            )
+        required = [{"name": "robotiq-mcp", "specifier": f"=={version}"}]
+        if any(package.get("metadata", {}).get("requires-dist") != required for package in own):
+            findings.append(Finding("lock", f"{LOCK_FILE} was locked for another requirement than {pin}: run uv lock"))
+    return findings
+
+
+def check_script(text: str | None) -> list[Finding]:
+    if text is not None and SCRIPT_BLOCK.search(text):
+        return [Finding("script", f"{SCRIPT_FILE} must not hold a `# /// script` block")]
     return []
 
 
@@ -341,7 +402,9 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
         marketplace = load(root / ".claude-plugin" / "marketplace.json")
         manifest = load(plugin / ".claude-plugin" / "plugin.json")
         servers = load(plugin / ".mcp.json")
-        pin = locked_pin(tomllib.loads((plugin / PROJECT_FILE).read_text(encoding="utf-8")))
+        project = tomllib.loads((plugin / PROJECT_FILE).read_text(encoding="utf-8"))
+        lock = tomllib.loads((plugin / LOCK_FILE).read_text(encoding="utf-8"))
+        pin = locked_pin(project)
         files = tracked_files(root) if tracked is None else tracked
         skill = (plugin / SKILL_PATH).read_text(encoding="utf-8") if (plugin / SKILL_PATH).is_file() else ""
     except subprocess.CalledProcessError as error:
@@ -352,7 +415,9 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
     try:
         return [
             *check_launcher(servers),
-            *check_pin(pin),
+            *check_project(project, pin),
+            *check_lock(lock, pin),
+            *check_script(read_text(plugin / SCRIPT_FILE)),
             *check_pin_stated(pin, readme, "readme", "the README"),
             *check_pin_stated(pin, skill, "skill", "the setup skill"),
             *check_notice_quoted(pin, readme, root),
