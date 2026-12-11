@@ -64,7 +64,7 @@ The program does not remember your answers, so Claude asks again in each new ses
 - "What is the gripper's opening right now, and is it healthy?" Claude reads the opening and the gripper's status. Nothing moves. On a gripper that has just been powered on, or after a 24 V cut, the gripper is not active and the opening is unknown until it has been activated (see Safety).
 - "Open the gripper fully, then close it on the part and tell me if it stopped on something." Claude opens and closes the fingers, then says whether they met an object.
 - "Close the gripper at half effort and slowly, then tell me how it ended." Claude closes with the effort and the speed you asked for, then says whether the fingers reached their position, stopped on an object or did not finish.
-- "Move the gripper to 40 millimetres." Claude moves the fingers to that opening, which is accurate to within a millimetre or two.
+- "Move the gripper to 40 millimetres." Claude moves the fingers to that opening, which is accurate to within a few millimetres.
 
 ## Try it without a gripper
 
