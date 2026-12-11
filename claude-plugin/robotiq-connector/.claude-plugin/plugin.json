@@ -1,0 +1,25 @@
+{
+  "name": "robotiq-connector",
+  "displayName": "Robotiq Gripper Connector",
+  "version": "1.0.0",
+  "description": "Let Claude Code open, close, move and read a Robotiq 2F gripper connected to your computer by USB. Supported in Claude Code only, not in Claude chat, Cowork or a browser.",
+  "author": {
+    "name": "Robotiq",
+    "email": "github@robotiq.com"
+  },
+  "license": "BSD-3-Clause",
+  "keywords": ["robotiq", "gripper", "robotics", "2f-85", "2f-140"],
+  "icon": "./assets/robotiq-logo.png",
+  "supportUrl": "https://github.com/robotiq/robotiq-sdk/issues",
+  "privacyPolicyUrl": "https://github.com/robotiq/robotiq-sdk/blob/main/claude-plugin/PRIVACY.md",
+  "network": {
+    "hosts": [
+      "pypi.org",
+      "files.pythonhosted.org",
+      "releases.astral.sh",
+      "astral.sh",
+      "github.com",
+      "release-assets.githubusercontent.com"
+    ]
+  }
+}

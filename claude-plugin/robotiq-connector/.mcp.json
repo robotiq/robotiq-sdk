@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "gripper": {
+      "command": "uvx",
+      "args": ["robotiq-mcp==3.4.0"]
+    }
+  }
+}
