@@ -1,7 +1,7 @@
 {
   "name": "robotiq-connector",
   "displayName": "Robotiq Gripper Connector",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Let Claude Code open, close, move and read a Robotiq 2F gripper connected to your computer by USB. Supported in Claude Code only, not in Claude chat, Cowork or a browser.",
   "author": {
     "name": "Robotiq",
