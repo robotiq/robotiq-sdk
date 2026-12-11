@@ -22,8 +22,10 @@ A flaw in this plugin that could make the gripper move before the user has confi
 - The plugin, in `claude-plugin/robotiq-connector`, and the marketplace file `.claude-plugin/marketplace.json`.
 - The program the plugin starts, `robotiq-mcp`, with the compiled bindings it carries. Its source is in this repository, in `grippers/mcp`, and its reports come to the same address.
 
+- The rest of this repository, the SDKs and tools of the other products: report to the same address.
+
 It does not cover Claude or Claude Code (report those to Anthropic), `uv` (report it to Astral), or the open-source libraries the program depends on (report them to their maintainers).
 
 ## Supported versions
 
-Only the latest version of the plugin. A fix ships as a new version: update to the latest one.
+Only the latest version of the plugin, and the latest release of the rest of this repository. A fix ships as a new version: update to the latest one.
