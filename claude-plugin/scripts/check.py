@@ -11,6 +11,7 @@ import re
 import struct
 import subprocess
 import sys
+import tomllib
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,13 +23,34 @@ SKILL_PATH = Path("skills/gripper-setup/SKILL.md")
 VERSION_PATH = Path("VERSION")
 BACKEND_PATH = Path("grippers/mcp/robotiq_mcp/backend.py")
 SERVER = "gripper"
-LAUNCHER = "uvx"
+LAUNCHER = "uv"
+PLUGIN_ROOT = "${CLAUDE_PLUGIN_ROOT}"
+PROJECT_FILE = "pyproject.toml"
+LOCK_FILE = "uv.lock"
+SCRIPT_FILE = "server.py"
+LAUNCHER_ARGS = [
+    "run",
+    "--directory",
+    PLUGIN_ROOT,
+    "--project",
+    PLUGIN_ROOT,
+    "--frozen",
+    "--isolated",
+    "--no-dev",
+    "--no-build",
+    "--no-config",
+    "--no-python-downloads",
+    f"{PLUGIN_ROOT}/{SCRIPT_FILE}",
+]
 PIN = re.compile(r"robotiq-mcp==[0-9]+\.[0-9]+\.[0-9]+")
 PIN_IN_TEXT = re.compile(r"(?<![\w-])robotiq-mcp==[0-9][\w.+-]*")
 OPTION_KEY = "userConfig"
 PLUGIN_FILES = {
     ".claude-plugin/plugin.json",
     ".mcp.json",
+    PROJECT_FILE,
+    LOCK_FILE,
+    SCRIPT_FILE,
     "README.md",
     "LICENSE",
     "assets/robotiq-logo.png",
@@ -84,19 +106,34 @@ def check_launcher(servers: Any) -> list[Finding]:
     if list(entries) != [SERVER]:
         return [Finding("launcher", f"the only server must be named {SERVER}")]
     server = entries[SERVER]
-    args = server.get("args")
-    pinned = isinstance(args, list) and len(args) == 1 and isinstance(args[0], str) and bool(PIN.fullmatch(args[0]))
-    if set(server) - {"command", "args"} or server.get("command") != LAUNCHER or not pinned:
-        return [Finding("launcher", f"the server must run `{LAUNCHER} robotiq-mcp==X.Y.Z` with nothing else")]
+    if set(server.keys()) != {"command", "args"} or server["command"] != LAUNCHER or server["args"] != LAUNCHER_ARGS:
+        return [Finding("launcher", f"the server must run `{LAUNCHER} {' '.join(LAUNCHER_ARGS)}` with nothing else")]
     return []
 
 
-def check_pin_stated(servers: Any, text: str | None, rule: str, name: str) -> list[Finding]:
-    if text is None or check_launcher(servers):
+def locked_pin(project: Any) -> str | None:
+    dependencies = project.get("project", {}).get("dependencies")
+    if (
+        isinstance(dependencies, list)
+        and len(dependencies) == 1
+        and isinstance(dependencies[0], str)
+        and PIN.fullmatch(dependencies[0])
+    ):
+        return dependencies[0]
+    return None
+
+
+def check_pin(pin: str | None) -> list[Finding]:
+    if pin is None:
+        return [Finding("project", f"{PROJECT_FILE} must depend on robotiq-mcp==X.Y.Z and on nothing else")]
+    return []
+
+
+def check_pin_stated(pin: str | None, text: str | None, rule: str, name: str) -> list[Finding]:
+    if text is None or pin is None:
         return []
-    (pin,) = servers["mcpServers"][SERVER]["args"]
     if {found.rstrip(".") for found in PIN_IN_TEXT.findall(text)} != {pin}:
-        return [Finding(rule, f"{name} must name {pin}, the launcher's pin, and no other version")]
+        return [Finding(rule, f"{name} must name {pin}, the pin of {PROJECT_FILE}, and no other version")]
     return []
 
 
@@ -116,11 +153,10 @@ def safety_notice(root: Path) -> str | None:
     return None
 
 
-def check_notice_quoted(servers: Any, readme: str | None, root: Path) -> list[Finding]:
+def check_notice_quoted(pin: str | None, readme: str | None, root: Path) -> list[Finding]:
     version = read_text(root / VERSION_PATH)
-    if readme is None or version is None or check_launcher(servers):
+    if readme is None or version is None or pin is None:
         return []
-    (pin,) = servers["mcpServers"][SERVER]["args"]
     if pin != f"robotiq-mcp=={version.strip()}":
         return []
     notice = safety_notice(root)
@@ -305,6 +341,7 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
         marketplace = load(root / ".claude-plugin" / "marketplace.json")
         manifest = load(plugin / ".claude-plugin" / "plugin.json")
         servers = load(plugin / ".mcp.json")
+        pin = locked_pin(tomllib.loads((plugin / PROJECT_FILE).read_text(encoding="utf-8")))
         files = tracked_files(root) if tracked is None else tracked
         skill = (plugin / SKILL_PATH).read_text(encoding="utf-8") if (plugin / SKILL_PATH).is_file() else ""
     except subprocess.CalledProcessError as error:
@@ -315,9 +352,10 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
     try:
         return [
             *check_launcher(servers),
-            *check_pin_stated(servers, readme, "readme", "the README"),
-            *check_pin_stated(servers, skill, "skill", "the setup skill"),
-            *check_notice_quoted(servers, readme, root),
+            *check_pin(pin),
+            *check_pin_stated(pin, readme, "readme", "the README"),
+            *check_pin_stated(pin, skill, "skill", "the setup skill"),
+            *check_notice_quoted(pin, readme, root),
             *check_options(manifest),
             *check_manifest_keys(manifest),
             *check_listing_text(marketplace, manifest, skill),

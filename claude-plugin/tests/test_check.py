@@ -51,19 +51,42 @@ MANIFEST = {
     "icon": "./assets/robotiq-logo.png",
     "network": {"hosts": HOSTS},
 }
+ROOT = "${CLAUDE_PLUGIN_ROOT}"
 SERVERS = {
     "mcpServers": {
         "gripper": {
-            "command": "uvx",
-            "args": ["robotiq-mcp==3.2.0"],
+            "command": "uv",
+            "args": [
+                "run",
+                "--directory",
+                ROOT,
+                "--project",
+                ROOT,
+                "--frozen",
+                "--isolated",
+                "--no-dev",
+                "--no-build",
+                "--no-config",
+                "--no-python-downloads",
+                f"{ROOT}/server.py",
+            ],
         }
     }
 }
+LOCK = "version = 1\n"
+SCRIPT = "from robotiq_mcp.server import main\n\nmain()\n"
 SKILL_BODY = "Check that uv is installed. To see the real error, run uvx robotiq-mcp==3.2.0 in a terminal.\n"
 SKILL = f"---\nname: gripper-setup\ndescription: Set up the Robotiq gripper tools.\n---\n\n{SKILL_BODY}"
 README = f"Let Claude drive a gripper. It runs uvx robotiq-mcp==3.2.0 and nothing else. {HOSTS_TEXT}"
 NOTICE = "This is a gripper. Keep clear of the fingers."
 BACKEND = 'SAFETY_NOTICE = (\n    "This is a gripper. "\n    "Keep clear of the fingers."\n)\n'
+
+
+def project(version: str = "3.2.0") -> str:
+    return (
+        f'[project]\nname = "robotiq-connector"\nversion = "0.0.0"\nrequires-python = ">=3.12"\n'
+        f'dependencies = ["robotiq-mcp=={version}"]\n'
+    )
 
 
 def png(width: int, height: int) -> bytes:
@@ -91,6 +114,9 @@ def write_tree(root: Path) -> None:
     write_json(root / ".claude-plugin" / "marketplace.json", MARKETPLACE)
     write_json(plugin / ".claude-plugin" / "plugin.json", MANIFEST)
     write_json(plugin / ".mcp.json", SERVERS)
+    (plugin / "pyproject.toml").write_text(project())
+    (plugin / "uv.lock").write_text(LOCK)
+    (plugin / "server.py").write_text(SCRIPT)
     (plugin / "assets").mkdir()
     (plugin / "assets" / "robotiq-logo.png").write_bytes(png(512, 512))
     (plugin / "skills" / "gripper-setup").mkdir(parents=True)
@@ -174,6 +200,7 @@ class CheckTest(unittest.TestCase):
         self.plugin = self.root / "claude-plugin" / "robotiq-connector"
         self.manifest = self.plugin / ".claude-plugin" / "plugin.json"
         self.servers = self.plugin / ".mcp.json"
+        self.project = self.plugin / "pyproject.toml"
         self.marketplace = self.root / ".claude-plugin" / "marketplace.json"
         write_tree(self.root)
 
@@ -202,6 +229,12 @@ class CheckTest(unittest.TestCase):
 
     def set_server(self, **changes: object) -> Callable[[], None]:
         return lambda: update_json(self.servers, lambda data: data["mcpServers"]["gripper"].update(changes))
+
+    def set_pin(self, version: str) -> Callable[[], None]:
+        def apply() -> None:
+            self.project.write_text(project(version))
+
+        return apply
 
     def set_manifest(self, change: Callable[[Any], None]) -> Callable[[], None]:
         return lambda: update_json(self.manifest, change)
@@ -235,25 +268,25 @@ class CheckTest(unittest.TestCase):
         self.build()
         self.assertEqual(self.rules(), set())
 
-    def test_the_launcher_is_uvx_with_one_exact_pin(self) -> None:
+    def test_the_launcher_is_uv_run_with_the_fixed_options(self) -> None:
+        args = SERVERS["mcpServers"]["gripper"]["args"]
         self.expect(
             "launcher",
             {
-                "unpinned": self.set_server(args=["robotiq-mcp"]),
-                "range": self.set_server(args=["robotiq-mcp>=3"]),
-                "two-part version": self.set_server(args=["robotiq-mcp==3.2"]),
-                "trailing newline": self.set_server(args=["robotiq-mcp==3.2.0\n"]),
-                "non-ASCII digit": self.set_server(args=["robotiq-mcp==٣.2.0"]),
-                "extra argument": self.set_server(args=["robotiq-mcp==3.2.0", "--extra"]),
-                "other package": self.set_server(args=["other==1.0.0"]),
-                "other command": self.set_server(command="npx"),
+                "other command": self.set_server(command="uvx"),
+                "no arguments to run": self.set_server(args=[]),
+                "a dropped option": self.set_server(args=[arg for arg in args if arg != "--frozen"]),
+                "an added option": self.set_server(args=[*args[:-1], "--python", "3.12", args[-1]]),
+                "options in another order": self.set_server(args=[args[0], *args[3:5], *args[1:3], *args[5:]]),
+                "another script": self.set_server(args=[*args[:-1], f"{ROOT}/other.py"]),
+                "a package instead of the script": self.set_server(args=[*args[:-1], "robotiq-mcp==3.2.0"]),
                 "working directory": self.set_server(cwd="/tmp"),
                 "environment variable": self.set_server(env={"HOME": "/tmp"}),
                 "option reference": self.set_server(env={"ROBOTIQ_GRIPPER_MODEL": "${user_config.gripper_model}"}),
             },
         )
 
-    def test_the_launcher_names_the_server_gripper_and_has_exactly_one_pin_argument(self) -> None:
+    def test_the_launcher_names_the_server_gripper_and_has_no_other_server(self) -> None:
         def rename_server() -> None:
             update_json(self.servers, lambda d: d["mcpServers"].update(robotiq=d["mcpServers"].pop("gripper")))
 
@@ -271,9 +304,32 @@ class CheckTest(unittest.TestCase):
             },
         )
 
+    def test_the_project_depends_on_one_exact_pin_and_on_nothing_else(self) -> None:
+        def dependencies(*names: str) -> Callable[[], None]:
+            listed = ", ".join(f'"{name}"' for name in names)
+
+            def apply() -> None:
+                self.project.write_text(project().replace('"robotiq-mcp==3.2.0"', listed))
+
+            return apply
+
+        self.expect(
+            "project",
+            {
+                "unpinned": dependencies("robotiq-mcp"),
+                "range": dependencies("robotiq-mcp>=3"),
+                "two-part version": dependencies("robotiq-mcp==3.2"),
+                "trailing newline": dependencies("robotiq-mcp==3.2.0\\n"),
+                "non-ASCII digit": dependencies("robotiq-mcp==٣.2.0"),
+                "other package": dependencies("other==1.0.0"),
+                "second dependency": dependencies("robotiq-mcp==3.2.0", "other==1.0.0"),
+                "no dependency": dependencies(),
+            },
+        )
+
     def test_a_pin_with_multi_digit_parts_is_accepted(self) -> None:
         self.build()
-        self.set_server(args=["robotiq-mcp==3.10.12"])()
+        self.set_pin("3.10.12")()
         self.add("README.md", README.replace("3.2.0", "3.10.12").encode())()
         self.add("skills/gripper-setup/SKILL.md", SKILL.replace("3.2.0", "3.10.12").encode())()
         self.assertEqual(self.rules(), set())
@@ -384,6 +440,14 @@ class CheckTest(unittest.TestCase):
             "files",
             {
                 "uv.toml": self.add("uv.toml"),
+                ".python-version": self.add(".python-version", b"3.12\n"),
+                "requirements.txt": self.add("requirements.txt"),
+                "setup.py": self.add("setup.py"),
+                "Dockerfile": self.add("Dockerfile"),
+                "virtual environment": self.add(".venv/pyvenv.cfg"),
+                "missing lock file": lambda: (self.plugin / "uv.lock").unlink(),
+                "missing script": lambda: (self.plugin / "server.py").unlink(),
+                "large lock file": self.add("uv.lock", b"a" * 262_144),
                 ".npmrc": self.add(".npmrc"),
                 "bunfig.toml": self.add("bunfig.toml"),
                 "bin directory": self.add("bin/tool"),
@@ -495,9 +559,9 @@ class CheckTest(unittest.TestCase):
             },
         )
 
-    def test_a_launcher_that_moves_on_leaves_the_readme_and_the_skill_behind(self) -> None:
+    def test_a_pin_that_moves_on_leaves_the_readme_and_the_skill_behind(self) -> None:
         self.build()
-        self.set_server(args=["robotiq-mcp==3.3.0"])()
+        self.set_pin("3.3.0")()
         self.assertEqual(self.rules(), {"readme", "skill"})
 
     def test_the_readme_may_end_a_sentence_with_the_pin_or_name_another_package(self) -> None:
