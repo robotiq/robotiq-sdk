@@ -31,6 +31,9 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install --upgrade pip
           "$RUNNER_TEMP/venv/bin/pip" install --group claude-plugin/pyproject.toml:dev
           PYTHON="$RUNNER_TEMP/venv/bin/python" claude-plugin/scripts/check.sh --skip-validate
+      - name: Check the OpenAI plugin
+        if: ${{ !cancelled() }}
+        run: PYTHON="$RUNNER_TEMP/venv/bin/python" openai-plugin/scripts/check.sh
 
   # Starts the launcher of the plugin with a simulated gripper. Every leg
   # installs the uv pinned in .github/release-tools, except the floor leg,
