@@ -8,6 +8,7 @@ from robotiq_mcp.backend import (
     REQUEST_STAYS,
     SAFETY_NOTICE,
     BackendActivation,
+    BackendHealth,
     BackendMotion,
     BackendRecovery,
     GripperBackend,
@@ -183,13 +184,8 @@ class GripperService:
         backend = self._backend(gripper_name)
         with self._command_locks[gripper_name]:
             self._noticed.add(gripper_name)
-            health = backend.health()
-            if not health.reachable:
-                activation = BackendActivation("refused", ACTIVATION_NOT_REACHABLE)
-            elif health.fault_needs_recover:
-                activation = BackendActivation("refused", ACTIVATION_FAULT_LATCHED)
-            else:
-                activation = backend.activate()
+            obstacle = activation_obstacle(backend.health())
+            activation = BackendActivation("refused", obstacle) if obstacle else backend.activate()
         return GripperActivationResult(
             gripper_name=gripper_name,
             outcome=activation.outcome,
@@ -201,18 +197,33 @@ class GripperService:
         backend = self._backend(gripper_name)
         with self._command_locks[gripper_name]:
             self._noticed.add(gripper_name)
-            health = backend.health()
-            if not health.reachable:
-                recovery = BackendRecovery("refused", NOT_REACHABLE)
-            elif not health.fault_needs_recover:
-                recovery = BackendRecovery("refused", NO_FAULT)
-            else:
-                recovery = backend.recover()
+            obstacle = recovery_obstacle(backend.health())
+            recovery = BackendRecovery("refused", obstacle) if obstacle else backend.recover()
         return GripperRecoveryResult(
             gripper_name=gripper_name,
             outcome=recovery.outcome,
             detail=recovery.detail,
             backend=backend.name,
+        )
+
+    def why_not_activate(self, gripper_name: str) -> str | None:
+        backend = self._backend(gripper_name)
+        with self._command_locks[gripper_name]:
+            return activation_obstacle(backend.health())
+
+    def why_not_recover(self, gripper_name: str) -> str | None:
+        backend = self._backend(gripper_name)
+        with self._command_locks[gripper_name]:
+            return recovery_obstacle(backend.health())
+
+    def refuse_activation(self, gripper_name: str, detail: str) -> GripperActivationResult:
+        return GripperActivationResult(
+            gripper_name=gripper_name, outcome="refused", detail=detail, backend=self._backend(gripper_name).name
+        )
+
+    def refuse_recovery(self, gripper_name: str, detail: str) -> GripperRecoveryResult:
+        return GripperRecoveryResult(
+            gripper_name=gripper_name, outcome="refused", detail=detail, backend=self._backend(gripper_name).name
         )
 
     def _known(self) -> dict[str, GripperBackend]:
@@ -229,6 +240,22 @@ class GripperService:
             available = ", ".join(known) or "(none)"
             raise UnknownGripperError(f"Unknown gripper '{gripper_name}'. Available: {available}")
         return known[gripper_name]
+
+
+def activation_obstacle(health: BackendHealth) -> str | None:
+    if not health.reachable:
+        return ACTIVATION_NOT_REACHABLE
+    if health.fault_needs_recover:
+        return ACTIVATION_FAULT_LATCHED
+    return None
+
+
+def recovery_obstacle(health: BackendHealth) -> str | None:
+    if not health.reachable:
+        return NOT_REACHABLE
+    if not health.fault_needs_recover:
+        return NO_FAULT
+    return None
 
 
 def clamp(value: float, low: float, high: float) -> float:
