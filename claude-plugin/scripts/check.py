@@ -46,7 +46,8 @@ PIN = re.compile(r"robotiq-mcp==[0-9]+\.[0-9]+\.[0-9]+")
 PROJECT_KEYS = {"name", "version", "requires-python", "dependencies"}
 REQUIRES_PYTHON = ">=3.12"
 REGISTRY = "https://pypi.org/simple"
-WHEEL_HOST = "https://files.pythonhosted.org/"
+WHEEL_HOSTNAME = "files.pythonhosted.org"
+WHEEL_HOST = f"https://{WHEEL_HOSTNAME}/"
 SCRIPT_BLOCK = re.compile(r"^# /// script\s*$", re.MULTILINE)
 PIN_IN_TEXT = re.compile(r"(?<![\w-])robotiq-mcp==[0-9][\w.+-]*")
 OPTION_KEY = "userConfig"
@@ -174,7 +175,7 @@ def check_lock(lock: Any, pin: str | None) -> list[Finding]:
             findings.append(Finding("lock", f"{name} in {LOCK_FILE} must have only wheels from PyPI, each with a hash"))
     if pin is not None:
         version = pin.removeprefix("robotiq-mcp==")
-        if {package["version"] for package in packages if package.get("name") == "robotiq-mcp"} != {version}:
+        if {package.get("version") for package in packages if package.get("name") == "robotiq-mcp"} != {version}:
             findings.append(
                 Finding("lock", f"{LOCK_FILE} must lock robotiq-mcp at {version}, the pin of {PROJECT_FILE}")
             )
@@ -298,21 +299,31 @@ def check_names(marketplace: Any, manifest: Any) -> list[Finding]:
     return findings
 
 
-def check_hosts(manifest: Any) -> list[Finding]:
+def declared_hosts(manifest: Any) -> list[str] | None:
     hosts = manifest.get("network", {}).get("hosts")
-    if not (isinstance(hosts, list) and hosts and all(isinstance(host, str) and host for host in hosts)):
+    if isinstance(hosts, list) and hosts and all(isinstance(host, str) and host for host in hosts):
+        return hosts
+    return None
+
+
+def check_hosts(manifest: Any) -> list[Finding]:
+    hosts = declared_hosts(manifest)
+    if hosts is None:
         return [Finding("hosts", "plugin.json must list the hosts the plugin reaches under network.hosts")]
+    if WHEEL_HOSTNAME not in hosts:
+        return [Finding("hosts", f"plugin.json must list {WHEEL_HOSTNAME}, where {LOCK_FILE} takes every wheel from")]
     return []
 
 
 def check_stated_hosts(manifest: Any, texts: dict[str, str | None]) -> list[Finding]:
-    if check_hosts(manifest):
+    hosts = declared_hosts(manifest)
+    if hosts is None:
         return []
     return [
         Finding("hosts", f"{host} is in plugin.json but not in {name}")
         for name, text in texts.items()
         if text is not None
-        for host in manifest["network"]["hosts"]
+        for host in hosts
         if host not in text
     ]
 

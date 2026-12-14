@@ -74,6 +74,10 @@ SERVERS = {
     }
 }
 SCRIPT = "from robotiq_mcp.server import main\n\nmain()\n"
+HEADER = (
+    b"# Copyright (c) 2026 Robotiq, Inc.\n#\n# Licensed under the BSD-3-Clause license; see LICENSE for details.\n\n"
+)
+BLOCK = b"# /// script\n# dependencies = []\n# ///\n"
 SKILL_BODY = "Check that uv is installed. To see the real error, run uvx robotiq-mcp==3.2.0 in a terminal.\n"
 SKILL = f"---\nname: gripper-setup\ndescription: Set up the Robotiq gripper tools.\n---\n\n{SKILL_BODY}"
 README = f"Let Claude drive a gripper. It runs uvx robotiq-mcp==3.2.0 and nothing else. {HOSTS_TEXT}"
@@ -95,6 +99,13 @@ WHEEL = '{ url = "https://files.pythonhosted.org/packages/aa/bb/x.whl", hash = "
 def package(name: str, version: str = "1.0.0", source: str = PYPI, wheels: str | None = None) -> str:
     listed = f"wheels = [\n    {WHEEL if wheels is None else wheels},\n]\n" if wheels != "" else ""
     return f'\n[[package]]\nname = "{name}"\nversion = "{version}"\n{source}\n{listed}'
+
+
+def second_project(version: str) -> str:
+    return (
+        '\n[[package]]\nname = "robotiq-connector-copy"\nversion = "0.0.0"\nsource = { virtual = "." }\n\n'
+        f'[package.metadata]\nrequires-dist = [{{ name = "robotiq-mcp", specifier = "=={version}" }}]\n'
+    )
 
 
 def lock(version: str = "3.2.0", extra: str = "") -> str:
@@ -382,10 +393,16 @@ class CheckTest(unittest.TestCase):
                 "locked for another requirement": self.set_lock(
                     lock().replace('specifier = "==3.2.0"', 'specifier = "==3.1.0"')
                 ),
+                "robotiq-mcp without a version": self.set_lock(
+                    lock().replace('name = "robotiq-mcp"\nversion = "3.2.0"\n', 'name = "robotiq-mcp"\n')
+                ),
                 "package of another version": self.set_lock(
                     lock().replace('name = "robotiq-mcp"\nversion = "3.2.0"', 'name = "robotiq-mcp"\nversion = "3.1.0"')
                 ),
                 "no robotiq-mcp": self.set_lock(without_robotiq_mcp()),
+                "no project entry": self.set_lock(
+                    'version = 1\nrequires-python = ">=3.12"\n' + package("robotiq-mcp", "3.2.0")
+                ),
                 "another Python": self.set_lock(
                     lock().replace('requires-python = ">=3.12"', 'requires-python = ">=3.11"')
                 ),
@@ -412,6 +429,21 @@ class CheckTest(unittest.TestCase):
                 "wheel from another host": self.set_lock(
                     lock(extra=package("other", wheels='{ url = "https://example.org/o.whl", hash = "sha256:0" }'))
                 ),
+                "good wheel and a wheel from another host": self.set_lock(
+                    lock(
+                        extra=package(
+                            "other", wheels=f'{WHEEL},\n    {{ url = "https://example.org/o.whl", hash = "sha256:0" }}'
+                        )
+                    )
+                ),
+                "good wheel and a wheel without a hash": self.set_lock(
+                    lock(
+                        extra=package(
+                            "other", wheels=f'{WHEEL},\n    {{ url = "https://files.pythonhosted.org/packages/o.whl" }}'
+                        )
+                    )
+                ),
+                "second project": self.set_lock(lock(extra=second_project(version="3.2.0"))),
             },
         )
 
@@ -429,7 +461,9 @@ class CheckTest(unittest.TestCase):
         self.expect(
             "script",
             {
-                "script block": self.add("server.py", b"# /// script\n# dependencies = []\n# ///\n" + SCRIPT.encode()),
+                "script block": self.add("server.py", BLOCK + SCRIPT.encode()),
+                "script block after the licence header": self.add("server.py", HEADER + BLOCK + SCRIPT.encode()),
+                "script block at the end": self.add("server.py", SCRIPT.encode() + b"\n" + BLOCK),
             },
         )
 
@@ -726,6 +760,9 @@ class CheckTest(unittest.TestCase):
                 "not a list of names": self.set_manifest(lambda d: d.update(network={"hosts": [1]})),
                 "empty name": self.set_manifest(lambda d: d.update(network={"hosts": ["pypi.org", ""]})),
                 "a string": self.set_manifest(lambda d: d.update(network={"hosts": "pypi.org"})),
+                "without the host of the wheels": self.set_manifest(
+                    lambda d: d.update(network={"hosts": ["pypi.org"]})
+                ),
             },
         )
 
