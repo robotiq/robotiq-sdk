@@ -95,6 +95,14 @@ PROMPT_LIMIT = 128
 PROMPT_COUNT = 3
 ICONS = ("composerIcon", "logo")
 ICON_SIZES = range(48, 4097)
+HOSTS = [
+    "files.pythonhosted.org",
+    "releases.astral.sh",
+    "astral.sh",
+    "github.com",
+    "release-assets.githubusercontent.com",
+]
+OTHER_VENDORS = re.compile(r"\b(?:claude|anthropic)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -328,6 +336,27 @@ def check_names(marketplace: Any, manifest: Any, interface: Any) -> list[Finding
     return findings
 
 
+def check_wording(texts: dict[str, str | None]) -> list[Finding]:
+    return [
+        Finding(
+            "wording",
+            f"{name} names '{match.group(0)}': the text of this plugin must not name another vendor's product",
+        )
+        for name, text in texts.items()
+        if text is not None and (match := OTHER_VENDORS.search(text))
+    ]
+
+
+def check_hosts(texts: dict[str, str | None]) -> list[Finding]:
+    return [
+        Finding("hosts", f"{host} is reached by the plugin but not named in {name}")
+        for name, text in texts.items()
+        if text is not None
+        for host in HOSTS
+        if not re.search(rf"(?<![\w.-]){re.escape(host)}(?![\w-])", text)
+    ]
+
+
 def check_files(root: Path, tracked: list[str]) -> list[Finding]:
     prefix = f"{PLUGIN_PATH.as_posix()}/"
     inside = {name[len(prefix) :] for name in tracked if name.startswith(prefix)}
@@ -352,17 +381,31 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
         return [Finding("structure", (error.stderr or "").strip() or str(error))]
     except (OSError, ValueError) as error:
         return [Finding("structure", str(error))]
+    readme = program.read_text(plugin / "README.md")
+    skill = program.read_text(plugin / program.SKILL_PATH)
+    privacy = program.read_text(root / PRIVACY_PATH)
     try:
         extension = manifest.get("extensions", {}).get(EXTENSION, {})
         listed = "interface" in extension
         interface = extension.get("interface")
         return [
+            *([] if privacy is not None else [Finding("files", f"{PRIVACY_PATH} is missing")]),
             *check_launcher(servers),
             *check_shared(root),
             *check_manifest(manifest),
             *(check_interface(interface) if listed else []),
             *(finding for field in ICONS if listed for finding in check_icon(plugin, field, interface.get(field))),
             *check_names(marketplace, manifest, interface),
+            *check_wording(
+                {
+                    "plugin.json": program.read_text(plugin / "plugin.json"),
+                    "the README": readme,
+                    "the setup skill": skill,
+                    "PRIVACY.md": privacy,
+                    "marketplace.json": program.read_text(root / MARKETPLACE_PATH),
+                }
+            ),
+            *check_hosts({"the README": readme, "PRIVACY.md": privacy}),
             *check_files(root, files),
         ]
     except (AttributeError, TypeError, KeyError, ValueError) as error:

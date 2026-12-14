@@ -33,6 +33,7 @@ HOSTS = [
     "release-assets.githubusercontent.com",
 ]
 WEBSITE = "https://github.com/robotiq/robotiq-sdk/tree/main/openai-plugin/robotiq-connector"
+HOSTS_TEXT = "It reaches " + ", ".join(HOSTS) + ".\n"
 ROOT = "${PLUGIN_ROOT}"
 ARGS = [
     "run",
@@ -99,7 +100,7 @@ SHARED = {
     "server.py": b"from robotiq_mcp.server import main\n\nmain()\n",
     "LICENSE": b"BSD 3-Clause License\n",
 }
-README = "Let the model drive a gripper.\n"
+README = f"Let the model drive a gripper. {HOSTS_TEXT}"
 SKILL = "Set up the Robotiq gripper tools.\n"
 
 
@@ -158,6 +159,7 @@ def write_tree(root: Path) -> None:
     (plugin / "skills" / "gripper-setup").mkdir(parents=True)
     (plugin / "skills" / "gripper-setup" / "SKILL.md").write_text(SKILL)
     (plugin / "README.md").write_text(README)
+    (root / "openai-plugin" / "PRIVACY.md").write_text(HOSTS_TEXT)
 
 
 class RepositoryTest(unittest.TestCase):
@@ -615,6 +617,49 @@ class CheckTest(unittest.TestCase):
                 ),
             },
         )
+
+    def test_the_text_of_the_plugin_does_not_name_another_vendors_product(self) -> None:
+        self.expect(
+            "wording",
+            {
+                "readme": self.write("README.md", README + "Use Claude Code.\n"),
+                "skill": self.write("skills/gripper-setup/SKILL.md", SKILL + "Ask Anthropic.\n"),
+                "manifest description": self.set_manifest(lambda d: d.update(description="Let Claude move a gripper.")),
+                "listing text": self.set_interface(longDescription="Works with claude."),
+                "privacy policy": self.write("openai-plugin/PRIVACY.md", HOSTS_TEXT + "CLAUDE.\n", under="root"),
+                "marketplace": self.set_marketplace(lambda d: d["interface"].update(displayName="Plugins for Claude")),
+            },
+        )
+
+    def test_a_word_that_only_contains_a_vendor_name_is_not_a_vendor_name(self) -> None:
+        self.build()
+        self.write("README.md", README + "A philanthropic gift.\n")()
+        self.assertEqual(self.rules(), set())
+
+    def test_the_privacy_policy_must_exist(self) -> None:
+        self.expect("files", {"no privacy policy": lambda: (self.root / "openai-plugin" / "PRIVACY.md").unlink()})
+
+    def test_the_readme_and_the_privacy_policy_name_every_host_the_plugin_reaches(self) -> None:
+        for host in HOSTS:
+            with self.subTest(host):
+                if host != "astral.sh":
+                    self.build()
+                    self.write("README.md", README.replace(HOSTS_TEXT, HOSTS_TEXT.replace(host, "example.com")))()
+                    self.assertEqual(self.rules(), {"hosts"})
+                self.build()
+                self.write("openai-plugin/PRIVACY.md", HOSTS_TEXT.replace(host, "example.com"), under="root")()
+                self.assertEqual(self.rules(), {"hosts"})
+
+    def test_a_host_is_not_met_by_a_longer_name_that_holds_it(self) -> None:
+        for host, longer in (
+            ("astral.sh", "example.com"),
+            ("github.com", "evil-github.com"),
+            ("github.com", "github.company"),
+        ):
+            with self.subTest(longer):
+                self.build()
+                self.write("openai-plugin/PRIVACY.md", HOSTS_TEXT.replace(f", {host},", f", {longer},"), under="root")()
+                self.assertEqual(self.rules(), {"hosts"})
 
     def test_the_author_the_repository_and_the_license_are_text_and_the_author_has_only_known_keys(self) -> None:
         self.expect(
