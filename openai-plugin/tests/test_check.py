@@ -32,6 +32,7 @@ HOSTS = [
     "github.com",
     "release-assets.githubusercontent.com",
 ]
+WEBSITE = "https://github.com/robotiq/robotiq-sdk/tree/main/openai-plugin/robotiq-connector"
 ROOT = "${PLUGIN_ROOT}"
 ARGS = [
     "run",
@@ -51,17 +52,27 @@ SERVERS = {
     "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
     "mcpServers": {"gripper": {"type": "stdio", "command": "uv", "args": ARGS}},
 }
+INTERFACE = {
+    "displayName": "Robotiq Gripper Connector",
+    "shortDescription": "Drive a Robotiq 2F gripper",
+    "longDescription": "Open, close, move and read a Robotiq 2F gripper connected to your computer by USB.",
+    "developerName": "Robotiq",
+    "category": "Developer Tools",
+    "websiteURL": WEBSITE,
+    "supportURL": "https://github.com/robotiq/robotiq-sdk/issues",
+    "privacyPolicyURL": "https://github.com/robotiq/robotiq-sdk/blob/main/openai-plugin/PRIVACY.md",
+}
 MANIFEST = {
     "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
     "name": "robotiq-connector",
     "version": "0.1.0",
     "description": "Let the model open, close, move and read a Robotiq 2F gripper connected by USB.",
     "author": {"name": "Robotiq"},
-    "homepage": "https://github.com/robotiq/robotiq-sdk/tree/main/openai-plugin/robotiq-connector",
+    "homepage": WEBSITE,
     "repository": "https://github.com/robotiq/robotiq-sdk",
     "license": "BSD-3-Clause",
     "keywords": ["robotiq", "gripper"],
-    "extensions": {"com.openai": {"interface": {}}},
+    "extensions": {"com.openai": {"interface": INTERFACE}},
 }
 SHARED = {
     "pyproject.toml": (
@@ -74,6 +85,23 @@ SHARED = {
 }
 README = "Let the model drive a gripper.\n"
 SKILL = "Set up the Robotiq gripper tools.\n"
+
+
+CATEGORIES = [
+    "Productivity",
+    "Creativity",
+    "Developer Tools",
+    "Business & Operations",
+    "Data & Analytics",
+    "Communication",
+    "Education & Research",
+    "Security",
+    "Finance",
+    "Healthcare",
+    "Travel",
+    "Entertainment",
+    "Other",
+]
 
 
 def png(width: int, height: int) -> bytes:
@@ -168,6 +196,12 @@ class CheckTest(unittest.TestCase):
 
     def set_manifest(self, change: Callable[[Any], None]) -> Callable[[], None]:
         return lambda: update_json(self.manifest, change)
+
+    def set_interface(self, **changes: object) -> Callable[[], None]:
+        return self.set_manifest(lambda data: data["extensions"]["com.openai"]["interface"].update(changes))
+
+    def set_category(self, category: str) -> None:
+        self.set_interface(category=category)()
 
     def rename(self, name: object) -> Callable[[], None]:
         def apply() -> None:
@@ -401,6 +435,73 @@ class CheckTest(unittest.TestCase):
         self.set_manifest(lambda d: d.update(description="a" * 1024, keywords=["a"] * 25))()
         self.assertEqual(self.rules(), set())
 
+    def test_the_listing_text_respects_the_lengths(self) -> None:
+        self.expect(
+            "interface",
+            {
+                "a long display name": self.set_interface(displayName="a" * 31),
+                "a long short description": self.set_interface(shortDescription="a" * 31),
+                "no short description": lambda: self.set_manifest(
+                    lambda d: d["extensions"]["com.openai"]["interface"].pop("shortDescription")
+                )(),
+                "a long description": self.set_interface(longDescription="a" * 4001),
+                "a long developer name": self.set_interface(developerName="a" * 81),
+                "no category": lambda: self.set_manifest(
+                    lambda d: d["extensions"]["com.openai"]["interface"].pop("category")
+                )(),
+                "a display name that is not text": self.set_interface(displayName=5),
+            },
+        )
+
+    def test_the_listing_text_keeps_to_the_limits_of_the_listing(self) -> None:
+        self.expect(
+            "interface",
+            {
+                "a display name on two lines": self.set_interface(displayName="a\nb"),
+                "a short description of spaces": self.set_interface(shortDescription="   "),
+            },
+        )
+
+    def test_the_listing_text_may_sit_exactly_on_the_lengths(self) -> None:
+        self.build()
+        self.set_interface(
+            displayName="a" * 30, shortDescription="a" * 30, longDescription="a" * 4000, developerName="a" * 80
+        )()
+        self.assertEqual(self.rules(), set())
+
+    def test_the_category_is_one_of_the_thirteen(self) -> None:
+        for category in CATEGORIES:
+            with self.subTest(category):
+                self.build()
+                self.set_category(category)
+                self.assertEqual(self.rules(), set())
+        self.build()
+        self.set_category("Robotics")
+        self.assertEqual(self.rules(), {"interface"})
+
+    def test_the_listing_links_are_the_pages_of_the_repository(self) -> None:
+        self.expect(
+            "interface",
+            {
+                "a website over http": self.set_interface(websiteURL="http://example.com"),
+                "a support page over http": self.set_interface(supportURL="http://example.com"),
+                "a privacy policy over http": self.set_interface(privacyPolicyURL="http://example.com"),
+                "a link with credentials": self.set_interface(websiteURL="https://user:pass@example.com"),
+                "a long link": self.set_interface(websiteURL="https://example.com/" + "a" * 1024),
+                "another website": self.set_interface(websiteURL="https://example.com"),
+                "another support page": self.set_interface(supportURL="https://github.com/robotiq/other/issues"),
+                "another privacy policy": self.set_interface(
+                    privacyPolicyURL="https://github.com/robotiq/robotiq-sdk/blob/main/README.md"
+                ),
+                "a link with a space": self.set_interface(websiteURL=f"{WEBSITE} "),
+                "a link with a bad port": self.set_interface(websiteURL="https://github.com:99999999/x"),
+                "a link that is not a link": self.set_interface(websiteURL="https://[::1"),
+                "no privacy policy": lambda: self.set_manifest(
+                    lambda d: d["extensions"]["com.openai"]["interface"].pop("privacyPolicyURL")
+                )(),
+            },
+        )
+
     def test_the_author_the_repository_and_the_license_are_text_and_the_author_has_only_known_keys(self) -> None:
         self.expect(
             "manifest",
@@ -419,6 +520,24 @@ class CheckTest(unittest.TestCase):
         self.set_manifest(
             lambda d: d.update(author={"name": "a" * 120, "email": "a@b.c", "url": "https://example.com"})
         )()
+        self.assertEqual(self.rules(), set())
+
+    def test_the_listing_text_holds_no_control_or_invisible_character(self) -> None:
+        self.expect(
+            "interface",
+            {
+                "a trailing line break": self.set_interface(displayName="Robotiq Gripper\n"),
+                "a null character": self.set_interface(displayName="Robotiq\x00Gripper"),
+                "a tab": self.set_interface(displayName="Robotiq\tGripper"),
+                "a zero width space": self.set_interface(displayName="Robotiq\u200bGripper"),
+                "a line separator": self.set_interface(shortDescription="a\u2028b"),
+                "a paragraph separator": self.set_interface(shortDescription="a\u2029b"),
+                "a developer name on two lines": self.set_interface(developerName="Robotiq\nInc"),
+                "a long description with a carriage return": self.set_interface(longDescription="a\rb"),
+            },
+        )
+        self.build()
+        self.set_interface(longDescription="one\ntwo")()
         self.assertEqual(self.rules(), set())
 
     def test_the_command_line_exits_with_the_status_of_the_findings(self) -> None:
@@ -450,6 +569,12 @@ class CheckTest(unittest.TestCase):
                 "a servers file that is a list": lambda: write_json(self.servers, []),
                 "servers that are a list": lambda: write_json(self.servers, {"mcpServers": ["gripper"]}),
                 "a server that is a list": lambda: write_json(self.servers, {"mcpServers": {"gripper": []}}),
+                "an interface that is a string": self.set_manifest(
+                    lambda d: d["extensions"]["com.openai"].update(interface="x")
+                ),
+                "an interface that is null": self.set_manifest(
+                    lambda d: d["extensions"]["com.openai"].update(interface=None)
+                ),
             },
         )
 

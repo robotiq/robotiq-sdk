@@ -9,6 +9,7 @@ import importlib.util
 import re
 import subprocess
 import sys
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,10 +32,13 @@ program: Any = load_program_checks()
 
 PLUGIN_PATH = Path("openai-plugin/robotiq-connector")
 OTHER_PLUGIN_PATH = Path("claude-plugin/robotiq-connector")
+PRIVACY_PATH = PLUGIN_PATH.parent / "PRIVACY.md"
 REPOSITORY_SLUG = "robotiq/robotiq-sdk"
 REPOSITORY_URL = f"https://github.com/{REPOSITORY_SLUG}"
 LINKS = {
     "websiteURL": f"{REPOSITORY_URL}/tree/main/{PLUGIN_PATH.as_posix()}",
+    "supportURL": f"{REPOSITORY_URL}/issues",
+    "privacyPolicyURL": f"{REPOSITORY_URL}/blob/main/{PRIVACY_PATH.as_posix()}",
 }
 PLUGIN_ROOT = "${PLUGIN_ROOT}"
 LAUNCHER_KEYS = {"type", "command", "args"}
@@ -61,9 +65,26 @@ NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 NAME_LIMIT = 64
 AUTHOR_KEYS = {"name", "email", "url"}
 AUTHOR_LIMIT = 120
+UNSUPPORTED = {"Cc", "Cf", "Zl", "Zp"}
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+TEXT_LIMITS = {"displayName": 30, "shortDescription": 30, "longDescription": 4000, "developerName": 80}
 DESCRIPTION_LIMIT = 1024
 KEYWORD_COUNT = 25
+CATEGORIES = (
+    "Productivity",
+    "Creativity",
+    "Developer Tools",
+    "Business & Operations",
+    "Data & Analytics",
+    "Communication",
+    "Education & Research",
+    "Security",
+    "Finance",
+    "Healthcare",
+    "Travel",
+    "Entertainment",
+    "Other",
+)
 
 
 @dataclass(frozen=True)
@@ -119,6 +140,10 @@ def check_shared(root: Path) -> list[Finding]:
         elif ours.read_bytes() != theirs.read_bytes():
             findings.append(Finding("shared", f"{name} must be the same in {PLUGIN_PATH} and {OTHER_PLUGIN_PATH}"))
     return findings
+
+
+def is_supported_text(value: str, multiline: bool = False) -> bool:
+    return all((multiline and char == "\n") or unicodedata.category(char) not in UNSUPPORTED for char in value)
 
 
 def is_plugin_name(name: Any) -> bool:
@@ -181,6 +206,30 @@ def check_manifest(manifest: Any) -> list[Finding]:
     return findings
 
 
+def check_interface(interface: Any) -> list[Finding]:
+    findings = []
+    for field, limit in TEXT_LIMITS.items():
+        value = interface.get(field)
+        if not (
+            isinstance(value, str)
+            and value.strip()
+            and len(value) <= limit
+            and is_supported_text(value, field == "longDescription")
+        ):
+            findings.append(
+                Finding(
+                    "interface",
+                    f"{field} must be 1 to {limit} characters, not only spaces, with no control or invisible character",
+                )
+            )
+    if interface.get("category") not in CATEGORIES:
+        findings.append(Finding("interface", f"category must be one of {', '.join(CATEGORIES)}"))
+    findings.extend(
+        Finding("interface", f"{field} must be {link}") for field, link in LINKS.items() if interface.get(field) != link
+    )
+    return findings
+
+
 def check_files(root: Path, tracked: list[str]) -> list[Finding]:
     prefix = f"{PLUGIN_PATH.as_posix()}/"
     inside = {name[len(prefix) :] for name in tracked if name.startswith(prefix)}
@@ -204,10 +253,14 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
     except (OSError, ValueError) as error:
         return [Finding("structure", str(error))]
     try:
+        extension = manifest.get("extensions", {}).get(EXTENSION, {})
+        listed = "interface" in extension
+        interface = extension.get("interface")
         return [
             *check_launcher(servers),
             *check_shared(root),
             *check_manifest(manifest),
+            *(check_interface(interface) if listed else []),
             *check_files(root, files),
         ]
     except (AttributeError, TypeError, KeyError, ValueError) as error:
@@ -215,7 +268,7 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
 
 
 def main(argv: Sequence[str] = ()) -> int:
-    parser = argparse.ArgumentParser(description="Check the OpenAI plugin's files.")
+    parser = argparse.ArgumentParser(description="Check the OpenAI plugin's files, manifest and listing text.")
     parser.parse_args(argv)
     root = Path(__file__).resolve().parents[2]
     findings = check_repository(root)
