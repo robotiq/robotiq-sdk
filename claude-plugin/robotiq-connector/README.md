@@ -144,12 +144,13 @@ Robotiq collects and stores nothing through this plugin: no account, no usage da
 | Moves are refused because the gripper is not active | The gripper is not active after power-up or a 24 V cut. Ask Claude to activate it, after you have cleared the jaws: the fingers move through their full range. |
 | The gripper does not move and reports a fault | Ask Claude to check the gripper's health: it says what you can do. You can ask Claude for a recovery, which moves the fingers through their full range, so keep clear, or power-cycle the gripper by switching its 24 V supply off and on. |
 | `uv --version` works in your terminal, but Claude Code cannot start the program | Claude Code may not read the files that the `uv` installer edited. Quit it and open it again from a new terminal window (the desktop app: quit it completely and open it again), or log out and back in, then reconnect the program. |
-| The program does not start, and the error says that no interpreter was found for Python `>=3.12`, or that Python downloads are set to `never` | The computer has no Python 3.12 or later: run `uv python install --no-bin --no-registry 3.12` (step 3), then reconnect the program. |
+| The program does not start, and the error says that no interpreter was found for Python `>=3.12`, or that Python downloads are set to `never` | The computer has no Python 3.12 or later: run `uv python install --no-bin --no-registry 3.12` (step 3), then reconnect the program. If the error names another version, such as `No interpreter found for Python 3.10`, see the `UV_PYTHON` row below instead. |
 | The program does not start, and the error says that `robotiq-connector` is marked as `--no-build` but has no binary distribution | Your `uv` is older than 0.6.10. Update it with `uv self update`, or with the tool you installed it with, then reconnect the program. |
 | The program does not start, and the error says that `robotiq-mcp` is marked as `--no-build` but has no binary distribution | No ready-made package exists for your system (see Ready-made packages), and the plugin builds nothing. |
 | The program reports the gripper as unreachable after you replug the USB cable | The program does not reopen a port that was unplugged. Reconnect the program (in Claude Code, `/mcp`, then Reconnect) or restart Claude. |
 | The program does not start and you are offline | The first start needs the internet, and so does a start after `uv cache clean`. Connect to the internet, then reconnect the program. |
-| You need the real error | Run `uvx robotiq-mcp==3.4.0` in a terminal: it is the same program, and the terminal shows an error that Claude does not (Claude shows only that the connection closed). If there is no error, the program is running and waiting for Claude: press Ctrl+C to stop it. An error of `uv` itself, such as a missing Python, is in the two rows above. |
+| The program does not start, and the error says that the requested interpreter resolved to a Python that is incompatible with the project's Python requirement, or that no interpreter was found for a version such as 3.10 | The environment variable `UV_PYTHON` names a Python older than 3.12, and `uv` obeys it. Unset it, or set it to a Python 3.12 or later, wherever you set it, then reconnect the program. |
+| You need the real error | Run the command that Claude Code runs, in a terminal: the terminal shows an error that Claude does not (Claude shows only that the connection closed). Replace `<plugin folder>` with the folder where Claude Code installed the plugin (`claude plugin list --json` gives it as `installPath` for `robotiq-connector@robotiq-plugins` in Claude Code 2.1.265 or later; before that, it is the folder named after the plugin's version in `~/.claude/plugins/cache/robotiq-plugins/robotiq-connector/`) and keep the quotes: `uv run --directory "<plugin folder>" --project "<plugin folder>" --frozen --isolated --no-dev --no-build --no-config --no-python-downloads "<plugin folder>/server.py"`. If there is no error, the program is running and waiting for Claude: press Ctrl+C to stop it. An error of `uv` itself, such as a missing Python, is in the rows above. |
 
 ## Update and uninstall
 
@@ -168,7 +169,7 @@ Write to github@robotiq.com or open an issue at https://github.com/robotiq/robot
 
 - your operating system, your gripper model and the output of `claude --version`;
 - the output of `claude plugin list`, `claude mcp list` and `uv --version`;
-- what `uvx robotiq-mcp==3.4.0` prints in a terminal.
+- what the command of the row "You need the real error" in Troubleshooting prints in a terminal.
 
 Look over what you paste and remove anything private first. Report a security problem by email only, never in a public issue.
 

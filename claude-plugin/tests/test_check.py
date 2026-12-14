@@ -78,7 +78,7 @@ HEADER = (
     b"# Copyright (c) 2026 Robotiq, Inc.\n#\n# Licensed under the BSD-3-Clause license; see LICENSE for details.\n\n"
 )
 BLOCK = b"# /// script\n# dependencies = []\n# ///\n"
-SKILL_BODY = "Check that uv is installed. To see the real error, run uvx robotiq-mcp==3.2.0 in a terminal.\n"
+SKILL_BODY = "Check that uv is installed. For the real error, see the README.\n"
 SKILL = f"---\nname: gripper-setup\ndescription: Set up the Robotiq gripper tools.\n---\n\n{SKILL_BODY}"
 README = f"Let Claude drive a gripper. It runs uvx robotiq-mcp==3.2.0 and nothing else. {HOSTS_TEXT}"
 NOTICE = "This is a gripper. Keep clear of the fingers."
@@ -455,7 +455,7 @@ class CheckTest(unittest.TestCase):
     def test_a_project_that_moves_on_without_the_lock_is_refused(self) -> None:
         self.build()
         self.set_project(project("3.3.0"))()
-        self.assertEqual(self.rules(), {"lock", "readme", "skill"})
+        self.assertEqual(self.rules(), {"lock", "readme"})
 
     def test_the_script_holds_no_inline_dependencies(self) -> None:
         self.expect(
@@ -471,7 +471,6 @@ class CheckTest(unittest.TestCase):
         self.build()
         self.set_pin("3.10.12")()
         self.add("README.md", README.replace("3.2.0", "3.10.12").encode())()
-        self.add("skills/gripper-setup/SKILL.md", SKILL.replace("3.2.0", "3.10.12").encode())()
         self.assertEqual(self.rules(), set())
 
     def test_the_plugin_declares_no_options(self) -> None:
@@ -681,27 +680,29 @@ class CheckTest(unittest.TestCase):
             },
         )
 
-    def test_the_skill_names_the_launchers_pin_and_no_other_version(self) -> None:
+    def test_the_skill_may_name_no_pin_but_not_another_version(self) -> None:
         def skill(text: str) -> Callable[[], None]:
             return self.add(
                 "skills/gripper-setup/SKILL.md",
                 f"---\nname: gripper-setup\ndescription: Set up.\n---\n\n{text}".encode(),
             )
 
+        self.build()
+        skill("Check that uv is installed.\n")()
+        self.assertEqual(self.rules(), set())
         self.expect(
             "skill",
             {
-                "no pin": skill("Check that uv is installed.\n"),
                 "an older pin": skill("Run uvx robotiq-mcp==3.1.0 to see the error.\n"),
                 "the right pin and an older one": skill(f"{SKILL_BODY}Older: robotiq-mcp==3.1.0.\n"),
                 "the right pin and a release candidate": skill(f"{SKILL_BODY}Or robotiq-mcp==3.2.0rc1.\n"),
             },
         )
 
-    def test_a_pin_that_moves_on_leaves_the_readme_and_the_skill_behind(self) -> None:
+    def test_a_pin_that_moves_on_leaves_the_readme_behind(self) -> None:
         self.build()
         self.set_pin("3.3.0")()
-        self.assertEqual(self.rules(), {"readme", "skill"})
+        self.assertEqual(self.rules(), {"readme"})
 
     def test_the_readme_may_end_a_sentence_with_the_pin_or_name_another_package(self) -> None:
         for label, text in {

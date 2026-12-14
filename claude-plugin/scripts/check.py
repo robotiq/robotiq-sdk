@@ -191,10 +191,11 @@ def check_script(text: str | None) -> list[Finding]:
     return []
 
 
-def check_pin_stated(pin: str | None, text: str | None, rule: str, name: str) -> list[Finding]:
+def check_pin_stated(pin: str | None, text: str | None, rule: str, name: str, required: bool = True) -> list[Finding]:
     if text is None or pin is None:
         return []
-    if {found.rstrip(".") for found in PIN_IN_TEXT.findall(text)} != {pin}:
+    found = {found.rstrip(".") for found in PIN_IN_TEXT.findall(text)}
+    if found != {pin} and (required or found):
         return [Finding(rule, f"{name} must name {pin}, the pin of {PROJECT_FILE}, and no other version")]
     return []
 
@@ -429,7 +430,7 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
             *check_lock(lock, pin),
             *check_script(read_text(plugin / SCRIPT_FILE)),
             *check_pin_stated(pin, readme, "readme", "the README"),
-            *check_pin_stated(pin, skill, "skill", "the setup skill"),
+            *check_pin_stated(pin, skill, "skill", "the setup skill", required=False),
             *check_notice_quoted(pin, readme, root),
             *check_options(manifest),
             *check_manifest_keys(manifest),
