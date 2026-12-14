@@ -19,6 +19,10 @@ SAFETY_NOTICE = (
     "the gripper, cut its 24 V supply. Activating or recovering sweeps the fingers through their full range, "
     "so the jaws must be empty and clear. The Safety section of the README has the rest."
 )
+README_POINTER = "The Safety section of the README has the rest."
+SAFETY_RULES = SAFETY_NOTICE.removesuffix(f" {README_POINTER}")
+CLIENT_CANNOT_ASK = "the client cannot ask the user to confirm"
+DO_NOT_CALL_AGAIN = "do not call it again"
 Outcome = Literal["reached", "stopped_on_object", "incomplete", "refused"]
 RecoveryOutcome = Literal["recovered", "incomplete", "refused"]
 ActivationOutcome = Literal["activated", "incomplete", "refused"]
