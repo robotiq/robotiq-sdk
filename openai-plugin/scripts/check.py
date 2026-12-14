@@ -34,6 +34,7 @@ program: Any = load_program_checks()
 PLUGIN_PATH = Path("openai-plugin/robotiq-connector")
 OTHER_PLUGIN_PATH = Path("claude-plugin/robotiq-connector")
 PRIVACY_PATH = PLUGIN_PATH.parent / "PRIVACY.md"
+MARKETPLACE_PATH = Path(".agents/plugins/marketplace.json")
 REPOSITORY_SLUG = "robotiq/robotiq-sdk"
 REPOSITORY_URL = f"https://github.com/{REPOSITORY_SLUG}"
 LINKS = {
@@ -41,6 +42,7 @@ LINKS = {
     "supportURL": f"{REPOSITORY_URL}/issues",
     "privacyPolicyURL": f"{REPOSITORY_URL}/blob/main/{PRIVACY_PATH.as_posix()}",
 }
+POLICY = {"installation": "AVAILABLE", "authentication": "ON_INSTALL"}
 PLUGIN_ROOT = "${PLUGIN_ROOT}"
 LAUNCHER_KEYS = {"type", "command", "args"}
 SERVERS_KEYS = {"$schema", "mcpServers"}
@@ -64,6 +66,7 @@ EXTENSION = "com.openai"
 EXTENSION_KEYS = {"interface"}
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 NAME_LIMIT = 64
+MARKETPLACE_NAME = re.compile(r"[A-Za-z0-9_-]+")
 AUTHOR_KEYS = {"name", "email", "url"}
 AUTHOR_LIMIT = 120
 UNSUPPORTED = {"Cc", "Cf", "Zl", "Zp"}
@@ -298,6 +301,33 @@ def check_icon(plugin: Path, field: str, declared: Any) -> list[Finding]:
     return []
 
 
+def check_names(marketplace: Any, manifest: Any, interface: Any) -> list[Finding]:
+    findings = []
+    name = marketplace.get("name")
+    if not (isinstance(name, str) and MARKETPLACE_NAME.fullmatch(name)):
+        findings.append(Finding("names", "the marketplace name must be letters, digits, _ and -"))
+    display = marketplace.get("interface", {})
+    if not (isinstance(display, dict) and isinstance(display.get("displayName", ""), str)):
+        findings.append(Finding("names", "a displayName in the marketplace interface must be text"))
+    entries = marketplace.get("plugins", [])
+    if len(entries) != 1:
+        return [*findings, Finding("names", "the marketplace must list exactly one plugin")]
+    entry = entries[0]
+    if entry.get("policy") != POLICY:
+        findings.append(Finding("names", f"the marketplace entry policy must be {POLICY}"))
+    if entry.get("name") != manifest.get("name"):
+        findings.append(Finding("names", "the marketplace entry name differs from the plugin name"))
+    if entry.get("source") != {"source": "local", "path": f"./{PLUGIN_PATH.as_posix()}"}:
+        findings.append(Finding("names", f"the marketplace entry must be a local source at ./{PLUGIN_PATH.as_posix()}"))
+    if (
+        isinstance(interface, dict)
+        and isinstance(interface.get("category"), str)
+        and entry.get("category") != interface["category"]
+    ):
+        findings.append(Finding("names", "the marketplace entry category differs from the plugin category"))
+    return findings
+
+
 def check_files(root: Path, tracked: list[str]) -> list[Finding]:
     prefix = f"{PLUGIN_PATH.as_posix()}/"
     inside = {name[len(prefix) :] for name in tracked if name.startswith(prefix)}
@@ -307,12 +337,14 @@ def check_files(root: Path, tracked: list[str]) -> list[Finding]:
     findings += [Finding("files", f"{name} is missing or not tracked by git") for name in sorted(PLUGIN_FILES - inside)]
     for name in sorted(inside & PLUGIN_FILES):
         findings.extend(reuse(program.check_file(root / PLUGIN_PATH / name, name)))
+    findings.extend(reuse(program.check_file(root / MARKETPLACE_PATH, MARKETPLACE_PATH.as_posix())))
     return findings
 
 
 def check_repository(root: Path, tracked: list[str] | None = None) -> list[Finding]:
     plugin = root / PLUGIN_PATH
     try:
+        marketplace = program.load(root / MARKETPLACE_PATH)
         manifest = program.load(plugin / "plugin.json")
         servers = program.load(plugin / "mcp.json")
         files = program.tracked_files(root) if tracked is None else tracked
@@ -330,6 +362,7 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
             *check_manifest(manifest),
             *(check_interface(interface) if listed else []),
             *(finding for field in ICONS if listed for finding in check_icon(plugin, field, interface.get(field))),
+            *check_names(marketplace, manifest, interface),
             *check_files(root, files),
         ]
     except (AttributeError, TypeError, KeyError, ValueError) as error:

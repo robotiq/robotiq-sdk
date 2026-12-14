@@ -78,6 +78,18 @@ MANIFEST = {
     "keywords": ["robotiq", "gripper"],
     "extensions": {"com.openai": {"interface": INTERFACE}},
 }
+MARKETPLACE = {
+    "name": "robotiq-plugins-openai",
+    "interface": {"displayName": "Robotiq plugins"},
+    "plugins": [
+        {
+            "name": "robotiq-connector",
+            "source": {"source": "local", "path": "./openai-plugin/robotiq-connector"},
+            "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+            "category": "Developer Tools",
+        }
+    ],
+}
 SHARED = {
     "pyproject.toml": (
         b'[project]\nname = "robotiq-connector"\nversion = "0.0.0"\nrequires-python = ">=3.12"\n'
@@ -140,6 +152,7 @@ def write_tree(root: Path) -> None:
             (folder / name).write_bytes(content)
         (folder / "assets").mkdir()
         (folder / "assets" / "robotiq-logo.png").write_bytes(LOGO)
+    write_json(root / ".agents" / "plugins" / "marketplace.json", MARKETPLACE)
     write_json(plugin / "plugin.json", MANIFEST)
     write_json(plugin / "mcp.json", SERVERS)
     (plugin / "skills" / "gripper-setup").mkdir(parents=True)
@@ -176,6 +189,7 @@ class CheckTest(unittest.TestCase):
         self.plugin = self.root / "openai-plugin" / "robotiq-connector"
         self.manifest = self.plugin / "plugin.json"
         self.servers = self.plugin / "mcp.json"
+        self.marketplace = self.root / ".agents" / "plugins" / "marketplace.json"
         write_tree(self.root)
 
     def files(self) -> list[str]:
@@ -204,12 +218,17 @@ class CheckTest(unittest.TestCase):
     def set_interface(self, **changes: object) -> Callable[[], None]:
         return self.set_manifest(lambda data: data["extensions"]["com.openai"]["interface"].update(changes))
 
+    def set_marketplace(self, change: Callable[[Any], None]) -> Callable[[], None]:
+        return lambda: update_json(self.marketplace, change)
+
     def set_category(self, category: str) -> None:
         self.set_interface(category=category)()
+        self.set_marketplace(lambda data: data["plugins"][0].update(category=category))()
 
     def rename(self, name: object) -> Callable[[], None]:
         def apply() -> None:
             self.set_manifest(lambda data: data.update(name=name))()
+            self.set_marketplace(lambda data: data["plugins"][0].update(name=name))()
 
         return apply
 
@@ -342,6 +361,14 @@ class CheckTest(unittest.TestCase):
         (self.root / "readme-copy.md").write_text(README)
         (self.plugin / "README.md").unlink()
         (self.plugin / "README.md").symlink_to(self.root / "readme-copy.md")
+        self.assertEqual(self.rules(), {"files"})
+
+    def test_a_marketplace_file_that_is_a_symbolic_link_is_refused(self) -> None:
+        self.build()
+        copy = self.root / "marketplace-copy.json"
+        copy.write_text(self.marketplace.read_text())
+        self.marketplace.unlink()
+        self.marketplace.symlink_to(copy)
         self.assertEqual(self.rules(), {"files"})
 
     def test_a_file_that_is_binary_or_large_is_refused(self) -> None:
@@ -559,6 +586,36 @@ class CheckTest(unittest.TestCase):
                 self.write("assets/robotiq-logo.png", data, under="claude")()
                 self.assertEqual(self.rules(), {"icon"})
 
+    def test_the_marketplace_points_at_the_plugin(self) -> None:
+        self.expect(
+            "names",
+            {
+                "another entry name": self.set_marketplace(lambda d: d["plugins"][0].update(name="other")),
+                "another source path": self.set_marketplace(
+                    lambda d: d["plugins"][0]["source"].update(path="./openai-plugin")
+                ),
+                "another source kind": self.set_marketplace(lambda d: d["plugins"][0]["source"].update(source="git")),
+                "a second plugin": self.set_marketplace(lambda d: d["plugins"].append(d["plugins"][0])),
+                "no plugin": self.set_marketplace(lambda d: d.update(plugins=[])),
+                "another category": self.set_marketplace(lambda d: d["plugins"][0].update(category="Productivity")),
+                "no marketplace name": self.set_marketplace(lambda d: d.pop("name")),
+            },
+        )
+
+    def test_the_marketplace_entry_is_available_and_authenticates_on_install(self) -> None:
+        self.expect(
+            "names",
+            {
+                "no policy": self.set_marketplace(lambda d: d["plugins"][0].pop("policy")),
+                "an entry that cannot be installed": self.set_marketplace(
+                    lambda d: d["plugins"][0]["policy"].update(installation="NOT_AVAILABLE")
+                ),
+                "another authentication": self.set_marketplace(
+                    lambda d: d["plugins"][0]["policy"].update(authentication="x")
+                ),
+            },
+        )
+
     def test_the_author_the_repository_and_the_license_are_text_and_the_author_has_only_known_keys(self) -> None:
         self.expect(
             "manifest",
@@ -577,6 +634,42 @@ class CheckTest(unittest.TestCase):
         self.set_manifest(
             lambda d: d.update(author={"name": "a" * 120, "email": "a@b.c", "url": "https://example.com"})
         )()
+        self.assertEqual(self.rules(), set())
+
+    def test_the_marketplace_name_uses_only_letters_digits_underscores_and_hyphens(self) -> None:
+        def rename(name: str) -> Callable[[], None]:
+            def apply() -> None:
+                self.set_marketplace(lambda d: d.update(name=name))()
+
+            return apply
+
+        self.expect(
+            "names",
+            {
+                "a dot": rename("robotiq.plugins"),
+                "a space": rename("Robotiq Plugins"),
+                "an at sign": rename("robotiq@plugins"),
+                "an empty name": rename(""),
+                "a name that is not text": self.set_marketplace(lambda d: d.update(name=5)),
+            },
+        )
+        self.build()
+        rename("Robotiq_Plugins-2")()
+        self.assertEqual(self.rules(), set())
+
+    def test_the_marketplace_interface_is_a_display_name(self) -> None:
+        self.expect(
+            "names",
+            {
+                "text": self.set_marketplace(lambda d: d.update(interface="x")),
+                "a display name that is not text": self.set_marketplace(lambda d: d["interface"].update(displayName=5)),
+            },
+        )
+        self.build()
+        self.set_marketplace(lambda d: d["interface"].pop("displayName"))()
+        self.assertEqual(self.rules(), set())
+        self.build()
+        self.set_marketplace(lambda d: d.pop("interface"))()
         self.assertEqual(self.rules(), set())
 
     def test_the_listing_text_holds_no_control_or_invisible_character(self) -> None:
@@ -669,6 +762,7 @@ class CheckTest(unittest.TestCase):
             {
                 "no manifest": lambda: self.manifest.unlink(),
                 "no servers file": lambda: self.servers.unlink(),
+                "no marketplace": lambda: self.marketplace.unlink(),
                 "a manifest that is not JSON": self.write("plugin.json", "{"),
                 "a manifest that is a list": lambda: write_json(self.manifest, []),
                 "a servers file that is a list": lambda: write_json(self.servers, []),
@@ -677,6 +771,9 @@ class CheckTest(unittest.TestCase):
                 "an interface that is a string": self.set_manifest(
                     lambda d: d["extensions"]["com.openai"].update(interface="x")
                 ),
+                "a marketplace that is a list": lambda: write_json(self.marketplace, []),
+                "plugins that are strings": self.set_marketplace(lambda d: d.update(plugins=["a"])),
+                "plugins that are an object": self.set_marketplace(lambda d: d.update(plugins={"a": 1})),
                 "an interface that is null": self.set_manifest(
                     lambda d: d["extensions"]["com.openai"].update(interface=None)
                 ),
