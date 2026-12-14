@@ -1,0 +1,20 @@
+{
+  "name": "robotiq-plugins-openai",
+  "interface": {
+    "displayName": "Robotiq plugins"
+  },
+  "plugins": [
+    {
+      "name": "robotiq-connector",
+      "source": {
+        "source": "local",
+        "path": "./openai-plugin/robotiq-connector"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Other"
+    }
+  ]
+}
