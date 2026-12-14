@@ -78,9 +78,10 @@ HEADER = (
     b"# Copyright (c) 2026 Robotiq, Inc.\n#\n# Licensed under the BSD-3-Clause license; see LICENSE for details.\n\n"
 )
 BLOCK = b"# /// script\n# dependencies = []\n# ///\n"
-SKILL_BODY = "Check that uv is installed. For the real error, see the README.\n"
+FLOOR_TEXT = f"It needs uv {check.UV_FLOOR} or later.\n"
+SKILL_BODY = f"Check that uv {check.UV_FLOOR} or later is installed. For the real error, see the README.\n"
 SKILL = f"---\nname: gripper-setup\ndescription: Set up the Robotiq gripper tools.\n---\n\n{SKILL_BODY}"
-README = f"Let Claude drive a gripper. It runs uvx robotiq-mcp==3.2.0 and nothing else. {HOSTS_TEXT}"
+README = f"Let Claude drive a gripper. It runs uvx robotiq-mcp==3.2.0 and nothing else. {FLOOR_TEXT}{HOSTS_TEXT}"
 NOTICE = "This is a gripper. Keep clear of the fingers."
 BACKEND = 'SAFETY_NOTICE = (\n    "This is a gripper. "\n    "Keep clear of the fingers."\n)\n'
 
@@ -595,6 +596,7 @@ class CheckTest(unittest.TestCase):
                 "binary file": self.add("blob.bin", b"\xff\xfe\x00\x01"),
                 "second skill": self.add("skills/other/SKILL.md"),
                 "missing README": lambda: (self.plugin / "README.md").unlink(),
+                "missing skill": lambda: (self.plugin / "skills" / "gripper-setup" / "SKILL.md").unlink(),
                 "symbolic link": symlink,
                 "large text file": self.add("README.md", README.encode() + b"a" * (262_144 - len(README.encode()))),
                 "binary README": self.add("README.md", b"\xff\xfe\x00\x01"),
@@ -667,7 +669,7 @@ class CheckTest(unittest.TestCase):
 
     def test_the_readme_names_the_launchers_pin_and_no_other_version(self) -> None:
         def readme(text: str) -> Callable[[], None]:
-            return self.add("README.md", (text + HOSTS_TEXT).encode())
+            return self.add("README.md", (text + FLOOR_TEXT + HOSTS_TEXT).encode())
 
         self.expect(
             "readme",
@@ -684,7 +686,7 @@ class CheckTest(unittest.TestCase):
         def skill(text: str) -> Callable[[], None]:
             return self.add(
                 "skills/gripper-setup/SKILL.md",
-                f"---\nname: gripper-setup\ndescription: Set up.\n---\n\n{text}".encode(),
+                f"---\nname: gripper-setup\ndescription: Set up.\n---\n\n{text}{FLOOR_TEXT}".encode(),
             )
 
         self.build()
@@ -699,6 +701,39 @@ class CheckTest(unittest.TestCase):
             },
         )
 
+    def test_the_readme_and_the_skill_name_the_uv_version_the_plugin_needs_and_no_other(self) -> None:
+        def skill(text: str) -> Callable[[], None]:
+            return self.add("skills/gripper-setup/SKILL.md", text.encode())
+
+        self.expect(
+            "uv-version",
+            {
+                "README without a version": self.add("README.md", README.replace(FLOOR_TEXT, "").encode()),
+                "README with an older version": self.add(
+                    "README.md", README.replace(check.UV_FLOOR, "0.6.10").encode()
+                ),
+                "README with the right version and an older one": self.add(
+                    "README.md", f"{README}Older uv 0.6.10 fails.\n".encode()
+                ),
+                "skill without a version": skill(SKILL.replace(f"uv {check.UV_FLOOR} or later", "uv")),
+                "skill with an older version": skill(SKILL.replace(check.UV_FLOOR, "0.6.10")),
+                "skill with the right version and a newer one": skill(f"{SKILL}Or uv 0.13.13.\n"),
+            },
+        )
+
+    def test_other_version_numbers_are_not_read_as_the_uv_version(self) -> None:
+        for label, text in {
+            "version at the end of a sentence": README.replace(
+                f"uv {check.UV_FLOOR} or later.", f"uv {check.UV_FLOOR}."
+            ),
+            "other programs": f"{README}Claude Code 2.1.246 or later runs Python 3.12.10, plugin 1.0.1 and 10.0.1.\n"
+            "Build 2.0.1.2 and 0.6.10.1 are other programs.\n",
+        }.items():
+            with self.subTest(label):
+                self.build()
+                self.add("README.md", text.encode())()
+                self.assertEqual(self.rules(), set())
+
     def test_a_pin_that_moves_on_leaves_the_readme_behind(self) -> None:
         self.build()
         self.set_pin("3.3.0")()
@@ -706,7 +741,7 @@ class CheckTest(unittest.TestCase):
 
     def test_the_readme_may_end_a_sentence_with_the_pin_or_name_another_package(self) -> None:
         for label, text in {
-            "pin at the end of a sentence": f"Run uvx robotiq-mcp==3.2.0.\n{HOSTS_TEXT}",
+            "pin at the end of a sentence": f"Run uvx robotiq-mcp==3.2.0.\n{FLOOR_TEXT}{HOSTS_TEXT}",
             "package with a longer name": f"{README}See my-robotiq-mcp==1.0.0.\n",
         }.items():
             with self.subTest(label):
