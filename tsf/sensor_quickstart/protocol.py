@@ -22,6 +22,9 @@ USB_COMMAND_AUTOSEND_ASYNC_SENSORS = 0x59
 USB_COMMAND_ENTER_BOOTLOADER = 0xE2
 USB_COMMAND_GET_VERSION = 0XE3
 USB_COMMAND_GET_DEVICES_INFO = 0xE4
+USB_COMMAND_GET_IMU_RANGE = 0xE6
+USB_COMMAND_SET_IMU_RANGE = 0xE7
+STREAM_COMMANDS = (USB_COMMAND_READ_SENSORS, USB_COMMAND_AUTOSEND_SYNC_SENSORS, USB_COMMAND_AUTOSEND_ASYNC_SENSORS)
 
 # Sensor Type Identifiers (high nibble)
 SENSOR_TYPE_STATIC_TACTILE = 0x10
@@ -50,6 +53,56 @@ DEVICE_INFO_ROW_ID = 0x01
 BLANK_HARDWARE_VERSIONS = ((0x00, 0x00, 0x00), (0xFF, 0xFF, 0xFF))
 BLANK_PRODUCTION_YEARS = (0x0000, 0xFFFF)
 
+# IMU full scale (0xE6 get, 0xE7 set [accel, gyro]): one ICM-20948 FS_SEL code, 0 to 3, per sensor. Both reply
+# [f0 accel, f0 gyro, f1 accel, f1 gyro]; 0xFF while a finger's range is unknown (reconnecting, or no finger).
+# Packets after the 0xE7 reply are at the new scale. Hubs before 2.4.0 don't answer: ±2 g / ±250 dps.
+FIRST_FIRMWARE_WITH_IMU_RANGE = (2, 4, 0)
+IMU_RANGE_REPLY_SIZE = 2 * NUM_FINGERS
+ACCEL_FULL_SCALE_G = (2, 4, 8, 16)
+GYRO_FULL_SCALE_DPS = (250, 500, 1000, 2000)
+# The datasheet's sensitivities, rounded as it rounds them, rather than 32768 / full scale.
+ACCEL_LSB_PER_G = (16384.0, 8192.0, 4096.0, 2048.0)
+GYRO_LSB_PER_DPS = (131.0, 65.5, 32.8, 16.4)
+
+
+@dataclass(frozen=True)
+class ImuRange:
+    """FS_SEL codes of the accelerometer and the gyroscope."""
+    accel: int = 0
+    gyro: int = 0
+
+    def __post_init__(self):
+        if not (0 <= self.accel < len(ACCEL_FULL_SCALE_G) and 0 <= self.gyro < len(GYRO_FULL_SCALE_DPS)):
+            raise ValueError(f"IMU range codes must be 0 to 3, got accel {self.accel}, gyro {self.gyro}")
+
+    @classmethod
+    def from_units(cls, accel_g: int, gyro_dps: int) -> "ImuRange":
+        if accel_g not in ACCEL_FULL_SCALE_G or gyro_dps not in GYRO_FULL_SCALE_DPS:
+            raise ValueError(f"No IMU range of ±{accel_g} g / ±{gyro_dps} dps")
+        return cls(ACCEL_FULL_SCALE_G.index(accel_g), GYRO_FULL_SCALE_DPS.index(gyro_dps))
+
+    @property
+    def accel_g(self) -> int:
+        return ACCEL_FULL_SCALE_G[self.accel]
+
+    @property
+    def gyro_dps(self) -> int:
+        return GYRO_FULL_SCALE_DPS[self.gyro]
+
+    @property
+    def lsb_per_g(self) -> float:
+        return ACCEL_LSB_PER_G[self.accel]
+
+    @property
+    def lsb_per_dps(self) -> float:
+        return GYRO_LSB_PER_DPS[self.gyro]
+
+    def __str__(self):
+        return f"±{self.accel_g} g / ±{self.gyro_dps} dps"
+
+
+DEFAULT_IMU_RANGE = ImuRange()
+
 
 @dataclass
 class FingerData:
@@ -62,6 +115,9 @@ class FingerData:
     magnetometer: List[int] = None  # 3 int16 values [x, y, z]
     temperature: int = 0  # 1 int16 value
     timestamp: int = 0  # 1 uint16 value
+    imu_range: ImuRange = DEFAULT_IMU_RANGE  # the scale of accelerometer and gyroscope
+    # True between a 0xE7 and its reply: the fingers switch one after the other, so the scale is unknown.
+    imu_range_settling: bool = False
 
     def __post_init__(self):
         if self.static_tactile is None:
@@ -92,6 +148,9 @@ class UsbPacketParser:
         self.buffer = bytearray()
         self.sensor_data = SensorData()
         self.packet_count = 0
+        # The range of the last 0xE7 sent: a finger reconnecting when it arrives replies 0xFF, then takes it.
+        self.requested_imu_range: Optional[ImuRange] = None
+        self._imu_range_deadline = 0.0
 
     @staticmethod
     def create_command_packet(command: int, data: bytes = b'') -> bytes:
@@ -130,6 +189,21 @@ class UsbPacketParser:
                     return version
         return ""
         print("Warning: Could not read firmware version")
+
+    def create_set_imu_range_command(self, imu_range: ImuRange) -> bytes:
+        self.requested_imu_range = imu_range
+        self._imu_range_deadline = time.monotonic() + REPLY_TIMEOUT_S
+        for finger in self.sensor_data.fingers:
+            finger.imu_range_settling = True
+        return self.create_command_packet(USB_COMMAND_SET_IMU_RANGE, bytes([imu_range.accel, imu_range.gyro]))
+
+    def apply_imu_range(self, ranges: List[Optional[ImuRange]]):
+        """Takes the range of each finger from a 0xE6 / 0xE7 reply."""
+        for finger, imu_range in zip(self.sensor_data.fingers, ranges):
+            imu_range = imu_range or self.requested_imu_range
+            if imu_range is not None:
+                finger.imu_range = imu_range
+            finger.imu_range_settling = False
 
     def create_autosend_command(self, period_ms: int = 1) -> bytes:
         """Create autosend command with specified period in milliseconds"""
@@ -190,8 +264,18 @@ class UsbPacketParser:
         Returns list[bool], one entry per finger, True if new data was received for that finger.
         Based on parseSensors() from communicator.cpp
         """
-        if len(packet) < USB_PACKET_HEADER_SIZE:
+        if len(packet) < USB_PACKET_HEADER_SIZE or packet[2] not in STREAM_COMMANDS:
+            if len(packet) >= USB_PACKET_HEADER_SIZE and packet[2] in (USB_COMMAND_GET_IMU_RANGE,
+                                                                      USB_COMMAND_SET_IMU_RANGE):
+                ranges = parse_imu_range(packet[USB_PACKET_HEADER_SIZE:])
+                if ranges is not None:
+                    self.apply_imu_range(ranges)
             return [False] * len(self.sensor_data.fingers)
+
+        if self._imu_range_deadline and time.monotonic() > self._imu_range_deadline:
+            self._imu_range_deadline = 0.0
+            for finger in self.sensor_data.fingers:
+                finger.imu_range_settling = False
 
         data = packet[USB_PACKET_HEADER_SIZE:]
         data_length = len(data)
@@ -323,10 +407,11 @@ class UsbPacketParser:
         return self.sensor_data
 
 
-def request_reply(serial_port, command: int, length: int, timeout: float = REPLY_TIMEOUT_S) -> Optional[bytes]:
+def request_reply(serial_port, command: int, length: int, timeout: float = REPLY_TIMEOUT_S,
+                  data: bytes = b'') -> Optional[bytes]:
     """Returns the data of the reply to `command`, which must be `length` bytes long, or None on timeout."""
     serial_port.reset_input_buffer()
-    serial_port.write(UsbPacketParser.create_command_packet(command))
+    serial_port.write(UsbPacketParser.create_command_packet(command, data))
     serial_port.flush()
 
     buffer = bytearray()
@@ -386,7 +471,44 @@ def read_devices_info(serial_port, timeout: float = REPLY_TIMEOUT_S) -> Optional
     return parse_devices_info(data) if data is not None else None
 
 
-def supports_devices_info(firmware_version: str) -> bool:
-    """Firmware older than 2.1.0 ignores 0xE4. An unreadable version is given the benefit of the doubt."""
+def _at_least(firmware_version: str, first: Tuple[int, int, int]) -> bool:
+    """An unreadable version is given the benefit of the doubt."""
     match = re.search(r"(\d+)\.(\d+)\.(\d+)", firmware_version)
-    return not match or tuple(int(x) for x in match.groups()) >= FIRST_FIRMWARE_WITH_DEVICES_INFO
+    return not match or tuple(int(x) for x in match.groups()) >= first
+
+
+def supports_devices_info(firmware_version: str) -> bool:
+    """Firmware older than 2.1.0 ignores 0xE4."""
+    return _at_least(firmware_version, FIRST_FIRMWARE_WITH_DEVICES_INFO)
+
+
+def supports_imu_range(firmware_version: str) -> bool:
+    """Firmware older than 2.4.0 ignores 0xE6 and 0xE7, and runs at ±2 g / ±250 dps."""
+    return _at_least(firmware_version, FIRST_FIRMWARE_WITH_IMU_RANGE)
+
+
+def parse_imu_range(data: bytes) -> Optional[List[Optional[ImuRange]]]:
+    """Each finger's range, None where unknown; None for a reply of the wrong size."""
+    if len(data) != IMU_RANGE_REPLY_SIZE:
+        return None
+    ranges = []
+    for f in range(NUM_FINGERS):
+        accel, gyro = data[2 * f], data[2 * f + 1]
+        known = accel < len(ACCEL_FULL_SCALE_G) and gyro < len(GYRO_FULL_SCALE_DPS)
+        ranges.append(ImuRange(accel, gyro) if known else None)
+    return ranges
+
+
+def read_imu_range(serial_port, timeout: float = REPLY_TIMEOUT_S) -> Optional[List[Optional[ImuRange]]]:
+    """None when the hub doesn't answer, as before 2.4.0."""
+    data = request_reply(serial_port, USB_COMMAND_GET_IMU_RANGE, IMU_RANGE_REPLY_SIZE, timeout)
+    return parse_imu_range(data) if data is not None else None
+
+
+def set_imu_range(serial_port, imu_range: ImuRange,
+                  timeout: float = REPLY_TIMEOUT_S) -> Optional[List[Optional[ImuRange]]]:
+    """The range each finger applied, which differs from imu_range where a finger refused it; None when the hub
+    doesn't answer. Not while streaming: the input is flushed."""
+    data = request_reply(serial_port, USB_COMMAND_SET_IMU_RANGE, IMU_RANGE_REPLY_SIZE, timeout,
+                         bytes([imu_range.accel, imu_range.gyro]))
+    return parse_imu_range(data) if data is not None else None
