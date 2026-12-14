@@ -64,8 +64,8 @@ Static Tactile (7x4 pressure grid, baseline-subtracted):
 
 Dynamic Tactile: 4
 
-Accelerometer:  X=44, Y=16244, Z=728
-Gyroscope:      X=-127, Y=111, Z=-98
+Accelerometer:  X=0.021, Y=0.991, Z=0.044 g
+Gyroscope:      X=-7.7, Y=6.8, Z=-6.0 dps
 Timestamp:      27678
 ```
 
@@ -102,9 +102,11 @@ public:
     // Constructor: Opens port and starts data collection. period_ms is 1 to
     // 255; outside that range the port is not opened. The callback runs on
     // the read thread; an exception it throws ends collection.
+    // Before streaming, it selects imuRange on hub firmware 2.4.0 and later.
     RobotiqTactileSensor(const char* portName,
                          void (*dataCallback)(const Fingers&),
-                         unsigned int period_ms = 1);
+                         unsigned int period_ms = 1,
+                         ImuRange imuRange = IMU_RANGE_MAX);
 
     // Destructor: Stops thread and closes port
     ~RobotiqTactileSensor();
@@ -127,10 +129,53 @@ public:
     // Query the firmware version; needs data collection running
     bool getFirmwareVersion(std::string& version, unsigned int timeout_ms = 2000);
 
+    // Read the IMU range of each finger (0xE6); IMU_RANGE_DEFAULT before
+    // firmware 2.4.0. Needs data collection running
+    bool getImuRange(ImuRanges& ranges, unsigned int timeout_ms = 1000);
+
+    // Select the IMU range of both fingers (0xE7); needs firmware 2.4.0 and
+    // data collection running
+    bool setImuRange(const ImuRange& range, unsigned int timeout_ms = 1000);
+
     // Average 1000 samples into baseline
     bool findBaseline(Fingers& baseline);
 };
 ```
+
+### IMU range
+
+The accelerometer and gyroscope values are raw counts. Their scale depends on
+the IMU range, which the host selects on hub firmware 2.4.0 and later (see
+[USB_PROTOCOL.md](../USB_PROTOCOL.md#imu-full-scale)):
+
+| `AccelRange` | Counts per g | `GyroRange` | Counts per dps |
+|---|---|---|---|
+| `G2` | 16384 | `Dps250` | 131 |
+| `G4` | 8192 | `Dps500` | 65.5 |
+| `G8` | 4096 | `Dps1000` | 32.8 |
+| `G16` | 2048 | `Dps2000` | 16.4 |
+
+**The SDK selects the widest range, ±16 g / ±2000 dps, when it connects**, and
+before streaming starts, so every sample it delivers is at that range. Earlier
+versions of the SDK left the hub at ±2 g / ±250 dps: on firmware 2.4.0, the
+raw counts are now 8 times smaller. To keep the old scale, pass
+`IMU_RANGE_DEFAULT` to the constructor. A hub before firmware 2.4.0 has only
+±2 g / ±250 dps, whatever the constructor asks.
+
+Scale with the range the hub reports:
+
+```cpp
+ImuRanges ranges = {};
+if (sensor.getImuRange(ranges) && ranges.known[0])
+{
+    double g = data.finger[0].accelerometer[1] / lsbPerG(ranges.finger[0].accel);
+    double dps = data.finger[0].gyroscope[0] / lsbPerDps(ranges.finger[0].gyro);
+}
+```
+
+`setImuRange()` changes the range while streaming: samples delivered after it
+returns are at the new range. A finger the hub has no range for (`known` false)
+is reconnecting, and takes the range the SDK selected a few milliseconds later.
 
 ### Data Structures
 
@@ -139,8 +184,8 @@ struct FingerData
 {
     uint16_t staticTactile[28];      // 4x7 pressure array (row-major)
     int16_t dynamicTactile[1];       // Change in pressure
-    int16_t accelerometer[3];        // X, Y, Z (raw ADC values)
-    int16_t gyroscope[3];            // X, Y, Z (raw ADC values)
+    int16_t accelerometer[3];        // X, Y, Z (raw counts, see IMU range)
+    int16_t gyroscope[3];            // X, Y, Z (raw counts, see IMU range)
     int16_t magnetometer[3];         // X, Y, Z (raw ADC values)
     int16_t freebyte;             // unassigned byte (raw ADC value)
     uint16_t baseline[FINGER_STATIC_TACTILE_COUNT]; //place to save a baseline value to bias the sensors
