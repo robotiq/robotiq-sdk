@@ -1,0 +1,5 @@
+[project]
+name = "robotiq-connector"
+version = "0.0.0"
+requires-python = ">=3.12"
+dependencies = ["robotiq-mcp==3.4.0"]

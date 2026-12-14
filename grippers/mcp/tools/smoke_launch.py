@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Start the MCP server from a command and check that it answers.
 
-The command is what a client runs: the installed `robotiq-mcp`, or the `uvx` launcher of the plugin. The server
+The command is what a client runs: the installed `robotiq-mcp`, or the `uv run` launcher of the plugin. The server
 starts with a simulated 2F-85, so no gripper and no serial port are needed. The script sends the MCP handshake,
 lists the tools, asks for the grippers and for the health of the first one, then closes the server's input. It
 reads nothing but the standard library, so it runs outside the server's environment, on Linux, macOS and Windows.

@@ -51,19 +51,77 @@ MANIFEST = {
     "icon": "./assets/robotiq-logo.png",
     "network": {"hosts": HOSTS},
 }
+ROOT = "${CLAUDE_PLUGIN_ROOT}"
 SERVERS = {
     "mcpServers": {
         "gripper": {
-            "command": "uvx",
-            "args": ["robotiq-mcp==3.2.0"],
+            "command": "uv",
+            "args": [
+                "run",
+                "--directory",
+                ROOT,
+                "--project",
+                ROOT,
+                "--frozen",
+                "--isolated",
+                "--no-dev",
+                "--no-build",
+                "--no-config",
+                "--no-python-downloads",
+                f"{ROOT}/server.py",
+            ],
         }
     }
 }
-SKILL_BODY = "Check that uv is installed. To see the real error, run uvx robotiq-mcp==3.2.0 in a terminal.\n"
+SCRIPT = "from robotiq_mcp.server import main\n\nmain()\n"
+HEADER = (
+    b"# Copyright (c) 2026 Robotiq, Inc.\n#\n# Licensed under the BSD-3-Clause license; see LICENSE for details.\n\n"
+)
+BLOCK = b"# /// script\n# dependencies = []\n# ///\n"
+FLOOR_TEXT = f"It needs uv {check.UV_FLOOR} or later.\n"
+COMMAND_TEXT = f"It starts {check.launcher_command()}.\n"
+SKILL_BODY = f"Check that uv {check.UV_FLOOR} or later is installed. For the real error, see the README.\n"
 SKILL = f"---\nname: gripper-setup\ndescription: Set up the Robotiq gripper tools.\n---\n\n{SKILL_BODY}"
-README = f"Let Claude drive a gripper. It runs uvx robotiq-mcp==3.2.0 and nothing else. {HOSTS_TEXT}"
+README = (
+    "Let Claude drive a gripper. It runs uvx robotiq-mcp==3.2.0 and nothing else. "
+    f"{COMMAND_TEXT}{FLOOR_TEXT}{HOSTS_TEXT}"
+)
 NOTICE = "This is a gripper. Keep clear of the fingers."
 BACKEND = 'SAFETY_NOTICE = (\n    "This is a gripper. "\n    "Keep clear of the fingers."\n)\n'
+
+
+def project(version: str = "3.2.0") -> str:
+    return (
+        f'[project]\nname = "robotiq-connector"\nversion = "0.0.0"\nrequires-python = ">=3.12"\n'
+        f'dependencies = ["robotiq-mcp=={version}"]\n'
+    )
+
+
+PYPI = 'source = { registry = "https://pypi.org/simple" }'
+WHEEL = '{ url = "https://files.pythonhosted.org/packages/aa/bb/x.whl", hash = "sha256:' + "0" * 64 + '" }'
+
+
+def package(name: str, version: str = "1.0.0", source: str = PYPI, wheels: str | None = None) -> str:
+    listed = f"wheels = [\n    {WHEEL if wheels is None else wheels},\n]\n" if wheels != "" else ""
+    return f'\n[[package]]\nname = "{name}"\nversion = "{version}"\n{source}\n{listed}'
+
+
+def second_project(version: str) -> str:
+    return (
+        '\n[[package]]\nname = "robotiq-connector-copy"\nversion = "0.0.0"\nsource = { virtual = "." }\n\n'
+        f'[package.metadata]\nrequires-dist = [{{ name = "robotiq-mcp", specifier = "=={version}" }}]\n'
+    )
+
+
+def lock(version: str = "3.2.0", extra: str = "") -> str:
+    return (
+        'version = 1\nrequires-python = ">=3.12"\n\n'
+        '[[package]]\nname = "robotiq-connector"\nversion = "0.0.0"\nsource = { virtual = "." }\n'
+        'dependencies = [\n    { name = "robotiq-mcp" },\n]\n\n'
+        f'[package.metadata]\nrequires-dist = [{{ name = "robotiq-mcp", specifier = "=={version}" }}]\n'
+        + package("robotiq-mcp", version)
+        + extra
+    )
 
 
 def png(width: int, height: int) -> bytes:
@@ -91,6 +149,9 @@ def write_tree(root: Path) -> None:
     write_json(root / ".claude-plugin" / "marketplace.json", MARKETPLACE)
     write_json(plugin / ".claude-plugin" / "plugin.json", MANIFEST)
     write_json(plugin / ".mcp.json", SERVERS)
+    (plugin / "pyproject.toml").write_text(project())
+    (plugin / "uv.lock").write_text(lock())
+    (plugin / "server.py").write_text(SCRIPT)
     (plugin / "assets").mkdir()
     (plugin / "assets" / "robotiq-logo.png").write_bytes(png(512, 512))
     (plugin / "skills" / "gripper-setup").mkdir(parents=True)
@@ -174,6 +235,8 @@ class CheckTest(unittest.TestCase):
         self.plugin = self.root / "claude-plugin" / "robotiq-connector"
         self.manifest = self.plugin / ".claude-plugin" / "plugin.json"
         self.servers = self.plugin / ".mcp.json"
+        self.project = self.plugin / "pyproject.toml"
+        self.lock = self.plugin / "uv.lock"
         self.marketplace = self.root / ".claude-plugin" / "marketplace.json"
         write_tree(self.root)
 
@@ -202,6 +265,25 @@ class CheckTest(unittest.TestCase):
 
     def set_server(self, **changes: object) -> Callable[[], None]:
         return lambda: update_json(self.servers, lambda data: data["mcpServers"]["gripper"].update(changes))
+
+    def set_pin(self, version: str) -> Callable[[], None]:
+        def apply() -> None:
+            self.project.write_text(project(version))
+            self.lock.write_text(lock(version))
+
+        return apply
+
+    def set_lock(self, text: str) -> Callable[[], None]:
+        def apply() -> None:
+            self.lock.write_text(text)
+
+        return apply
+
+    def set_project(self, text: str) -> Callable[[], None]:
+        def apply() -> None:
+            self.project.write_text(text)
+
+        return apply
 
     def set_manifest(self, change: Callable[[Any], None]) -> Callable[[], None]:
         return lambda: update_json(self.manifest, change)
@@ -235,25 +317,25 @@ class CheckTest(unittest.TestCase):
         self.build()
         self.assertEqual(self.rules(), set())
 
-    def test_the_launcher_is_uvx_with_one_exact_pin(self) -> None:
+    def test_the_launcher_is_uv_run_with_the_fixed_options(self) -> None:
+        args = SERVERS["mcpServers"]["gripper"]["args"]
         self.expect(
             "launcher",
             {
-                "unpinned": self.set_server(args=["robotiq-mcp"]),
-                "range": self.set_server(args=["robotiq-mcp>=3"]),
-                "two-part version": self.set_server(args=["robotiq-mcp==3.2"]),
-                "trailing newline": self.set_server(args=["robotiq-mcp==3.2.0\n"]),
-                "non-ASCII digit": self.set_server(args=["robotiq-mcp==٣.2.0"]),
-                "extra argument": self.set_server(args=["robotiq-mcp==3.2.0", "--extra"]),
-                "other package": self.set_server(args=["other==1.0.0"]),
-                "other command": self.set_server(command="npx"),
+                "other command": self.set_server(command="uvx"),
+                "no arguments to run": self.set_server(args=[]),
+                "a dropped option": self.set_server(args=[arg for arg in args if arg != "--frozen"]),
+                "an added option": self.set_server(args=[*args[:-1], "--python", "3.12", args[-1]]),
+                "options in another order": self.set_server(args=[args[0], *args[3:5], *args[1:3], *args[5:]]),
+                "another script": self.set_server(args=[*args[:-1], f"{ROOT}/other.py"]),
+                "a package instead of the script": self.set_server(args=[*args[:-1], "robotiq-mcp==3.2.0"]),
                 "working directory": self.set_server(cwd="/tmp"),
                 "environment variable": self.set_server(env={"HOME": "/tmp"}),
                 "option reference": self.set_server(env={"ROBOTIQ_GRIPPER_MODEL": "${user_config.gripper_model}"}),
             },
         )
 
-    def test_the_launcher_names_the_server_gripper_and_has_exactly_one_pin_argument(self) -> None:
+    def test_the_launcher_names_the_server_gripper_and_has_no_other_server(self) -> None:
         def rename_server() -> None:
             update_json(self.servers, lambda d: d["mcpServers"].update(robotiq=d["mcpServers"].pop("gripper")))
 
@@ -271,11 +353,129 @@ class CheckTest(unittest.TestCase):
             },
         )
 
+    def test_the_project_depends_on_one_exact_pin_and_on_nothing_else(self) -> None:
+        def dependencies(*names: str) -> Callable[[], None]:
+            listed = ", ".join(f'"{name}"' for name in names)
+
+            def apply() -> None:
+                self.project.write_text(project().replace('"robotiq-mcp==3.2.0"', listed))
+
+            return apply
+
+        self.expect(
+            "project",
+            {
+                "unpinned": dependencies("robotiq-mcp"),
+                "range": dependencies("robotiq-mcp>=3"),
+                "two-part version": dependencies("robotiq-mcp==3.2"),
+                "trailing newline": dependencies("robotiq-mcp==3.2.0\\n"),
+                "non-ASCII digit": dependencies("robotiq-mcp==٣.2.0"),
+                "other package": dependencies("other==1.0.0"),
+                "second dependency": dependencies("robotiq-mcp==3.2.0", "other==1.0.0"),
+                "no dependency": dependencies(),
+                "dependency from a URL": dependencies("robotiq-mcp @ https://example.org/robotiq_mcp.whl"),
+                "build system": self.set_project(
+                    project() + '\n[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n'
+                ),
+                "tool table": self.set_project(project() + "\n[tool.uv]\nmanaged = true\n"),
+                "dependency group": self.set_project(project() + '\n[dependency-groups]\ndev = ["other"]\n'),
+                "dynamic field": self.set_project(project().replace('version = "0.0.0"', 'dynamic = ["version"]')),
+                "extra field": self.set_project(project() + 'description = "x"\n'),
+                "older Python": self.set_project(project().replace(">=3.12", ">=3.11")),
+                "pinned Python": self.set_project(project().replace(">=3.12", "==3.12.*")),
+            },
+        )
+
+    def test_the_lock_fixes_the_pin_and_every_package_to_wheels_from_pypi(self) -> None:
+        def without_robotiq_mcp() -> str:
+            return lock().split('[[package]]\nname = "robotiq-mcp"')[0]
+
+        other = "https://example.org/x.whl"
+        self.expect(
+            "lock",
+            {
+                "another version": self.set_lock(lock("3.3.0")),
+                "locked for another requirement": self.set_lock(
+                    lock().replace('specifier = "==3.2.0"', 'specifier = "==3.1.0"')
+                ),
+                "robotiq-mcp without a version": self.set_lock(
+                    lock().replace('name = "robotiq-mcp"\nversion = "3.2.0"\n', 'name = "robotiq-mcp"\n')
+                ),
+                "package of another version": self.set_lock(
+                    lock().replace('name = "robotiq-mcp"\nversion = "3.2.0"', 'name = "robotiq-mcp"\nversion = "3.1.0"')
+                ),
+                "no robotiq-mcp": self.set_lock(without_robotiq_mcp()),
+                "no project entry": self.set_lock(
+                    'version = 1\nrequires-python = ">=3.12"\n' + package("robotiq-mcp", "3.2.0")
+                ),
+                "another Python": self.set_lock(
+                    lock().replace('requires-python = ">=3.12"', 'requires-python = ">=3.11"')
+                ),
+                "no project": self.set_lock(lock().replace('source = { virtual = "." }', PYPI)),
+                "package without wheels": self.set_lock(lock(extra=package("other", wheels=""))),
+                "package with an empty list of wheels": self.set_lock(
+                    lock(extra=package("other").replace(WHEEL, "").replace("wheels = [\n    ,\n]", "wheels = []"))
+                ),
+                "package from git": self.set_lock(
+                    lock(extra=package("other", source='source = { git = "https://example.org/o.git" }'))
+                ),
+                "package from a path": self.set_lock(
+                    lock(extra=package("other", source='source = { directory = "../o" }'))
+                ),
+                "package from a URL": self.set_lock(
+                    lock(extra=package("other", source=f'source = {{ url = "{other}" }}'))
+                ),
+                "package from another registry": self.set_lock(
+                    lock(extra=package("other", source='source = { registry = "https://example.org/simple" }'))
+                ),
+                "wheel without a hash": self.set_lock(
+                    lock(extra=package("other", wheels='{ url = "https://files.pythonhosted.org/packages/o.whl" }'))
+                ),
+                "wheel from another host": self.set_lock(
+                    lock(extra=package("other", wheels='{ url = "https://example.org/o.whl", hash = "sha256:0" }'))
+                ),
+                "good wheel and a wheel from another host": self.set_lock(
+                    lock(
+                        extra=package(
+                            "other", wheels=f'{WHEEL},\n    {{ url = "https://example.org/o.whl", hash = "sha256:0" }}'
+                        )
+                    )
+                ),
+                "good wheel and a wheel without a hash": self.set_lock(
+                    lock(
+                        extra=package(
+                            "other", wheels=f'{WHEEL},\n    {{ url = "https://files.pythonhosted.org/packages/o.whl" }}'
+                        )
+                    )
+                ),
+                "second project": self.set_lock(lock(extra=second_project(version="3.2.0"))),
+            },
+        )
+
+    def test_a_lock_with_other_packages_from_pypi_is_accepted(self) -> None:
+        self.build()
+        self.set_lock(lock(extra=package("anyio") + package("pydantic")))()
+        self.assertEqual(self.rules(), set())
+
+    def test_a_project_that_moves_on_without_the_lock_is_refused(self) -> None:
+        self.build()
+        self.set_project(project("3.3.0"))()
+        self.assertEqual(self.rules(), {"lock", "readme"})
+
+    def test_the_script_holds_no_inline_dependencies(self) -> None:
+        self.expect(
+            "script",
+            {
+                "script block": self.add("server.py", BLOCK + SCRIPT.encode()),
+                "script block after the licence header": self.add("server.py", HEADER + BLOCK + SCRIPT.encode()),
+                "script block at the end": self.add("server.py", SCRIPT.encode() + b"\n" + BLOCK),
+            },
+        )
+
     def test_a_pin_with_multi_digit_parts_is_accepted(self) -> None:
         self.build()
-        self.set_server(args=["robotiq-mcp==3.10.12"])()
+        self.set_pin("3.10.12")()
         self.add("README.md", README.replace("3.2.0", "3.10.12").encode())()
-        self.add("skills/gripper-setup/SKILL.md", SKILL.replace("3.2.0", "3.10.12").encode())()
         self.assertEqual(self.rules(), set())
 
     def test_the_plugin_declares_no_options(self) -> None:
@@ -384,6 +584,13 @@ class CheckTest(unittest.TestCase):
             "files",
             {
                 "uv.toml": self.add("uv.toml"),
+                ".python-version": self.add(".python-version", b"3.12\n"),
+                "requirements.txt": self.add("requirements.txt"),
+                "setup.py": self.add("setup.py"),
+                "Dockerfile": self.add("Dockerfile"),
+                "virtual environment": self.add(".venv/pyvenv.cfg"),
+                "missing script": lambda: (self.plugin / "server.py").unlink(),
+                "large lock file": self.add("uv.lock", lock().encode() + b"#" * 262_144),
                 ".npmrc": self.add(".npmrc"),
                 "bunfig.toml": self.add("bunfig.toml"),
                 "bin directory": self.add("bin/tool"),
@@ -393,6 +600,7 @@ class CheckTest(unittest.TestCase):
                 "binary file": self.add("blob.bin", b"\xff\xfe\x00\x01"),
                 "second skill": self.add("skills/other/SKILL.md"),
                 "missing README": lambda: (self.plugin / "README.md").unlink(),
+                "missing skill": lambda: (self.plugin / "skills" / "gripper-setup" / "SKILL.md").unlink(),
                 "symbolic link": symlink,
                 "large text file": self.add("README.md", README.encode() + b"a" * (262_144 - len(README.encode()))),
                 "binary README": self.add("README.md", b"\xff\xfe\x00\x01"),
@@ -465,7 +673,7 @@ class CheckTest(unittest.TestCase):
 
     def test_the_readme_names_the_launchers_pin_and_no_other_version(self) -> None:
         def readme(text: str) -> Callable[[], None]:
-            return self.add("README.md", (text + HOSTS_TEXT).encode())
+            return self.add("README.md", (text + COMMAND_TEXT + FLOOR_TEXT + HOSTS_TEXT).encode())
 
         self.expect(
             "readme",
@@ -478,31 +686,81 @@ class CheckTest(unittest.TestCase):
             },
         )
 
-    def test_the_skill_names_the_launchers_pin_and_no_other_version(self) -> None:
+    def test_the_skill_may_name_no_pin_but_not_another_version(self) -> None:
         def skill(text: str) -> Callable[[], None]:
             return self.add(
                 "skills/gripper-setup/SKILL.md",
-                f"---\nname: gripper-setup\ndescription: Set up.\n---\n\n{text}".encode(),
+                f"---\nname: gripper-setup\ndescription: Set up.\n---\n\n{text}{FLOOR_TEXT}".encode(),
             )
 
+        self.build()
+        skill("Check that uv is installed.\n")()
+        self.assertEqual(self.rules(), set())
         self.expect(
             "skill",
             {
-                "no pin": skill("Check that uv is installed.\n"),
                 "an older pin": skill("Run uvx robotiq-mcp==3.1.0 to see the error.\n"),
                 "the right pin and an older one": skill(f"{SKILL_BODY}Older: robotiq-mcp==3.1.0.\n"),
                 "the right pin and a release candidate": skill(f"{SKILL_BODY}Or robotiq-mcp==3.2.0rc1.\n"),
             },
         )
 
-    def test_a_launcher_that_moves_on_leaves_the_readme_and_the_skill_behind(self) -> None:
+    def test_the_readme_gives_the_command_of_the_launcher(self) -> None:
+        self.expect(
+            "readme",
+            {
+                "no command": self.add("README.md", README.replace(COMMAND_TEXT, "").encode()),
+                "a dropped option": self.add("README.md", README.replace("--frozen ", "").encode()),
+                "options in another order": self.add(
+                    "README.md", README.replace("--frozen --isolated", "--isolated --frozen").encode()
+                ),
+                "folder without quotes": self.add(
+                    "README.md", README.replace('"<plugin folder>"', "<plugin folder>").encode()
+                ),
+            },
+        )
+
+    def test_the_readme_and_the_skill_name_the_uv_version_the_plugin_needs_and_no_other(self) -> None:
+        def skill(text: str) -> Callable[[], None]:
+            return self.add("skills/gripper-setup/SKILL.md", text.encode())
+
+        self.expect(
+            "uv-version",
+            {
+                "README without a version": self.add("README.md", README.replace(FLOOR_TEXT, "").encode()),
+                "README with an older version": self.add(
+                    "README.md", README.replace(check.UV_FLOOR, "0.6.10").encode()
+                ),
+                "README with the right version and an older one": self.add(
+                    "README.md", f"{README}Older uv 0.6.10 fails.\n".encode()
+                ),
+                "skill without a version": skill(SKILL.replace(f"uv {check.UV_FLOOR} or later", "uv")),
+                "skill with an older version": skill(SKILL.replace(check.UV_FLOOR, "0.6.10")),
+                "skill with the right version and a newer one": skill(f"{SKILL}Or uv 0.13.13.\n"),
+            },
+        )
+
+    def test_other_version_numbers_are_not_read_as_the_uv_version(self) -> None:
+        for label, text in {
+            "version at the end of a sentence": README.replace(
+                f"uv {check.UV_FLOOR} or later.", f"uv {check.UV_FLOOR}."
+            ),
+            "other programs": f"{README}Claude Code 2.1.246 or later runs Python 3.12.10, plugin 1.0.1 and 10.0.1.\n"
+            "Build 2.0.1.2 and 0.6.10.1 are other programs.\n",
+        }.items():
+            with self.subTest(label):
+                self.build()
+                self.add("README.md", text.encode())()
+                self.assertEqual(self.rules(), set())
+
+    def test_a_pin_that_moves_on_leaves_the_readme_behind(self) -> None:
         self.build()
-        self.set_server(args=["robotiq-mcp==3.3.0"])()
-        self.assertEqual(self.rules(), {"readme", "skill"})
+        self.set_pin("3.3.0")()
+        self.assertEqual(self.rules(), {"readme"})
 
     def test_the_readme_may_end_a_sentence_with_the_pin_or_name_another_package(self) -> None:
         for label, text in {
-            "pin at the end of a sentence": f"Run uvx robotiq-mcp==3.2.0.\n{HOSTS_TEXT}",
+            "pin at the end of a sentence": f"Run uvx robotiq-mcp==3.2.0.\n{COMMAND_TEXT}{FLOOR_TEXT}{HOSTS_TEXT}",
             "package with a longer name": f"{README}See my-robotiq-mcp==1.0.0.\n",
         }.items():
             with self.subTest(label):
@@ -557,6 +815,9 @@ class CheckTest(unittest.TestCase):
                 "not a list of names": self.set_manifest(lambda d: d.update(network={"hosts": [1]})),
                 "empty name": self.set_manifest(lambda d: d.update(network={"hosts": ["pypi.org", ""]})),
                 "a string": self.set_manifest(lambda d: d.update(network={"hosts": "pypi.org"})),
+                "without the host of the wheels": self.set_manifest(
+                    lambda d: d.update(network={"hosts": ["pypi.org"]})
+                ),
             },
         )
 
@@ -619,6 +880,18 @@ class CheckTest(unittest.TestCase):
         self.build()
         self.servers.unlink()
         self.assertEqual(self.rules(), {"structure"})
+
+    def test_a_missing_or_unreadable_project_or_lock_is_reported_as_a_structure_problem(self) -> None:
+        self.expect(
+            "structure",
+            {
+                "no project file": lambda: self.project.unlink(),
+                "no lock file": lambda: self.lock.unlink(),
+                "project that is not TOML": self.set_project("[project\n"),
+                "lock that is not TOML": self.set_lock("[[package\n"),
+                "lock that is not text": self.add("uv.lock", b"\xff\xfe\x00\x01"),
+            },
+        )
 
     def test_invalid_json_is_reported_as_a_structure_problem(self) -> None:
         self.build()
