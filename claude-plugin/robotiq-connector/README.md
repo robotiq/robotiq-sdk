@@ -2,7 +2,7 @@
 
 Let Claude Code open, close, move and read a Robotiq 2F gripper connected to your computer by USB.
 
-**Claude Code is the only supported client.** Use the plugin in Claude Code, running on the computer the gripper is plugged into: in a terminal, in an IDE, or in the Code tab of the Claude desktop app. It is not supported in Claude chat (in a browser, in the desktop app or in a mobile app), in Cowork, or in Claude Code on the web or any other cloud session. Chat does not run a plugin's local program, and a cloud session runs on Anthropic's servers, which cannot reach your USB port. If you ask there, Claude tells you so.
+**Claude Code is the only supported client of this plugin.** Use the plugin in Claude Code, running on the computer the gripper is plugged into: in a terminal, in an IDE, or in the Code tab of the Claude desktop app. It is not supported in Claude chat (in a browser, in the desktop app or in a mobile app), in Cowork, or in Claude Code on the web or any other cloud session. Chat does not run a plugin's local program, and a cloud session runs on Anthropic's servers, which cannot reach your USB port. If you ask there, Claude tells you so.
 
 You talk to the gripper in plain words, such as "open it", "close it slowly on the part" or "how wide is it open?". Claude moves the gripper and tells you how the move ended.
 
