@@ -58,9 +58,13 @@ INTERFACE = {
     "longDescription": "Open, close, move and read a Robotiq 2F gripper connected to your computer by USB.",
     "developerName": "Robotiq",
     "category": "Developer Tools",
+    "capabilities": ["Move a gripper", "Read a gripper"],
     "websiteURL": WEBSITE,
     "supportURL": "https://github.com/robotiq/robotiq-sdk/issues",
     "privacyPolicyURL": "https://github.com/robotiq/robotiq-sdk/blob/main/openai-plugin/PRIVACY.md",
+    "defaultPrompt": ["What is the gripper's opening right now?"],
+    "composerIcon": "./assets/robotiq-logo.png",
+    "logo": "./assets/robotiq-logo.png",
 }
 MANIFEST = {
     "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
@@ -449,6 +453,9 @@ class CheckTest(unittest.TestCase):
                 "no category": lambda: self.set_manifest(
                     lambda d: d["extensions"]["com.openai"]["interface"].pop("category")
                 )(),
+                "four prompts": self.set_interface(defaultPrompt=["a", "b", "c", "d"]),
+                "a long prompt": self.set_interface(defaultPrompt=["a" * 129]),
+                "a prompt that is not text": self.set_interface(defaultPrompt=[1]),
                 "a display name that is not text": self.set_interface(displayName=5),
             },
         )
@@ -457,10 +464,30 @@ class CheckTest(unittest.TestCase):
         self.expect(
             "interface",
             {
+                "twenty-one capabilities": self.set_interface(capabilities=[f"c{n}" for n in range(21)]),
+                "an empty capability": self.set_interface(capabilities=["a", ""]),
+                "a long capability": self.set_interface(capabilities=["a" * 121]),
+                "a capability on two lines": self.set_interface(capabilities=["a\nb"]),
+                "a capability of spaces": self.set_interface(capabilities=["   "]),
+                "a capability that is not text": self.set_interface(capabilities=[1]),
+                "a prompt of spaces": self.set_interface(defaultPrompt=["   "]),
+                "prompts that are a number": self.set_interface(defaultPrompt=5),
+                "a prompt that differs only in width": self.set_interface(
+                    defaultPrompt=["Open it", "\uff2f\uff50\uff45\uff4e it"]
+                ),
+                "capabilities that are not a list": self.set_interface(capabilities="a"),
                 "a display name on two lines": self.set_interface(displayName="a\nb"),
                 "a short description of spaces": self.set_interface(shortDescription="   "),
+                "a prompt on two lines": self.set_interface(defaultPrompt=["a\nb"]),
+                "a prompt that mentions a server": self.set_interface(defaultPrompt=["Ask @gripper to open"]),
+                "the same prompt twice": self.set_interface(defaultPrompt=["Open it", " Open   it "]),
             },
         )
+
+    def test_a_single_prompt_may_be_given_as_text(self) -> None:
+        self.build()
+        self.set_interface(defaultPrompt="What is the opening?")()
+        self.assertEqual(self.rules(), set())
 
     def test_the_listing_text_may_sit_exactly_on_the_lengths(self) -> None:
         self.build()
@@ -502,6 +529,36 @@ class CheckTest(unittest.TestCase):
             },
         )
 
+    def test_the_icons_are_square_pngs_of_a_usable_size_inside_the_plugin(self) -> None:
+        self.expect(
+            "icon",
+            {
+                "no logo": lambda: self.set_manifest(
+                    lambda d: d["extensions"]["com.openai"]["interface"].pop("logo")
+                )(),
+                "no composer icon": lambda: self.set_manifest(
+                    lambda d: d["extensions"]["com.openai"]["interface"].pop("composerIcon")
+                )(),
+                "a path without the dot": self.set_interface(logo="assets/robotiq-logo.png"),
+                "a path that leaves the plugin": self.set_interface(logo="./../README.md"),
+                "a missing file": self.set_interface(logo="./assets/missing.png"),
+                "not a png": self.set_interface(logo="./README.md"),
+            },
+        )
+
+    def test_a_logo_that_is_not_square_or_is_out_of_range_is_refused(self) -> None:
+        for label, (width, height) in {
+            "wide": (512, 256),
+            "small": (47, 47),
+            "large": (4097, 4097),
+        }.items():
+            with self.subTest(label):
+                self.build()
+                data = png(width, height)
+                self.write("assets/robotiq-logo.png", data)()
+                self.write("assets/robotiq-logo.png", data, under="claude")()
+                self.assertEqual(self.rules(), {"icon"})
+
     def test_the_author_the_repository_and_the_license_are_text_and_the_author_has_only_known_keys(self) -> None:
         self.expect(
             "manifest",
@@ -533,12 +590,60 @@ class CheckTest(unittest.TestCase):
                 "a line separator": self.set_interface(shortDescription="a\u2028b"),
                 "a paragraph separator": self.set_interface(shortDescription="a\u2029b"),
                 "a developer name on two lines": self.set_interface(developerName="Robotiq\nInc"),
+                "a capability with a tab": self.set_interface(capabilities=["a\tb"]),
+                "a prompt with a zero width space": self.set_interface(defaultPrompt=["Open\u200b it"]),
                 "a long description with a carriage return": self.set_interface(longDescription="a\rb"),
             },
         )
         self.build()
         self.set_interface(longDescription="one\ntwo")()
         self.assertEqual(self.rules(), set())
+
+    def test_the_limits_of_the_lists_and_of_the_icon_sizes_include_the_limit(self) -> None:
+        self.build()
+        self.set_interface(
+            capabilities=["a" * 120] * 20, defaultPrompt=["a" * 127 + "b", "a" * 127 + "c", "a" * 127 + "d"]
+        )()
+        self.set_manifest(lambda d: d.update(version="1.0.0"))()
+        self.assertEqual(self.rules(), set())
+        for good in ("a" * 64, "robotiq2-connector"):
+            with self.subTest(good):
+                self.build()
+                self.rename(good)()
+                self.assertEqual(self.rules(), set())
+        for size in (48, 4096):
+            with self.subTest(size):
+                self.build()
+                self.write("assets/robotiq-logo.png", png(size, size))()
+                self.write("assets/robotiq-logo.png", png(size, size), under="claude")()
+                self.assertEqual(self.rules(), set())
+
+    def test_a_logo_that_is_not_a_whole_png_is_refused_without_a_crash(self) -> None:
+        for label, data in {
+            "tall": png(256, 512),
+            "cut short": b"\x89PNG\r\n\x1a\n" + b"\x00" * 4,
+            "square but not a png": b"x" * 16 + struct.pack(">II", 512, 512) + b"x" * 8,
+        }.items():
+            with self.subTest(label):
+                self.build()
+                self.write("assets/robotiq-logo.png", data)()
+                self.write("assets/robotiq-logo.png", data, under="claude")()
+                self.assertEqual(self.rules(), {"icon"})
+        self.build()
+        self.set_interface(logo="./assets")()
+        self.assertEqual(self.rules(), {"icon"})
+
+    def test_a_logo_path_has_no_parent_segment(self) -> None:
+        self.expect(
+            "icon",
+            {
+                "a parent segment inside the plugin": self.set_interface(logo="./assets/../assets/robotiq-logo.png"),
+                "a path out of the plugin to a png": lambda: (
+                    self.write("../outside.png", LOGO)(),
+                    self.set_interface(logo="./../outside.png")(),
+                )[1],
+            },
+        )
 
     def test_the_command_line_exits_with_the_status_of_the_findings(self) -> None:
         self.build()
@@ -575,6 +680,7 @@ class CheckTest(unittest.TestCase):
                 "an interface that is null": self.set_manifest(
                     lambda d: d["extensions"]["com.openai"].update(interface=None)
                 ),
+                "a logo path with a null character": self.set_interface(logo="./assets/\x00.png"),
             },
         )
 

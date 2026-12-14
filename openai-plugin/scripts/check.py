@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import re
+import struct
 import subprocess
 import sys
 import unicodedata
@@ -70,6 +71,8 @@ VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 TEXT_LIMITS = {"displayName": 30, "shortDescription": 30, "longDescription": 4000, "developerName": 80}
 DESCRIPTION_LIMIT = 1024
 KEYWORD_COUNT = 25
+CAPABILITY_COUNT = 20
+CAPABILITY_LIMIT = 120
 CATEGORIES = (
     "Productivity",
     "Creativity",
@@ -85,6 +88,10 @@ CATEGORIES = (
     "Entertainment",
     "Other",
 )
+PROMPT_LIMIT = 128
+PROMPT_COUNT = 3
+ICONS = ("composerIcon", "logo")
+ICON_SIZES = range(48, 4097)
 
 
 @dataclass(frozen=True)
@@ -222,12 +229,73 @@ def check_interface(interface: Any) -> list[Finding]:
                     f"{field} must be 1 to {limit} characters, not only spaces, with no control or invisible character",
                 )
             )
+    findings.extend(check_capabilities(interface.get("capabilities", [])))
     if interface.get("category") not in CATEGORIES:
         findings.append(Finding("interface", f"category must be one of {', '.join(CATEGORIES)}"))
     findings.extend(
         Finding("interface", f"{field} must be {link}") for field, link in LINKS.items() if interface.get(field) != link
     )
-    return findings
+    return [*findings, *check_prompts(interface.get("defaultPrompt", []))]
+
+
+def check_capabilities(capabilities: Any) -> list[Finding]:
+    if (
+        isinstance(capabilities, list)
+        and len(capabilities) <= CAPABILITY_COUNT
+        and all(
+            isinstance(entry, str) and entry.strip() and len(entry) <= CAPABILITY_LIMIT and is_supported_text(entry)
+            for entry in capabilities
+        )
+    ):
+        return []
+    return [
+        Finding(
+            "interface",
+            f"capabilities must be at most {CAPABILITY_COUNT} lines of text of 1 to {CAPABILITY_LIMIT} characters",
+        )
+    ]
+
+
+def check_prompts(declared: Any) -> list[Finding]:
+    prompts = [declared] if isinstance(declared, str) else declared
+    if not (
+        isinstance(prompts, list)
+        and len(prompts) <= PROMPT_COUNT
+        and all(
+            isinstance(prompt, str)
+            and prompt.strip()
+            and len(prompt) <= PROMPT_LIMIT
+            and is_supported_text(prompt)
+            and "@" not in prompt
+            for prompt in prompts
+        )
+    ):
+        return [
+            Finding(
+                "interface",
+                f"defaultPrompt must hold at most {PROMPT_COUNT} prompts of 1 to {PROMPT_LIMIT} characters, "
+                "each on one line and without an @ mention",
+            )
+        ]
+    normalised = [unicodedata.normalize("NFKC", " ".join(prompt.split())) for prompt in prompts]
+    if len(set(normalised)) != len(normalised):
+        return [Finding("interface", "defaultPrompt must not hold the same prompt twice")]
+    return []
+
+
+def check_icon(plugin: Path, field: str, declared: Any) -> list[Finding]:
+    if not isinstance(declared, str) or not declared.startswith("./") or ".." in Path(declared).parts:
+        return [Finding("icon", f"{field} must be a path inside the plugin that starts with ./ and has no ..")]
+    try:
+        data = (plugin / declared).read_bytes()
+    except OSError:
+        return [Finding("icon", f"{field}: {declared} does not exist")]
+    if not data.startswith(program.PNG_SIGNATURE) or len(data) < 24:
+        return [Finding("icon", f"{field}: {declared} is not a PNG")]
+    width, height = struct.unpack(">II", data[16:24])
+    if width != height or width not in ICON_SIZES:
+        return [Finding("icon", f"{field}: {declared} is {width}x{height}: it must be square, 48 to 4096 pixels")]
+    return []
 
 
 def check_files(root: Path, tracked: list[str]) -> list[Finding]:
@@ -261,6 +329,7 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
             *check_shared(root),
             *check_manifest(manifest),
             *(check_interface(interface) if listed else []),
+            *(finding for field in ICONS if listed for finding in check_icon(plugin, field, interface.get(field))),
             *check_files(root, files),
         ]
     except (AttributeError, TypeError, KeyError, ValueError) as error:
