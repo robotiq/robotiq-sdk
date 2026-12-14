@@ -6,6 +6,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -30,13 +31,50 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install --group claude-plugin/pyproject.toml:dev
           PYTHON="$RUNNER_TEMP/venv/bin/python" claude-plugin/scripts/check.sh --skip-validate
 
+  launcher:
+    name: launcher (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include: >-
+          ${{ fromJSON(format('[{0}{1}]',
+          '{"name": "ubuntu, uv latest", "os": "ubuntu-latest", "requirements": ".github/release-tools/requirements.txt"},
+          {"name": "ubuntu, uv floor", "os": "ubuntu-latest", "requirements": ".github/uv-floor/requirements.txt", "options": "--floor"},
+          {"name": "windows, uv latest", "os": "windows-latest", "requirements": ".github/release-tools/requirements.txt"}',
+          github.event_name != 'pull_request' && ', {"name": "macos arm64, uv latest", "os": "macos-latest", "requirements": ".github/release-tools/requirements.txt"},
+          {"name": "macos x86_64, uv latest", "os": "macos-latest", "requirements": ".github/release-tools/requirements.txt", "python": "cpython-3.12-macos-x86_64"}' || '')) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install uv
+        run: python -m pip install --require-hashes -r ${{ matrix.requirements }}
+      - name: Install the Python this leg asks for
+        if: matrix.python
+        env:
+          PYTHON_REQUEST: ${{ matrix.python }}
+        run: |
+          uv python install --no-bin --no-registry "$PYTHON_REQUEST"
+          echo "UV_PYTHON=$PYTHON_REQUEST" >> "$GITHUB_ENV"
+      - name: Start the launcher of the plugin
+        working-directory: claude-plugin
+        run: python -m scripts.smoke_plugin ${{ matrix.options }}
+
   # The one status check to require for the plugin, once a maintainer adds it
   # to the branch rules. Depends on every job above: add new jobs here, never
   # to the rule. `if: always()` makes it run when a dependency failed;
   # anything but success fails the gate.
   plugin-ci-gate:
     if: always()
-    needs: [plugin-checks]
+    needs: [plugin-checks, launcher]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
