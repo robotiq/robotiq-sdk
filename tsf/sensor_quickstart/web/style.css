@@ -123,6 +123,7 @@ header h1 {
 }
 
 .refresh-warning::before { content: "\26A0  "; }  /* warning sign */
+#imu-range-note:empty { display: none; }
 
 /* Tabs -------------------------------------------------------------------- */
 

@@ -36,6 +36,24 @@
             <!-- Shown for any rate above the lowest. -->
             <span id="refresh-warning" class="refresh-warning" hidden
                   title="On a typical office laptop the page stops keeping up above 5 Hz: the display lags and clicks stop responding.">May freeze slower computers</span>
+            <!-- The full scale the hub reports; disabled before hub firmware 2.4.0. -->
+            <label data-tabs="imu">Accel ±
+                <select id="imu-accel-range">
+                    <option value="2">2 g</option>
+                    <option value="4">4 g</option>
+                    <option value="8">8 g</option>
+                    <option value="16">16 g</option>
+                </select>
+            </label>
+            <label data-tabs="imu">Gyro ±
+                <select id="imu-gyro-range">
+                    <option value="250">250 dps</option>
+                    <option value="500">500 dps</option>
+                    <option value="1000">1000 dps</option>
+                    <option value="2000">2000 dps</option>
+                </select>
+            </label>
+            <span id="imu-range-note" class="refresh-warning" data-tabs="imu" hidden></span>
             <button id="reset-imu-axes" data-tabs="imu">Reset Y Axes</button>
         </div>
         <div id="status-bar">

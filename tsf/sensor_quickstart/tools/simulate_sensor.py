@@ -24,9 +24,6 @@ import web_viewer  # noqa: E402
 from ft_source import FTSource  # noqa: E402
 
 NUM = protocol.NUM_FINGERS
-# Same scales the finger pad firmware programs into the ICM-20948.
-ACCEL_LSB_PER_G = web_viewer.ACCEL_LSB_PER_G
-GYRO_LSB_PER_DPS = web_viewer.GYRO_LSB_PER_DPS
 
 # Hold still long enough for the viewer's startup tip calibration to finish
 # before the fingertips start moving.
@@ -40,6 +37,8 @@ class FakeFinger:
         self.dynamic_tactile = 0
         self.accelerometer = [0, 0, 0]
         self.gyroscope = [0, 0, 0]
+        self.imu_range = protocol.DEFAULT_IMU_RANGE
+        self.imu_range_settling = False
 
 
 class FakeFrame:
@@ -130,6 +129,12 @@ class FakeMonitor:
         # Shared with the simulated force source, so the contact point rides
         # with the fingertip instead of floating in space.
         self.current_inward = [0.0] * NUM
+        # The range selector works in simulation too: counts follow the range.
+        self.imu_range = protocol.DEFAULT_IMU_RANGE
+        self.imu_range_settable = True
+
+    def request_imu_range(self, imu_range):
+        self.imu_range = imu_range
 
     def tip_angle_deg(self, n, f):
         """Fingertip angle the simulated IMU should report.
@@ -162,14 +167,17 @@ class FakeMonitor:
         # Negated to match the accelerometer above, since it is one chip: the
         # gyro has to carry the rate in the frame the angle is expressed in, or
         # the complementary filter fuses two signals telling different stories.
-        return -rate_dps * GYRO_LSB_PER_DPS
+        return -rate_dps * self.imu_range.lsb_per_dps
 
     def read_serial_data(self, callback):
         n = 0
         while True:
             frame = FakeFrame()
+            imu_range = self.imu_range
+            lsb_per_g = imu_range.lsb_per_g
             for f in range(NUM):
                 finger = frame.fingers[f]
+                finger.imu_range = imu_range
                 finger.static_tactile = [
                     int(1500 * math.exp(
                         -(((i % 4) - 1.5 - f) ** 2
@@ -198,8 +206,8 @@ class FakeMonitor:
                 # on the finger's rotation axis (IMU x): the angle then stops
                 # being observable and the viewer should say so.
                 tilt = math.radians(self.tilt_deg)
-                in_plane = ACCEL_LSB_PER_G * math.cos(tilt) * self.gravity_sign
-                finger.accelerometer = [int(ACCEL_LSB_PER_G * math.sin(tilt)),
+                in_plane = lsb_per_g * math.cos(tilt) * self.gravity_sign
+                finger.accelerometer = [int(lsb_per_g * math.sin(tilt)),
                                         int(in_plane * math.cos(angle)),
                                         int(in_plane * math.sin(angle))]
                 finger.gyroscope = [int(self._rate_counts(f, inward)), 0, 0]

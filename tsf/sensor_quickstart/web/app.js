@@ -112,7 +112,10 @@ function handleData(msg) {
             }
             break;
         case 'dynamic': renderDynamic(msg.dynamic); break;
-        case 'imu':     renderIMU(msg.accel, msg.gyro); break;
+        case 'imu':
+            renderImuRange(msg.imuRange, msg.imuRangeSettable);
+            renderIMU(msg.accel, msg.gyro);
+            break;
     }
 }
 
@@ -376,8 +379,41 @@ function renderIMUChart(divId, data) {
             if (v > r.max) r.max = v;
         }
     }
-    const pad = Math.max((r.max - r.min) * 0.05, 1);
+    const pad = Math.max((r.max - r.min) * 0.05, 0.05);
     Plotly.relayout(divId, { 'yaxis.range': [r.min - pad, r.max + pad] });
+}
+
+// The selectors show the range the hub reports, so a change made from another
+// browser, or one a finger refused, shows here too.
+function renderImuRange(ranges, settable) {
+    if (!ranges) return;
+    const accel = document.getElementById('imu-accel-range');
+    const gyro = document.getElementById('imu-gyro-range');
+    for (const select of [accel, gyro]) {
+        select.disabled = !settable;
+        select.title = settable ? '' : 'The range is fixed at ±2 g / ±250 dps before hub firmware 2.4.0';
+    }
+    if (document.activeElement !== accel) accel.value = String(ranges[0].accelG);
+    if (document.activeElement !== gyro) gyro.value = String(ranges[0].gyroDps);
+    const note = document.getElementById('imu-range-note');
+    const [f0, f1] = ranges;
+    const differ = f0.accelG !== f1.accelG || f0.gyroDps !== f1.gyroDps;
+    note.hidden = !differ;
+    note.textContent = differ ? `Finger 1 at ±${f1.accelG} g / ±${f1.gyroDps} dps` : '';
+}
+
+function sendImuRange() {
+    send({
+        type: 'set_imu_range',
+        accel: Number(document.getElementById('imu-accel-range').value),
+        gyro: Number(document.getElementById('imu-gyro-range').value),
+    });
+    // Without focus, the selects follow the range the hub reports, even a refused one.
+    document.getElementById('imu-accel-range').blur();
+    document.getElementById('imu-gyro-range').blur();
+    // The values are in g and dps, so the history stays valid; only the span
+    // to show changes.
+    resetIMUAxes();
 }
 
 function resetIMUAxes() {
@@ -409,8 +445,8 @@ function initTab(tab) {
                 Plotly.restyle(`dynamic-fft-${f}`, { x: [FFT_FREQS] });
                 break;
             case 'imu':
-                initIMUChart(`imu-accel-${f}`, 'Accel');
-                initIMUChart(`imu-gyro-${f}`, 'Gyro');
+                initIMUChart(`imu-accel-${f}`, 'Acceleration (g)');
+                initIMUChart(`imu-gyro-${f}`, 'Angular rate (dps)');
                 break;
         }
     }
@@ -732,6 +768,10 @@ document.getElementById('adaptive-range').addEventListener('change',
     (e) => send({ type: 'set_adaptive_range', adaptive: e.target.checked }));
 
 document.getElementById('reset-imu-axes')?.addEventListener('click', resetIMUAxes);
+
+for (const id of ['imu-accel-range', 'imu-gyro-range']) {
+    document.getElementById(id).addEventListener('change', sendImuRange);
+}
 
 document.getElementById('heatmap-mode').addEventListener('change',
     (e) => setHeatmapMode(e.target.value));

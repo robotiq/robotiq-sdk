@@ -13,7 +13,7 @@ def Ry(p):
 def mul(M,v): return [sum(M[i][j]*v[j] for j in range(3)) for i in range(3)]
 def dot(a,b): return sum(x*y for x,y in zip(a,b))
 
-LSB = W.ACCEL_LSB_PER_G
+LSB = 1.0                                 # the estimator takes g
 G   = [0.0, 0.0, 1.0]
 # One of the four candidate mountings; the sign result held for all four.
 LEFT  = ([0,1,0], [0,0,1], [1,0,0])
