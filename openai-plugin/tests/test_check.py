@@ -25,6 +25,13 @@ from scripts import check
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 
+HOSTS = [
+    "files.pythonhosted.org",
+    "releases.astral.sh",
+    "astral.sh",
+    "github.com",
+    "release-assets.githubusercontent.com",
+]
 ROOT = "${PLUGIN_ROOT}"
 ARGS = [
     "run",
@@ -43,6 +50,18 @@ ARGS = [
 SERVERS = {
     "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
     "mcpServers": {"gripper": {"type": "stdio", "command": "uv", "args": ARGS}},
+}
+MANIFEST = {
+    "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+    "name": "robotiq-connector",
+    "version": "0.1.0",
+    "description": "Let the model open, close, move and read a Robotiq 2F gripper connected by USB.",
+    "author": {"name": "Robotiq"},
+    "homepage": "https://github.com/robotiq/robotiq-sdk/tree/main/openai-plugin/robotiq-connector",
+    "repository": "https://github.com/robotiq/robotiq-sdk",
+    "license": "BSD-3-Clause",
+    "keywords": ["robotiq", "gripper"],
+    "extensions": {"com.openai": {"interface": {}}},
 }
 SHARED = {
     "pyproject.toml": (
@@ -89,7 +108,7 @@ def write_tree(root: Path) -> None:
             (folder / name).write_bytes(content)
         (folder / "assets").mkdir()
         (folder / "assets" / "robotiq-logo.png").write_bytes(LOGO)
-    (plugin / "plugin.json").write_text("{}")
+    write_json(plugin / "plugin.json", MANIFEST)
     write_json(plugin / "mcp.json", SERVERS)
     (plugin / "skills" / "gripper-setup").mkdir(parents=True)
     (plugin / "skills" / "gripper-setup" / "SKILL.md").write_text(SKILL)
@@ -123,6 +142,7 @@ class CheckTest(unittest.TestCase):
         self.root = Path(directory.name)
         self.claude = self.root / "claude-plugin" / "robotiq-connector"
         self.plugin = self.root / "openai-plugin" / "robotiq-connector"
+        self.manifest = self.plugin / "plugin.json"
         self.servers = self.plugin / "mcp.json"
         write_tree(self.root)
 
@@ -145,6 +165,15 @@ class CheckTest(unittest.TestCase):
 
     def set_server(self, **changes: object) -> Callable[[], None]:
         return lambda: update_json(self.servers, lambda data: data["mcpServers"]["gripper"].update(changes))
+
+    def set_manifest(self, change: Callable[[Any], None]) -> Callable[[], None]:
+        return lambda: update_json(self.manifest, change)
+
+    def rename(self, name: object) -> Callable[[], None]:
+        def apply() -> None:
+            self.set_manifest(lambda data: data.update(name=name))()
+
+        return apply
 
     def write(self, path: str, content: bytes | str, under: str = "plugin") -> Callable[[], None]:
         def apply() -> None:
@@ -291,6 +320,107 @@ class CheckTest(unittest.TestCase):
         self.write("README.md", README + "AKIA" + "A" * 16)()
         self.assertEqual(self.rules(), {"secrets"})
 
+    def test_the_manifest_holds_only_the_portable_keys_and_the_openai_extension(self) -> None:
+        self.expect(
+            "manifest",
+            {
+                "a display name": self.set_manifest(lambda d: d.update(displayName="Robotiq")),
+                "an icon": self.set_manifest(lambda d: d.update(icon="./assets/robotiq-logo.png")),
+                "a network list": self.set_manifest(lambda d: d.update(network={"hosts": HOSTS})),
+                "a support url": self.set_manifest(lambda d: d.update(supportUrl="https://example.com")),
+                "options": self.set_manifest(lambda d: d.update(userConfig={})),
+                "another extension": self.set_manifest(lambda d: d["extensions"].update({"io.example": {}})),
+                "hooks": self.set_manifest(lambda d: d["extensions"]["com.openai"].update(hooks="./hooks.json")),
+                "apps": self.set_manifest(lambda d: d["extensions"]["com.openai"].update(apps="./.app.json")),
+                "no schema": self.set_manifest(lambda d: d.pop("$schema")),
+                "another schema": self.set_manifest(lambda d: d.update({"$schema": "x"})),
+                "no extension": self.set_manifest(lambda d: d.pop("extensions")),
+                "an extension without an interface": self.set_manifest(
+                    lambda d: d["extensions"].update({"com.openai": {}})
+                ),
+                "a list of servers": self.set_manifest(lambda d: d.update(mcpServers="./mcp.json")),
+                "a list of skills": self.set_manifest(lambda d: d.update(skills="./skills")),
+                "commands": self.set_manifest(lambda d: d.update(commands="./commands")),
+                "agents": self.set_manifest(lambda d: d.update(agents="./agents")),
+                "an interface beside the extension": self.set_manifest(lambda d: d.update(interface={})),
+                "skills in the extension": self.set_manifest(
+                    lambda d: d["extensions"]["com.openai"].update(skills="./s")
+                ),
+                "servers in the extension": self.set_manifest(
+                    lambda d: d["extensions"]["com.openai"].update(mcpServers="./m")
+                ),
+            },
+        )
+
+    def test_the_name_and_the_version_are_well_formed(self) -> None:
+        self.expect(
+            "manifest",
+            {
+                "an upper case name": self.rename("Robotiq-Connector"),
+                "a double hyphen": self.rename("robotiq--connector"),
+                "a long name": self.rename("a" * 65),
+                "no version": self.set_manifest(lambda d: d.pop("version")),
+                "a version that is not semver": self.set_manifest(lambda d: d.update(version="1.0")),
+                "no description": self.set_manifest(lambda d: d.pop("description")),
+                "no author name": self.set_manifest(lambda d: d.update(author={})),
+                "a description of spaces": self.set_manifest(lambda d: d.update(description="   ")),
+                "a version with a pre-release": self.set_manifest(lambda d: d.update(version="1.0.0-rc1")),
+                "a version with a v": self.set_manifest(lambda d: d.update(version="v1.0.0")),
+                "a version of four numbers": self.set_manifest(lambda d: d.update(version="1.0.0.0")),
+                "an empty name": self.rename(""),
+                "a name that is not text": self.rename(5),
+                "a leading hyphen": self.rename("-robotiq"),
+                "a trailing hyphen": self.rename("robotiq-"),
+                "an underscore": self.rename("robotiq_connector"),
+            },
+        )
+
+    def test_the_manifest_text_respects_the_limits(self) -> None:
+        self.expect(
+            "manifest",
+            {
+                "a long description": self.set_manifest(lambda d: d.update(description="a" * 1025)),
+                "too many keywords": self.set_manifest(lambda d: d.update(keywords=["a"] * 26)),
+                "keywords that are not a list": self.set_manifest(lambda d: d.update(keywords="robotiq")),
+                "a keyword that is not text": self.set_manifest(lambda d: d.update(keywords=[1])),
+                "a homepage over http": self.set_manifest(lambda d: d.update(homepage="http://example.com")),
+                "a homepage that is not the website": self.set_manifest(
+                    lambda d: d.update(homepage="https://example.com")
+                ),
+            },
+        )
+
+    def test_the_homepage_and_the_repository_may_be_left_out(self) -> None:
+        self.build()
+        self.set_manifest(lambda d: d.pop("homepage"))()
+        self.set_manifest(lambda d: d.pop("repository"))()
+        self.assertEqual(self.rules(), set())
+
+    def test_the_manifest_description_may_sit_exactly_on_the_limit(self) -> None:
+        self.build()
+        self.set_manifest(lambda d: d.update(description="a" * 1024, keywords=["a"] * 25))()
+        self.assertEqual(self.rules(), set())
+
+    def test_the_author_the_repository_and_the_license_are_text_and_the_author_has_only_known_keys(self) -> None:
+        self.expect(
+            "manifest",
+            {
+                "an author key that is not known": self.set_manifest(lambda d: d["author"].update(phone="1")),
+                "an author email that is not text": self.set_manifest(lambda d: d["author"].update(email=5)),
+                "an author url that is not text": self.set_manifest(lambda d: d["author"].update(url=5)),
+                "an author that is text": self.set_manifest(lambda d: d.update(author="Robotiq")),
+                "a repository that is not text": self.set_manifest(lambda d: d.update(repository=5)),
+                "a license that is not text": self.set_manifest(lambda d: d.update(license=5)),
+                "an author name over the limit": self.set_manifest(lambda d: d.update(author={"name": "a" * 121})),
+                "an empty author name": self.set_manifest(lambda d: d.update(author={"name": ""})),
+            },
+        )
+        self.build()
+        self.set_manifest(
+            lambda d: d.update(author={"name": "a" * 120, "email": "a@b.c", "url": "https://example.com"})
+        )()
+        self.assertEqual(self.rules(), set())
+
     def test_the_command_line_exits_with_the_status_of_the_findings(self) -> None:
         self.build()
         for folder in ("openai-plugin", "claude-plugin"):
@@ -313,7 +443,10 @@ class CheckTest(unittest.TestCase):
         self.expect(
             "structure",
             {
+                "no manifest": lambda: self.manifest.unlink(),
                 "no servers file": lambda: self.servers.unlink(),
+                "a manifest that is not JSON": self.write("plugin.json", "{"),
+                "a manifest that is a list": lambda: write_json(self.manifest, []),
                 "a servers file that is a list": lambda: write_json(self.servers, []),
                 "servers that are a list": lambda: write_json(self.servers, {"mcpServers": ["gripper"]}),
                 "a server that is a list": lambda: write_json(self.servers, {"mcpServers": {"gripper": []}}),

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import re
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -30,12 +31,39 @@ program: Any = load_program_checks()
 
 PLUGIN_PATH = Path("openai-plugin/robotiq-connector")
 OTHER_PLUGIN_PATH = Path("claude-plugin/robotiq-connector")
+REPOSITORY_SLUG = "robotiq/robotiq-sdk"
+REPOSITORY_URL = f"https://github.com/{REPOSITORY_SLUG}"
+LINKS = {
+    "websiteURL": f"{REPOSITORY_URL}/tree/main/{PLUGIN_PATH.as_posix()}",
+}
 PLUGIN_ROOT = "${PLUGIN_ROOT}"
 LAUNCHER_KEYS = {"type", "command", "args"}
 SERVERS_KEYS = {"$schema", "mcpServers"}
 SERVERS_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
+MANIFEST_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 SHARED_FILES = ["pyproject.toml", "uv.lock", "server.py", "LICENSE", "assets/robotiq-logo.png"]
 PLUGIN_FILES = {"plugin.json", "mcp.json", "README.md", program.SKILL_PATH.as_posix(), *SHARED_FILES}
+MANIFEST_KEYS = {
+    "$schema",
+    "name",
+    "version",
+    "description",
+    "author",
+    "homepage",
+    "repository",
+    "license",
+    "keywords",
+    "extensions",
+}
+EXTENSION = "com.openai"
+EXTENSION_KEYS = {"interface"}
+NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+NAME_LIMIT = 64
+AUTHOR_KEYS = {"name", "email", "url"}
+AUTHOR_LIMIT = 120
+VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+DESCRIPTION_LIMIT = 1024
+KEYWORD_COUNT = 25
 
 
 @dataclass(frozen=True)
@@ -93,6 +121,66 @@ def check_shared(root: Path) -> list[Finding]:
     return findings
 
 
+def is_plugin_name(name: Any) -> bool:
+    return isinstance(name, str) and len(name) <= NAME_LIMIT and bool(NAME.fullmatch(name))
+
+
+def is_author(author: Any) -> bool:
+    return (
+        isinstance(author, dict)
+        and set(author) <= AUTHOR_KEYS
+        and all(isinstance(value, str) for value in author.values())
+        and 0 < len(author.get("name", "")) <= AUTHOR_LIMIT
+    )
+
+
+def check_manifest(manifest: Any) -> list[Finding]:
+    findings = [
+        Finding("manifest", f"plugin.json key '{key}' is not allowed") for key in sorted(set(manifest) - MANIFEST_KEYS)
+    ]
+    if manifest.get("$schema") != MANIFEST_SCHEMA:
+        findings.append(Finding("manifest", f"plugin.json must name its schema, {MANIFEST_SCHEMA}"))
+    version = manifest.get("version")
+    if not is_plugin_name(manifest.get("name")):
+        findings.append(
+            Finding("manifest", f"name must be at most {NAME_LIMIT} lower case letters and digits, with single hyphens")
+        )
+    if not (isinstance(version, str) and VERSION.fullmatch(version)):
+        findings.append(Finding("manifest", "version must be X.Y.Z"))
+    description = manifest.get("description")
+    if not (isinstance(description, str) and description.strip() and len(description) <= DESCRIPTION_LIMIT):
+        findings.append(Finding("manifest", f"description must be 1 to {DESCRIPTION_LIMIT} characters"))
+    keywords = manifest.get("keywords", [])
+    if not (
+        isinstance(keywords, list) and len(keywords) <= KEYWORD_COUNT and all(isinstance(k, str) for k in keywords)
+    ):
+        findings.append(Finding("manifest", f"keywords must be a list of at most {KEYWORD_COUNT} words"))
+    if "homepage" in manifest and manifest["homepage"] != LINKS["websiteURL"]:
+        findings.append(Finding("manifest", f"homepage must be {LINKS['websiteURL']}"))
+    if not is_author(manifest.get("author")):
+        findings.append(
+            Finding(
+                "manifest",
+                f"author must hold a name of 1 to {AUTHOR_LIMIT} characters and at most an email and a url, all text",
+            )
+        )
+    findings.extend(
+        Finding("manifest", f"{key} must be text")
+        for key in ("repository", "license")
+        if key in manifest and not isinstance(manifest[key], str)
+    )
+    extensions = manifest.get("extensions", {})
+    if set(extensions) != {EXTENSION}:
+        findings.append(Finding("manifest", f"extensions must hold only {EXTENSION}"))
+    else:
+        keys = set(extensions[EXTENSION])
+        if keys != EXTENSION_KEYS:
+            findings.append(
+                Finding("manifest", f"extensions.{EXTENSION} must hold only {', '.join(sorted(EXTENSION_KEYS))}")
+            )
+    return findings
+
+
 def check_files(root: Path, tracked: list[str]) -> list[Finding]:
     prefix = f"{PLUGIN_PATH.as_posix()}/"
     inside = {name[len(prefix) :] for name in tracked if name.startswith(prefix)}
@@ -108,6 +196,7 @@ def check_files(root: Path, tracked: list[str]) -> list[Finding]:
 def check_repository(root: Path, tracked: list[str] | None = None) -> list[Finding]:
     plugin = root / PLUGIN_PATH
     try:
+        manifest = program.load(plugin / "plugin.json")
         servers = program.load(plugin / "mcp.json")
         files = program.tracked_files(root) if tracked is None else tracked
     except subprocess.CalledProcessError as error:
@@ -118,6 +207,7 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
         return [
             *check_launcher(servers),
             *check_shared(root),
+            *check_manifest(manifest),
             *check_files(root, files),
         ]
     except (AttributeError, TypeError, KeyError, ValueError) as error:
