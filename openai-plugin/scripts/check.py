@@ -10,6 +10,7 @@ import re
 import struct
 import subprocess
 import sys
+import tomllib
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -347,6 +348,24 @@ def check_wording(texts: dict[str, str | None]) -> list[Finding]:
     ]
 
 
+def check_install_commands(text: str | None, marketplace: Any, manifest: Any) -> list[Finding]:
+    name, plugin = marketplace.get("name"), manifest.get("name")
+    if text is None or not (isinstance(name, str) and name and is_plugin_name(plugin)):
+        return []
+    commands = [
+        f"codex plugin marketplace add {REPOSITORY_SLUG}",
+        f"codex plugin add {plugin}@{name}",
+        f"codex plugin marketplace upgrade {name}",
+        f"codex plugin remove {plugin}@{name}",
+        f"codex plugin marketplace remove {name}",
+    ]
+    return [
+        Finding("readme", f"the README must give the command `{command}`")
+        for command in commands
+        if command not in text
+    ]
+
+
 def check_hosts(texts: dict[str, str | None]) -> list[Finding]:
     return [
         Finding("hosts", f"{host} is reached by the plugin but not named in {name}")
@@ -376,6 +395,7 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
         marketplace = program.load(root / MARKETPLACE_PATH)
         manifest = program.load(plugin / "plugin.json")
         servers = program.load(plugin / "mcp.json")
+        project = tomllib.loads((plugin / "pyproject.toml").read_text(encoding="utf-8"))
         files = program.tracked_files(root) if tracked is None else tracked
     except subprocess.CalledProcessError as error:
         return [Finding("structure", (error.stderr or "").strip() or str(error))]
@@ -385,6 +405,7 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
     skill = program.read_text(plugin / program.SKILL_PATH)
     privacy = program.read_text(root / PRIVACY_PATH)
     try:
+        pin = program.locked_pin(project)
         extension = manifest.get("extensions", {}).get(EXTENSION, {})
         listed = "interface" in extension
         interface = extension.get("interface")
@@ -405,6 +426,13 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
                     "marketplace.json": program.read_text(root / MARKETPLACE_PATH),
                 }
             ),
+            *reuse(program.check_pin_stated(pin, readme, "readme", "the README")),
+            *reuse(program.check_pin_stated(pin, skill, "skill", "the setup skill", required=False)),
+            *reuse(program.check_command_stated(readme)),
+            *check_install_commands(readme, marketplace, manifest),
+            *reuse(program.check_uv_floor(readme, "the README")),
+            *reuse(program.check_uv_floor(skill, "the setup skill")),
+            *reuse(program.check_notice_quoted(pin, readme, root)),
             *check_hosts({"the README": readme, "PRIVACY.md": privacy}),
             *check_files(root, files),
         ]

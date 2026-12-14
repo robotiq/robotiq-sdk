@@ -100,8 +100,21 @@ SHARED = {
     "server.py": b"from robotiq_mcp.server import main\n\nmain()\n",
     "LICENSE": b"BSD 3-Clause License\n",
 }
-README = f"Let the model drive a gripper. {HOSTS_TEXT}"
-SKILL = "Set up the Robotiq gripper tools.\n"
+FLOOR_TEXT = f"It needs uv {check.program.UV_FLOOR} or later.\n"
+COMMAND_TEXT = f"It starts {check.program.launcher_command()}.\n"
+INSTALL_TEXT = (
+    "codex plugin marketplace add robotiq/robotiq-sdk\n"
+    "codex plugin add robotiq-connector@robotiq-plugins-openai\n"
+    "codex plugin marketplace upgrade robotiq-plugins-openai\n"
+    "codex plugin remove robotiq-connector@robotiq-plugins-openai\n"
+    "codex plugin marketplace remove robotiq-plugins-openai\n"
+)
+README = (
+    f"Let the model drive a gripper. It pins robotiq-mcp==3.2.0. {INSTALL_TEXT}{COMMAND_TEXT}{FLOOR_TEXT}{HOSTS_TEXT}"
+)
+SKILL = f"Check that uv {check.program.UV_FLOOR} or later is installed.\n"
+NOTICE = "This is a gripper. Keep clear of the fingers."
+BACKEND = 'SAFETY_NOTICE = (\n    "This is a gripper. "\n    "Keep clear of the fingers."\n)\n'
 
 
 CATEGORIES = [
@@ -636,8 +649,70 @@ class CheckTest(unittest.TestCase):
         self.write("README.md", README + "A philanthropic gift.\n")()
         self.assertEqual(self.rules(), set())
 
+    def test_the_readme_gives_the_commands_that_add_this_marketplace_and_plugin(self) -> None:
+        self.expect(
+            "readme",
+            {
+                "another repository": self.write("README.md", README.replace("robotiq/robotiq-sdk", "robotiq/other")),
+                "another marketplace": self.write("README.md", README.replace("@robotiq-plugins-openai", "@other")),
+                "no plugin command": self.write("README.md", README.replace("codex plugin add ", "codex add ")),
+                "no upgrade command": self.write(
+                    "README.md", README.replace("codex plugin marketplace upgrade ", "codex plugin marketplace update ")
+                ),
+                "no remove command": self.write("README.md", README.replace("codex plugin remove ", "codex remove ")),
+                "no marketplace remove command": self.write(
+                    "README.md", README.replace("codex plugin marketplace remove ", "codex marketplace remove ")
+                ),
+                "a plugin renamed in the manifest": self.rename("robotiq-gripper"),
+            },
+        )
+
     def test_the_privacy_policy_must_exist(self) -> None:
         self.expect("files", {"no privacy policy": lambda: (self.root / "openai-plugin" / "PRIVACY.md").unlink()})
+
+    def test_the_readme_names_the_launchers_pin_and_no_other_version(self) -> None:
+        self.expect(
+            "readme",
+            {
+                "no pin": self.write("README.md", README.replace("robotiq-mcp==3.2.0", "robotiq-mcp")),
+                "another pin": self.write("README.md", README.replace("3.2.0", "3.1.0")),
+                "two pins": self.write("README.md", README + "robotiq-mcp==3.1.0\n"),
+            },
+        )
+
+    def test_the_readme_gives_the_command_of_the_launcher(self) -> None:
+        self.expect(
+            "readme",
+            {
+                "no command": self.write("README.md", README.replace(check.program.launcher_command(), "")),
+                "a command without an option": self.write("README.md", README.replace(" --frozen", "")),
+            },
+        )
+
+    def test_the_readme_and_the_skill_name_the_uv_floor_and_no_other_version(self) -> None:
+        self.build()
+        self.write("README.md", README.replace(check.program.UV_FLOOR, "0.6.0"))()
+        self.write("skills/gripper-setup/SKILL.md", SKILL.replace(check.program.UV_FLOOR, "0.6.0"))()
+        findings = check.check_repository(self.root, self.files())
+        self.assertEqual({finding.rule for finding in findings}, {"uv-version"})
+        self.assertEqual(len(findings), 2)
+
+    def test_the_skill_may_name_no_pin_but_not_another_version(self) -> None:
+        self.expect(
+            "skill",
+            {"another pin": self.write("skills/gripper-setup/SKILL.md", SKILL + "robotiq-mcp==3.1.0\n")},
+        )
+        self.build()
+        self.write("skills/gripper-setup/SKILL.md", SKILL + "robotiq-mcp==3.2.0\n")()
+        self.assertEqual(self.rules(), set())
+
+    def test_the_readme_quotes_the_safety_notice_of_the_program_it_pins(self) -> None:
+        self.build()
+        self.write("VERSION", "3.2.0\n", under="root")()
+        self.write("grippers/mcp/robotiq_mcp/backend.py", BACKEND, under="root")()
+        self.assertEqual(self.rules(), {"notice"})
+        self.write("README.md", README + NOTICE + "\n")()
+        self.assertEqual(self.rules(), set())
 
     def test_the_readme_and_the_privacy_policy_name_every_host_the_plugin_reaches(self) -> None:
         for host in HOSTS:
@@ -685,6 +760,7 @@ class CheckTest(unittest.TestCase):
         def rename(name: str) -> Callable[[], None]:
             def apply() -> None:
                 self.set_marketplace(lambda d: d.update(name=name))()
+                self.write("README.md", README.replace("robotiq-plugins-openai", name))()
 
             return apply
 
@@ -748,7 +824,7 @@ class CheckTest(unittest.TestCase):
             with self.subTest(good):
                 self.build()
                 self.rename(good)()
-                self.assertEqual(self.rules(), set())
+                self.assertEqual(self.rules() - {"readme"}, set())
         for size in (48, 4096):
             with self.subTest(size):
                 self.build()
@@ -808,6 +884,7 @@ class CheckTest(unittest.TestCase):
                 "no manifest": lambda: self.manifest.unlink(),
                 "no servers file": lambda: self.servers.unlink(),
                 "no marketplace": lambda: self.marketplace.unlink(),
+                "no project file": lambda: (self.plugin / "pyproject.toml").unlink(),
                 "a manifest that is not JSON": self.write("plugin.json", "{"),
                 "a manifest that is a list": lambda: write_json(self.manifest, []),
                 "a servers file that is a list": lambda: write_json(self.servers, []),
@@ -823,6 +900,7 @@ class CheckTest(unittest.TestCase):
                     lambda d: d["extensions"]["com.openai"].update(interface=None)
                 ),
                 "a logo path with a null character": self.set_interface(logo="./assets/\x00.png"),
+                "a project file that holds a string": self.write("pyproject.toml", 'project = "x"\n'),
             },
         )
 
