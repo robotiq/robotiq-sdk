@@ -109,10 +109,29 @@ INSTALL_TEXT = (
     "codex plugin remove robotiq-connector@robotiq-plugins-openai\n"
     "codex plugin marketplace remove robotiq-plugins-openai\n"
 )
+TOOLS = [
+    "gripper_list_grippers",
+    "gripper_configure",
+    "gripper_get_state",
+    "gripper_get_health",
+    "gripper_open",
+    "gripper_close",
+    "gripper_move_to",
+    "gripper_activate",
+    "gripper_recover",
+]
+INSTALLERS = [
+    "curl -LsSf https://astral.sh/uv/install.sh | sh",
+    'powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"',
+]
+TOOLS_TEXT = "It has " + ", ".join(TOOLS) + ".\n"
+INSTALLERS_TEXT = "\n".join(INSTALLERS) + "\n"
 README = (
-    f"Let the model drive a gripper. It pins robotiq-mcp==3.2.0. {INSTALL_TEXT}{COMMAND_TEXT}{FLOOR_TEXT}{HOSTS_TEXT}"
+    "Let the model drive a gripper. It pins robotiq-mcp==3.2.0. "
+    f"{INSTALL_TEXT}{COMMAND_TEXT}{FLOOR_TEXT}{HOSTS_TEXT}{TOOLS_TEXT}{INSTALLERS_TEXT}"
 )
-SKILL = f"Check that uv {check.program.UV_FLOOR} or later is installed.\n"
+SKILL_BODY = f"Check that uv {check.program.UV_FLOOR} or later is installed.\n{TOOLS_TEXT}{INSTALLERS_TEXT}"
+SKILL = f"---\nname: gripper-setup\ndescription: Set up the Robotiq gripper tools.\n---\n\n{SKILL_BODY}"
 NOTICE = "This is a gripper. Keep clear of the fingers."
 BACKEND = 'SAFETY_NOTICE = (\n    "This is a gripper. "\n    "Keep clear of the fingers."\n)\n'
 
@@ -667,6 +686,34 @@ class CheckTest(unittest.TestCase):
             },
         )
 
+    def test_the_setup_skill_carries_its_name(self) -> None:
+        self.expect(
+            "skill",
+            {
+                "no front matter": self.write("skills/gripper-setup/SKILL.md", SKILL_BODY),
+                "another name": self.write("skills/gripper-setup/SKILL.md", SKILL.replace("gripper-setup", "other")),
+                "a name with a suffix": self.write(
+                    "skills/gripper-setup/SKILL.md", SKILL.replace("gripper-setup", "gripper-setup-2")
+                ),
+                "no description": self.write(
+                    "skills/gripper-setup/SKILL.md",
+                    SKILL.replace("description: Set up the Robotiq gripper tools.\n", ""),
+                ),
+                "a description of spaces": self.write(
+                    "skills/gripper-setup/SKILL.md", SKILL.replace("Set up the Robotiq gripper tools.", "   ")
+                ),
+                "a description over the limit": self.write(
+                    "skills/gripper-setup/SKILL.md", SKILL.replace("Set up the Robotiq gripper tools.", "a" * 1025)
+                ),
+                "a header that is never closed": self.write(
+                    "skills/gripper-setup/SKILL.md", SKILL.replace("\n---\n", "\n")
+                ),
+            },
+        )
+
+    def test_a_header_that_opens_on_a_later_line_is_refused_like_a_missing_one(self) -> None:
+        self.assertEqual(check.check_skill_header("x\n" + SKILL), check.check_skill_header(SKILL_BODY))
+
     def test_the_privacy_policy_must_exist(self) -> None:
         self.expect("files", {"no privacy policy": lambda: (self.root / "openai-plugin" / "PRIVACY.md").unlink()})
 
@@ -724,6 +771,21 @@ class CheckTest(unittest.TestCase):
                 self.build()
                 self.write("openai-plugin/PRIVACY.md", HOSTS_TEXT.replace(host, "example.com"), under="root")()
                 self.assertEqual(self.rules(), {"hosts"})
+
+    def test_a_skill_description_may_sit_exactly_on_the_limit(self) -> None:
+        self.build()
+        self.write("skills/gripper-setup/SKILL.md", SKILL.replace("Set up the Robotiq gripper tools.", "a" * 1024))()
+        self.assertEqual(self.rules(), set())
+
+    def test_the_readme_and_the_skill_name_every_tool_and_both_installers(self) -> None:
+        for item in (*TOOLS, *INSTALLERS):
+            with self.subTest(item):
+                self.build()
+                self.write("README.md", README.replace(item, "x"))()
+                self.assertEqual(self.rules(), {"readme"})
+                self.build()
+                self.write("skills/gripper-setup/SKILL.md", SKILL.replace(item, "x"))()
+                self.assertEqual(self.rules(), {"skill"})
 
     def test_a_host_is_not_met_by_a_longer_name_that_holds_it(self) -> None:
         for host, longer in (

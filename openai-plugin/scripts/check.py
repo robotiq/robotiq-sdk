@@ -71,6 +71,7 @@ MARKETPLACE_NAME = re.compile(r"[A-Za-z0-9_-]+")
 AUTHOR_KEYS = {"name", "email", "url"}
 AUTHOR_LIMIT = 120
 UNSUPPORTED = {"Cc", "Cf", "Zl", "Zp"}
+SKILL_DESCRIPTION_LIMIT = 1024
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 TEXT_LIMITS = {"displayName": 30, "shortDescription": 30, "longDescription": 4000, "developerName": 80}
 DESCRIPTION_LIMIT = 1024
@@ -103,6 +104,21 @@ HOSTS = [
     "github.com",
     "release-assets.githubusercontent.com",
 ]
+TOOLS = (
+    "gripper_list_grippers",
+    "gripper_configure",
+    "gripper_get_state",
+    "gripper_get_health",
+    "gripper_open",
+    "gripper_close",
+    "gripper_move_to",
+    "gripper_activate",
+    "gripper_recover",
+)
+INSTALLERS = (
+    "curl -LsSf https://astral.sh/uv/install.sh | sh",
+    'powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"',
+)
 OTHER_VENDORS = re.compile(r"\b(?:claude|anthropic)", re.IGNORECASE)
 
 
@@ -366,6 +382,33 @@ def check_install_commands(text: str | None, marketplace: Any, manifest: Any) ->
     ]
 
 
+def check_skill_header(text: str | None) -> list[Finding]:
+    if text is None:
+        return []
+    lines = text.split("\n")
+    if lines[0] != "---" or "---" not in lines[1:]:
+        return [Finding("skill", "the setup skill must start with a header between two --- lines")]
+    header = lines[1 : lines.index("---", 1)]
+    fields = dict(line.split(": ", 1) for line in header if ": " in line)
+    findings = []
+    if fields.get("name") != program.SKILL_PATH.parent.name:
+        findings.append(Finding("skill", f"the setup skill header must name it {program.SKILL_PATH.parent.name}"))
+    description = fields.get("description", "")
+    if not description.strip() or len(description) > SKILL_DESCRIPTION_LIMIT:
+        findings.append(
+            Finding(
+                "skill", f"the setup skill header must have a description of 1 to {SKILL_DESCRIPTION_LIMIT} characters"
+            )
+        )
+    return findings
+
+
+def check_stated(text: str | None, rule: str, name: str) -> list[Finding]:
+    if text is None:
+        return []
+    return [Finding(rule, f"{name} must give {item}") for item in (*TOOLS, *INSTALLERS) if item not in text]
+
+
 def check_hosts(texts: dict[str, str | None]) -> list[Finding]:
     return [
         Finding("hosts", f"{host} is reached by the plugin but not named in {name}")
@@ -430,6 +473,9 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
             *reuse(program.check_pin_stated(pin, skill, "skill", "the setup skill", required=False)),
             *reuse(program.check_command_stated(readme)),
             *check_install_commands(readme, marketplace, manifest),
+            *check_skill_header(skill),
+            *check_stated(readme, "readme", "the README"),
+            *check_stated(skill, "skill", "the setup skill"),
             *reuse(program.check_uv_floor(readme, "the README")),
             *reuse(program.check_uv_floor(skill, "the setup skill")),
             *reuse(program.check_notice_quoted(pin, readme, root)),
