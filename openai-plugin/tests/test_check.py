@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import shutil
 import struct
 import subprocess
@@ -15,6 +16,7 @@ import unittest
 import zlib
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -23,6 +25,25 @@ from scripts import check
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 
+ROOT = "${PLUGIN_ROOT}"
+ARGS = [
+    "run",
+    "--directory",
+    ROOT,
+    "--project",
+    ROOT,
+    "--frozen",
+    "--isolated",
+    "--no-dev",
+    "--no-build",
+    "--no-config",
+    "--no-python-downloads",
+    f"{ROOT}/server.py",
+]
+SERVERS = {
+    "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+    "mcpServers": {"gripper": {"type": "stdio", "command": "uv", "args": ARGS}},
+}
 SHARED = {
     "pyproject.toml": (
         b'[project]\nname = "robotiq-connector"\nversion = "0.0.0"\nrequires-python = ">=3.12"\n'
@@ -48,6 +69,17 @@ def png(width: int, height: int) -> bytes:
 LOGO = png(512, 512)
 
 
+def write_json(path: Path, data: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data))
+
+
+def update_json(path: Path, change: Callable[[Any], None]) -> None:
+    data = json.loads(path.read_text())
+    change(data)
+    write_json(path, data)
+
+
 def write_tree(root: Path) -> None:
     claude = root / "claude-plugin" / "robotiq-connector"
     plugin = root / "openai-plugin" / "robotiq-connector"
@@ -58,7 +90,7 @@ def write_tree(root: Path) -> None:
         (folder / "assets").mkdir()
         (folder / "assets" / "robotiq-logo.png").write_bytes(LOGO)
     (plugin / "plugin.json").write_text("{}")
-    (plugin / "mcp.json").write_text("{}")
+    write_json(plugin / "mcp.json", SERVERS)
     (plugin / "skills" / "gripper-setup").mkdir(parents=True)
     (plugin / "skills" / "gripper-setup" / "SKILL.md").write_text(SKILL)
     (plugin / "README.md").write_text(README)
@@ -91,6 +123,7 @@ class CheckTest(unittest.TestCase):
         self.root = Path(directory.name)
         self.claude = self.root / "claude-plugin" / "robotiq-connector"
         self.plugin = self.root / "openai-plugin" / "robotiq-connector"
+        self.servers = self.plugin / "mcp.json"
         write_tree(self.root)
 
     def files(self) -> list[str]:
@@ -110,6 +143,9 @@ class CheckTest(unittest.TestCase):
                 mutate()
                 self.assertEqual(self.rules(), {rule})
 
+    def set_server(self, **changes: object) -> Callable[[], None]:
+        return lambda: update_json(self.servers, lambda data: data["mcpServers"]["gripper"].update(changes))
+
     def write(self, path: str, content: bytes | str, under: str = "plugin") -> Callable[[], None]:
         def apply() -> None:
             target = {"plugin": self.plugin, "claude": self.claude, "root": self.root}[under] / path
@@ -121,6 +157,85 @@ class CheckTest(unittest.TestCase):
     def test_a_valid_tree_has_no_findings(self) -> None:
         self.build()
         self.assertEqual(self.rules(), set())
+
+    def test_the_launcher_is_uv_run_with_the_fixed_options(self) -> None:
+        self.expect(
+            "launcher",
+            {
+                "other command": self.set_server(command="uvx"),
+                "no arguments": self.set_server(args=[]),
+                "a dropped option": self.set_server(args=[arg for arg in ARGS if arg != "--frozen"]),
+                "an added option": self.set_server(args=[*ARGS[:-1], "--python", "3.12", ARGS[-1]]),
+                "options in another order": self.set_server(args=[ARGS[0], *ARGS[3:5], *ARGS[1:3], *ARGS[5:]]),
+                "another script": self.set_server(args=[*ARGS[:-1], f"{ROOT}/other.py"]),
+                "another root variable": self.set_server(args=[a.replace(ROOT, "${CLAUDE_PLUGIN_ROOT}") for a in ARGS]),
+                "no transport type": lambda: update_json(
+                    self.servers, lambda data: data["mcpServers"]["gripper"].pop("type")
+                ),
+                "another transport type": self.set_server(type="http"),
+            },
+        )
+
+    def test_the_launcher_has_no_key_beyond_type_command_and_args(self) -> None:
+        self.expect(
+            "launcher",
+            {
+                "a working directory": self.set_server(cwd=ROOT),
+                "an environment": self.set_server(env={"ROBOTIQ_GRIPPER_SIMULATED": "1"}),
+                "a start timeout": self.set_server(startup_timeout_sec=60),
+                "a tool timeout": self.set_server(tool_timeout_sec=60),
+                "a camel case timeout": self.set_server(startupTimeoutSec=60),
+                "a timeout": self.set_server(timeout=60),
+            },
+        )
+
+    def test_the_servers_file_holds_only_its_schema_and_the_servers(self) -> None:
+        self.expect(
+            "launcher",
+            {
+                "a top level start timeout": lambda: update_json(
+                    self.servers, lambda d: d.update(startup_timeout_sec=60)
+                ),
+                "a top level environment": lambda: update_json(self.servers, lambda d: d.update(env={"A": "1"})),
+                "a top level extension": lambda: update_json(
+                    self.servers, lambda d: d.update(extensions={"com.openai": {"startup_timeout_sec": 60}})
+                ),
+                "a second list of servers": lambda: update_json(
+                    self.servers, lambda d: d.update(servers=d["mcpServers"])
+                ),
+            },
+        )
+
+    def test_the_launcher_options_are_the_ones_of_the_other_plugin(self) -> None:
+        with mock.patch.object(check.program, "LAUNCHER_ARGS", [*check.program.LAUNCHER_ARGS, "--offline"]):
+            self.assertEqual(check.launcher_args()[-1], "--offline")
+        self.assertEqual(
+            check.launcher_args(),
+            [word.replace("${CLAUDE_PLUGIN_ROOT}", ROOT) for word in check.program.LAUNCHER_ARGS],
+        )
+
+    def test_the_launcher_names_the_server_gripper_and_has_no_other_server(self) -> None:
+        self.expect(
+            "launcher",
+            {
+                "another name": lambda: update_json(
+                    self.servers, lambda d: d.update(mcpServers={"robot": d["mcpServers"]["gripper"]})
+                ),
+                "a second server": lambda: update_json(
+                    self.servers, lambda d: d["mcpServers"].update(other=d["mcpServers"]["gripper"])
+                ),
+                "no server": lambda: update_json(self.servers, lambda d: d.update(mcpServers={})),
+            },
+        )
+
+    def test_the_servers_file_names_its_schema(self) -> None:
+        self.expect(
+            "launcher",
+            {
+                "no schema": lambda: update_json(self.servers, lambda d: d.pop("$schema")),
+                "another schema": lambda: update_json(self.servers, lambda d: d.update({"$schema": "x"})),
+            },
+        )
 
     def test_the_program_files_are_the_ones_of_the_other_plugin(self) -> None:
         self.expect(
@@ -193,6 +308,17 @@ class CheckTest(unittest.TestCase):
         self.assertIn("files: notes.txt", broken.stdout)
         unknown = subprocess.run([sys.executable, str(script), "--bogus"], capture_output=True, text=True)
         self.assertEqual(unknown.returncode, 2)
+
+    def test_a_missing_or_malformed_file_is_reported_as_a_structure_problem(self) -> None:
+        self.expect(
+            "structure",
+            {
+                "no servers file": lambda: self.servers.unlink(),
+                "a servers file that is a list": lambda: write_json(self.servers, []),
+                "servers that are a list": lambda: write_json(self.servers, {"mcpServers": ["gripper"]}),
+                "a server that is a list": lambda: write_json(self.servers, {"mcpServers": {"gripper": []}}),
+            },
+        )
 
     def test_a_directory_that_is_not_a_repository_is_reported_with_git_s_own_words(self) -> None:
         self.build()

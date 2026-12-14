@@ -30,6 +30,10 @@ program: Any = load_program_checks()
 
 PLUGIN_PATH = Path("openai-plugin/robotiq-connector")
 OTHER_PLUGIN_PATH = Path("claude-plugin/robotiq-connector")
+PLUGIN_ROOT = "${PLUGIN_ROOT}"
+LAUNCHER_KEYS = {"type", "command", "args"}
+SERVERS_KEYS = {"$schema", "mcpServers"}
+SERVERS_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
 SHARED_FILES = ["pyproject.toml", "uv.lock", "server.py", "LICENSE", "assets/robotiq-logo.png"]
 PLUGIN_FILES = {"plugin.json", "mcp.json", "README.md", program.SKILL_PATH.as_posix(), *SHARED_FILES}
 
@@ -42,6 +46,36 @@ class Finding:
 
 def reuse(findings: list[Any]) -> list[Finding]:
     return [Finding(finding.rule, finding.message) for finding in findings]
+
+
+def launcher_args() -> list[str]:
+    return [word.replace(program.PLUGIN_ROOT, PLUGIN_ROOT) for word in program.LAUNCHER_ARGS]
+
+
+def check_launcher(servers: Any) -> list[Finding]:
+    findings = []
+    if servers.get("$schema") != SERVERS_SCHEMA:
+        findings.append(Finding("launcher", f"mcp.json must name its schema, {SERVERS_SCHEMA}"))
+    findings.extend(
+        Finding("launcher", f"mcp.json key '{key}' is not allowed") for key in sorted(set(servers) - SERVERS_KEYS)
+    )
+    entries = servers.get("mcpServers", {})
+    if list(entries) != [program.SERVER]:
+        return [*findings, Finding("launcher", f"the only server must be named {program.SERVER}")]
+    server = entries[program.SERVER]
+    if (
+        set(server.keys()) != LAUNCHER_KEYS
+        or server["type"] != "stdio"
+        or server["command"] != program.LAUNCHER
+        or server["args"] != launcher_args()
+    ):
+        findings.append(
+            Finding(
+                "launcher",
+                f"the server must be of type stdio and run `{program.LAUNCHER} {' '.join(launcher_args())}` only",
+            )
+        )
+    return findings
 
 
 def check_shared(root: Path) -> list[Finding]:
@@ -72,14 +106,22 @@ def check_files(root: Path, tracked: list[str]) -> list[Finding]:
 
 
 def check_repository(root: Path, tracked: list[str] | None = None) -> list[Finding]:
+    plugin = root / PLUGIN_PATH
     try:
+        servers = program.load(plugin / "mcp.json")
         files = program.tracked_files(root) if tracked is None else tracked
     except subprocess.CalledProcessError as error:
         return [Finding("structure", (error.stderr or "").strip() or str(error))]
-    return [
-        *check_shared(root),
-        *check_files(root, files),
-    ]
+    except (OSError, ValueError) as error:
+        return [Finding("structure", str(error))]
+    try:
+        return [
+            *check_launcher(servers),
+            *check_shared(root),
+            *check_files(root, files),
+        ]
+    except (AttributeError, TypeError, KeyError, ValueError) as error:
+        return [Finding("structure", f"a file holds a value of the wrong type: {error}")]
 
 
 def main(argv: Sequence[str] = ()) -> int:
