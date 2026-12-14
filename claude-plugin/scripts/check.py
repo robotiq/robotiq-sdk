@@ -46,6 +46,7 @@ PIN = re.compile(r"robotiq-mcp==[0-9]+\.[0-9]+\.[0-9]+")
 PROJECT_KEYS = {"name", "version", "requires-python", "dependencies"}
 REQUIRES_PYTHON = ">=3.12"
 UV_FLOOR = "0.7.22"
+README_FOLDER = "<plugin folder>"
 REGISTRY = "https://pypi.org/simple"
 WHEEL_HOSTNAME = "files.pythonhosted.org"
 WHEEL_HOST = f"https://{WHEEL_HOSTNAME}/"
@@ -199,6 +200,17 @@ def check_pin_stated(pin: str | None, text: str | None, rule: str, name: str, re
     found = {found.rstrip(".") for found in PIN_IN_TEXT.findall(text)}
     if found != {pin} and (required or found):
         return [Finding(rule, f"{name} must name {pin}, the pin of {PROJECT_FILE}, and no other version")]
+    return []
+
+
+def launcher_command() -> str:
+    words = [LAUNCHER, *LAUNCHER_ARGS]
+    return " ".join(f'"{word.replace(PLUGIN_ROOT, README_FOLDER)}"' if PLUGIN_ROOT in word else word for word in words)
+
+
+def check_command_stated(text: str | None) -> list[Finding]:
+    if text is not None and launcher_command() not in text:
+        return [Finding("readme", f"the README must give the command of the launcher: {launcher_command()}")]
     return []
 
 
@@ -441,6 +453,7 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
             *check_script(read_text(plugin / SCRIPT_FILE)),
             *check_pin_stated(pin, readme, "readme", "the README"),
             *check_pin_stated(pin, skill, "skill", "the setup skill", required=False),
+            *check_command_stated(readme),
             *check_uv_floor(readme, "the README"),
             *check_uv_floor(skill or None, "the setup skill"),
             *check_notice_quoted(pin, readme, root),

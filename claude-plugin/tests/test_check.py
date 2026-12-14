@@ -79,9 +79,13 @@ HEADER = (
 )
 BLOCK = b"# /// script\n# dependencies = []\n# ///\n"
 FLOOR_TEXT = f"It needs uv {check.UV_FLOOR} or later.\n"
+COMMAND_TEXT = f"It starts {check.launcher_command()}.\n"
 SKILL_BODY = f"Check that uv {check.UV_FLOOR} or later is installed. For the real error, see the README.\n"
 SKILL = f"---\nname: gripper-setup\ndescription: Set up the Robotiq gripper tools.\n---\n\n{SKILL_BODY}"
-README = f"Let Claude drive a gripper. It runs uvx robotiq-mcp==3.2.0 and nothing else. {FLOOR_TEXT}{HOSTS_TEXT}"
+README = (
+    "Let Claude drive a gripper. It runs uvx robotiq-mcp==3.2.0 and nothing else. "
+    f"{COMMAND_TEXT}{FLOOR_TEXT}{HOSTS_TEXT}"
+)
 NOTICE = "This is a gripper. Keep clear of the fingers."
 BACKEND = 'SAFETY_NOTICE = (\n    "This is a gripper. "\n    "Keep clear of the fingers."\n)\n'
 
@@ -669,7 +673,7 @@ class CheckTest(unittest.TestCase):
 
     def test_the_readme_names_the_launchers_pin_and_no_other_version(self) -> None:
         def readme(text: str) -> Callable[[], None]:
-            return self.add("README.md", (text + FLOOR_TEXT + HOSTS_TEXT).encode())
+            return self.add("README.md", (text + COMMAND_TEXT + FLOOR_TEXT + HOSTS_TEXT).encode())
 
         self.expect(
             "readme",
@@ -698,6 +702,21 @@ class CheckTest(unittest.TestCase):
                 "an older pin": skill("Run uvx robotiq-mcp==3.1.0 to see the error.\n"),
                 "the right pin and an older one": skill(f"{SKILL_BODY}Older: robotiq-mcp==3.1.0.\n"),
                 "the right pin and a release candidate": skill(f"{SKILL_BODY}Or robotiq-mcp==3.2.0rc1.\n"),
+            },
+        )
+
+    def test_the_readme_gives_the_command_of_the_launcher(self) -> None:
+        self.expect(
+            "readme",
+            {
+                "no command": self.add("README.md", README.replace(COMMAND_TEXT, "").encode()),
+                "a dropped option": self.add("README.md", README.replace("--frozen ", "").encode()),
+                "options in another order": self.add(
+                    "README.md", README.replace("--frozen --isolated", "--isolated --frozen").encode()
+                ),
+                "folder without quotes": self.add(
+                    "README.md", README.replace('"<plugin folder>"', "<plugin folder>").encode()
+                ),
             },
         )
 
@@ -741,7 +760,7 @@ class CheckTest(unittest.TestCase):
 
     def test_the_readme_may_end_a_sentence_with_the_pin_or_name_another_package(self) -> None:
         for label, text in {
-            "pin at the end of a sentence": f"Run uvx robotiq-mcp==3.2.0.\n{FLOOR_TEXT}{HOSTS_TEXT}",
+            "pin at the end of a sentence": f"Run uvx robotiq-mcp==3.2.0.\n{COMMAND_TEXT}{FLOOR_TEXT}{HOSTS_TEXT}",
             "package with a longer name": f"{README}See my-robotiq-mcp==1.0.0.\n",
         }.items():
             with self.subTest(label):
