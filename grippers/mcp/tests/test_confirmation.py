@@ -6,16 +6,27 @@ from typing import NamedTuple
 
 import anyio
 import pytest
-from fakes.gripper import HEALTHY, LATCHED, LATCHED_BUT_UNREACHABLE, YES, MockGripperBackend, instant, service_of
+from fakes.gripper import (
+    HEALTHY,
+    LATCHED,
+    LATCHED_BUT_UNREACHABLE,
+    YES,
+    MockGripperBackend,
+    instant,
+    says_yes,
+    service_of,
+)
 from fastmcp import Client
 from fastmcp.client.elicitation import ElicitResult
 from fastmcp.exceptions import ToolError
 from mcp.shared.exceptions import MCPError
 from mcp_types import (
+    CallToolResult,
     ClientCapabilities,
     ElicitationCapability,
     FormElicitationCapability,
     Implementation,
+    InputRequiredResult,
     ListRootsResult,
     UrlElicitationCapability,
 )
@@ -480,3 +491,71 @@ def test_an_unknown_gripper_is_an_error_before_any_question(era, command):
         session.call(command.tool, gripper_name="left")
 
     assert session.questions == []
+
+
+def talk(mcp, script, client=CODEX):
+    async def run():
+        async with Client(
+            mcp,
+            mode="2026-07-28",
+            client_info=Implementation(name=client, version="1"),
+            elicitation_handler=says_yes,
+        ) as connected:
+            return await script(connected.session)
+
+    return asyncio.run(run())
+
+
+YES_ON_THE_WIRE = {"action": "accept", "content": {ANSWER: True}}
+
+
+def call_with(session, tool, **answer):
+    return session.call_tool(tool, {"gripper_name": GRIPPER_NAME}, allow_input_required=True, **answer)
+
+
+def test_an_answer_sent_on_the_first_call_is_not_taken_for_the_users(command):
+    gripper, mcp = server_of(command.health)
+
+    result = talk(mcp, lambda session: call_with(session, command.tool, input_responses={ANSWER: YES_ON_THE_WIRE}))
+
+    assert isinstance(result, InputRequiredResult)
+    assert nothing_ran(gripper)
+
+
+def test_an_answer_that_comes_with_no_state_is_not_taken_for_the_users_even_after_a_question(command):
+    gripper, mcp = server_of(command.health)
+
+    async def script(session):
+        await call_with(session, command.tool)
+        return await call_with(session, command.tool, input_responses={ANSWER: YES_ON_THE_WIRE})
+
+    assert isinstance(talk(mcp, script), InputRequiredResult)
+    assert nothing_ran(gripper)
+
+
+def test_an_answer_counts_once_and_the_same_answer_sent_again_is_asked_again(command):
+    gripper, mcp = server_of(command.health, gripper_class=StaysLatched)
+
+    async def script(session):
+        asked = await call_with(session, command.tool)
+        answer = {"input_responses": {ANSWER: YES_ON_THE_WIRE}, "request_state": asked.request_state}
+        return asked, await call_with(session, command.tool, **answer), await call_with(session, command.tool, **answer)
+
+    asked, answered, replayed = talk(mcp, script)
+
+    assert isinstance(asked, InputRequiredResult)
+    assert asked.request_state
+    assert isinstance(answered, CallToolResult)
+    assert isinstance(replayed, InputRequiredResult)
+    assert getattr(gripper, command.counter) == 1
+
+
+def test_a_question_is_asked_with_a_new_state_each_time(command):
+    _, mcp = server_of(command.health)
+
+    async def script(session):
+        return [await call_with(session, command.tool) for _ in range(2)]
+
+    first, second = talk(mcp, script)
+
+    assert first.request_state != second.request_state
