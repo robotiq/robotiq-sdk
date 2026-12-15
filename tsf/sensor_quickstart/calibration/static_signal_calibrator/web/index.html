@@ -218,7 +218,6 @@
       <button class="btn ghost" id="dRefresh">Refresh</button>
       <a class="btn primary" id="dReport" target="_blank" rel="noopener" hidden>Open report</a>
       <button class="btn" id="dFolder" hidden>Open folder</button>
-      <button class="btn ghost" id="newSession">New sensor</button>
     </div>
     <div class="kpis" id="dKpis" style="margin:10px 0 0"></div>
     <p class="muted" id="dEmpty" hidden style="margin:8px 0 0">No session in the data folder yet. The fits, the report and the calibration files appear here when a collection ends.</p>
@@ -249,15 +248,19 @@
         </div>
       </div>
     </div>
+    <div class="ctl" style="margin-top:10px">
+      Taxels <div class="seg" id="lvView"><button data-v="count" aria-pressed="true" title="Count of each taxel">Count</button><button data-v="balance" aria-pressed="false" title="Each taxel compared with the taxel facing it on the other finger">Balance</button></div>
+    </div>
     <div class="legend dkey">
       <span><i style="background:var(--ok)"></i>Within 5 %</span>
       <span><i style="background:var(--warn)"></i>5 to 15 %</span>
       <span><i style="background:var(--serious)"></i>15 to 30 %</span>
       <span><i style="background:var(--bad)"></i>Over 30 %</span>
-      <span class="muted">Balance dials: total count of each finger. Needle centred: equal totals. It points to the finger with the larger total; full scale when one is twice the other.</span>
+      <span class="muted">Balance dials: total count of each finger. Needle centred: equal totals. It points to the finger with the larger total; full scale when one is twice the other. Taxels in the Balance view use the same colours.</span>
     </div>
     <div class="kpis" id="lvStats" style="margin:10px 0 0"></div>
-    <p class="note">Raw: count above the baseline. Calibrated: standard count, 1200·K·c / (K·c + 6·(Cmax − c)) with the taxel's Cmax and K: with the gain method (K = 6 N), the gain 1200 / Cmax (calibration.md, section 2.12). Same colour scale for both.</p>
+    <p class="note">Raw: count above the baseline. Calibrated: standard count, 1200·K·c / (K·c + 6·(Cmax − c)) with the taxel's Cmax and K: with the gain method (K = 6 N), the gain 1200 / Cmax (calibration.md, section 2.12).</p>
+    <p class="note">Taxels, Count view: colour shows the count, on one scale per side, so the highest raw taxel and the highest calibrated taxel have the same colour. Balance view: count compared with the facing taxel of the other finger (+ reads more, − reads less; – when the pair is not loaded or one of the two reads zero). The pads face each other, so columns are mirrored: T0 faces T3. Point at a taxel to outline its facing one.</p>
   </div>
 
   <div class="panel">

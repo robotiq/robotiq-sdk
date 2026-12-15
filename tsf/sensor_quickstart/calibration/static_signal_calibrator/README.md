@@ -51,8 +51,12 @@ The page has three tabs:
    session's gain or free-K file ([calibration.md](../calibration.md),
    section 2.12), the load spread removed or kept: press **Zero** with
    nothing touching the pads, then press a taxel or a line. A dial above each
-   pair of pads shows the balance of the two fingers' total counts. The **Gripper** panel activates the gripper and moves it
-   to a position at the speed and force set, or opens and closes it, to press
+   pair of pads shows the balance of the two fingers' total counts. The taxels
+   show their count, or their balance: each one compared with the taxel facing
+   it on the other finger (columns are mirrored: T0 faces T3). Each finger is
+   matched to its calibration by serial number, so fingers swapped on the hub
+   since the session still get their own. The **Gripper**
+   panel activates the gripper and moves it to a position at the speed and force set, or opens and closes it, to press
    an object on the pads; it works only between sessions. Opening the page at
    `http://localhost:8090/#results` shows this tab directly.
 

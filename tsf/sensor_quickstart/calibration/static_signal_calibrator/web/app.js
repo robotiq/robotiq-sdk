@@ -598,7 +598,7 @@ function renderTouchHint() {
    (_free_k), converted as calibrated_counts.py does (calibration.md,
    section 2.12). */
 const STD_CMAX = 1200, STD_K = 6, ZERO_TICKS = 10, LOADED_MIN = 50;
-const L = { now: null, base: null, zero: [], zeroAt: null, method: "gain", spread: false };   // load spread removal: experimental, off by default
+const L = { now: null, base: null, zero: [], zeroAt: null, method: "gain", view: "count", hover: null, spread: false };   // load spread removal: experimental, off by default
 function toStandard(c, f) {
   if (!f || !(c > 0)) return 0;
   if (c >= f.Cmax) return STD_CMAX;
@@ -616,6 +616,16 @@ function liveTick(now) {
 $("lvZero").onclick = () => { L.zero = []; renderLive(); };
 document.querySelectorAll("#lvMethod button").forEach(b => b.onclick = () => { L.method = b.dataset.v; document.querySelectorAll("#lvMethod button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); renderLive(); });
 document.querySelectorAll("#lvSpread button").forEach(b => b.onclick = () => { L.spread = b.dataset.v === "on"; document.querySelectorAll("#lvSpread button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); renderLive(); });
+document.querySelectorAll("#lvView button").forEach(b => b.onclick = () => { L.view = b.dataset.v; document.querySelectorAll("#lvView button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); renderLive(); });
+/* The pads face each other, so the columns of finger 1 are mirrored: in a row,
+   T0 of one finger faces T3 of the other. Index 0-55 -> index of the facing taxel. */
+const facing = i => (i < 28 ? 28 : 0) + ((i % 28) >> 2) * 4 + 3 - i % 4;
+const imbalance = (a, b) => { const lo = Math.min(a, b); return lo > 0 ? Math.max(a, b) / lo - 1 : Infinity; };
+for (const pad of [0, 1]) for (const id of ["lvR", "lvC"]) {
+  const el = $(id + pad);
+  el.onmouseover = e => { const c = e.target.closest("[data-t]"); L.hover = c ? pad * 28 + +c.dataset.t : null; renderLive(); };
+  el.onmouseleave = () => { L.hover = null; renderLive(); };
+}
 /* Load spread, as calibrated_counts.remove_spread(): per pad and column the 7
    counts read m = (I + S) c, S from the S_m2 ... S_p2 columns of the file
    (shares of the taxels 2 rows up ... 2 rows down). Solved for c. */
@@ -641,6 +651,17 @@ function otherTsf(tsf, sess) {
   if (!sess.hub_serial) return !!(tsf.sensor && sess.sensor) && !sameSensor(tsf.sensor, sess.sensor);
   const now = [tsf.sensor, ...(tsf.fingers || [])], then = [sess.hub_serial, ...(sess.fingers || [])];
   return now.some((s, i) => s && then[i] && !sameSensor(s, then[i]));
+}
+/* Which finger of the session each connected finger is, by serial number: the
+   calibration and the load spread belong to the finger, not to its place on the
+   hub. [1, 0] when the two are swapped since the session; null for a finger the
+   session does not have, or without serials. */
+function fingerMatch(tsf, sess) {
+  const now = (tsf && tsf.fingers) || [], then = (sess && sess.fingers) || [];
+  return [0, 1].map(p => {
+    const q = [p, 1 - p].find(k => now[p] && then[k] && sameSensor(now[p], then[k]));
+    return q == null ? null : q;
+  });
 }
 function spread(v) {
   if (v.length < 2) return null;
@@ -704,7 +725,8 @@ function drawDial(cv, txtEl, t0, t1) {
 function renderLive() {
   if (S.tab !== "results") return;
   const tsf = S.state && S.state.conn && S.state.conn.tsf, sess = D.sessions.find(x => x.name === D.name);
-  const cal = L.method === "free" ? D.calFree : D.cal, calName = L.method === "free" ? D.calFreeName : D.calName;
+  const match = fingerMatch(tsf, sess), known = match.every(q => q != null) && match[0] !== match[1], swapped = known && match[0] === 1;
+  const file = L.method === "free" ? D.calFree : D.cal, cal = file && swapped ? [file[1], file[0]] : file, calName = L.method === "free" ? D.calFreeName : D.calName;
   const raw = L.now && L.base ? L.now.map((v, i) => v - L.base[i]) : null;
   const withSpread = hasSpread(cal);
   const direct = raw && cal && L.spread && withSpread ? removeSpread(raw, cal) : raw;
@@ -712,22 +734,46 @@ function renderLive() {
   let sub = !L.now ? (tsf && tsf.ok ? "no frame from the TSF" : "no TSF connected")
     : !cal ? (D.name ? `this session has no ${L.method === "free" ? "free-K" : "gain"} calibration file: raw only` : "no session selected: raw only")
     : `calibrated with ${calName}` + (!withSpread ? " · no load spread in this file (full-pad or older session)" : L.spread ? " · load spread removed" : " · load spread kept");
-  const other = cal && sess && tsf && otherTsf(tsf, sess);
-  $("lvSub").innerHTML = esc(sub) + (other ? ` · <span style="color:var(--warn)">the TSF connected is ${esc(serialsName(tsf.sensor, tsf.fingers))}, the session is ${esc(sess.sensor)}</span>` : "");
+  // swapped fingers get their own calibration: only another finger or hub is a warning
+  const otherHub = sess && tsf && sess.hub_serial && tsf.sensor && !sameSensor(tsf.sensor, sess.hub_serial);
+  const other = cal && sess && tsf && (known ? otherHub : otherTsf(tsf, sess));
+  $("lvSub").innerHTML = esc(sub) + (cal && swapped ? ` · <span style="color:var(--fg)">fingers swapped since the session: each one uses its own calibration</span>` : "") + (other ? ` · <span style="color:var(--warn)">the TSF connected is ${esc(serialsName(tsf.sensor, tsf.fingers))}, the session is ${esc(sess.sensor)}</span>` : "");
   $("lvBase").textContent = L.zero ? `Taking the baseline… keep the pads free (${L.zero.length} / ${ZERO_TICKS})`
     : L.base ? `Baseline taken at ${L.zeroAt.toLocaleTimeString()}. Press Zero with nothing touching the pads to take it again.`
     : "Take the baseline with nothing touching the pads.";
-  const all = [...(raw || []), ...(std || [])].filter(v => v > 0);
-  const scale = Math.max(200, Math.ceil(Math.max(0, ...all) / 100) * 100);
-  const cell = (v, t) => {
-    if (v == null) return `<div style="background:#2a2f3c;color:var(--fg3)">T${t}<b>–</b></div>`;
-    const u = Math.min(1, Math.max(0, v / scale));
-    return `<div style="background:hsl(${210 - u * 170} ${25 + 40 * u}% ${20 + 44 * u}%);color:${u < .4 ? "var(--fg)" : "#10131c"}">T${t}<b>${Math.round(v)}</b></div>`;
+  // one colour scale per side, so that the highest raw taxel and the highest
+  // calibrated taxel get the same colour: the patterns compare, not the levels
+  const top = v => Math.max(0, ...(v || []));
+  const scaleR = Math.max(200, Math.ceil(top(raw) / 100) * 100);
+  const scaleC = top(raw) > 0 && top(std) > 0 ? scaleR * top(std) / top(raw) : scaleR;
+  // a pair of facing taxels counts as loaded when one of the two is, on the raw
+  // counts, so that raw and calibrated show the same pairs
+  const pairLoaded = i => Math.max(raw[i], raw[facing(i)]) > LOADED_MIN;
+  const cell = (v, i, scale) => {
+    const t = i % 28, at = `data-t="${t}"${L.hover === i || L.hover === facing(i) ? ' class="sel"' : ""}`;
+    if (!v || (L.view === "balance" && !pairLoaded(i))) return `<div ${at} style="background:#2a2f3c;color:var(--fg3)">T${t}<b>–</b></div>`;
+    if (L.view === "balance") {
+      const a = Math.max(0, v[i]), b = Math.max(0, v[facing(i)]);
+      if (Math.min(a, b) < 1) return `<div ${at} style="background:#2a2f3c;color:var(--fg3)">T${t}<b>–</b></div>`;
+      const p = Math.round((a / b - 1) * 100);
+      const txt = p > 999 ? ">+999" : (p > 0 ? "+" : p < 0 ? "−" : "") + Math.abs(p);
+      return `<div ${at} style="background:var(${DIAL_ZONES.find(z => imbalance(a, b) <= z[0])[1]})">T${t}<b>${txt} %</b></div>`;
+    }
+    const u = Math.min(1, Math.max(0, v[i] / scale));
+    return `<div ${at} style="background:hsl(${210 - u * 170} ${25 + 40 * u}% ${20 + 44 * u}%);color:${u < .4 ? "var(--fg)" : "#10131c"}">T${t}<b>${Math.round(v[i])}</b></div>`;
   };
   for (const pad of [0, 1]) {
-    $("lvR" + pad).innerHTML = Array.from({ length: 28 }, (_, t) => cell(raw ? raw[pad * 28 + t] : null, t)).join("");
-    $("lvC" + pad).innerHTML = Array.from({ length: 28 }, (_, t) => cell(std ? std[pad * 28 + t] : null, t)).join("");
+    $("lvR" + pad).innerHTML = Array.from({ length: 28 }, (_, t) => cell(raw, pad * 28 + t, scaleR)).join("");
+    $("lvC" + pad).innerHTML = Array.from({ length: 28 }, (_, t) => cell(std, pad * 28 + t, scaleC)).join("");
   }
+  // median over the pairs that have a balance on both sides, raw and calibrated
+  const medPair = v => {
+    const d = Array.from({ length: 28 }, (_, i) => i).filter(i => pairLoaded(i) && [raw, std].every(x => !x || Math.min(x[i], x[facing(i)]) >= 1))
+      .map(i => imbalance(v[i], v[facing(i)])).sort((a, b) => a - b);
+    if (!d.length) return "–";
+    const m = d.length % 2 ? d[d.length >> 1] : (d[d.length / 2 - 1] + d[d.length / 2]) / 2;
+    return Math.round(m * 100) + " %";
+  };
   const loaded = raw ? raw.map((c, i) => c > LOADED_MIN ? i : -1).filter(i => i >= 0) : [];
   const r = spread(loaded.map(i => raw[i])), c = std ? spread(loaded.map(i => std[i])) : null;
   const pct = x => x && x.cv != null ? x.cv.toFixed(0) + " %" : "–";
@@ -741,10 +787,12 @@ function renderLive() {
   drawDial($("dialR"), $("dialRtxt"), tR[0], tR[1]);
   drawDial($("dialC"), $("dialCtxt"), tC[0], tC[1]);
   const ratio = t => t[0] != null && t[1] > 0 ? (t[0] / t[1]).toFixed(2) : "–";
-  $("lvStats").innerHTML = `<span>Colour scale <b>0 – ${scale}</b> counts</span><span>Loaded taxels (above ${LOADED_MIN} counts) <b>${loaded.length}</b></span>`
+  $("lvStats").innerHTML = (L.view === "count" ? `<span title="Each side has its own scale: the highest taxel of each has the same colour">Colour scale <b>raw 0 – ${scaleR}${std ? ` · calibrated 0 – ${Math.round(scaleC)}` : ""}</b> counts</span>` : "")
+    + `<span>Loaded taxels (above ${LOADED_MIN} counts) <b>${loaded.length}</b></span>`
     + (r ? `<span>Raw mean <b>${r.m.toFixed(0)}</b> · spread <b>${pct(r)}</b></span>` : "")
     + (c ? `<span>Calibrated mean <b>${c.m.toFixed(0)}</b> · spread <b>${pct(c)}</b></span>` : "")
-    + (raw ? `<span title="Total count of finger 0 divided by finger 1. Both fingers carry the same grip force: 1.00 is balanced, for contacts of about the same area on both pads">Balance finger 0 / finger 1 <b>raw ${ratio(tR)}</b>${std ? ` → <b>calibrated ${ratio(tC)}</b>` : ""}</span>` : "");
+    + (raw ? `<span title="Total count of finger 0 divided by finger 1. Both fingers carry the same grip force: 1.00 is balanced, for contacts of about the same area on both pads">Balance finger 0 / finger 1 <b>raw ${ratio(tR)}</b>${std ? ` → <b>calibrated ${ratio(tC)}</b>` : ""}</span>` : "")
+    + (raw ? `<span title="Median over the pairs of facing taxels with at least one above ${LOADED_MIN} raw counts and neither at zero: larger count / smaller - 1">Facing taxels, median imbalance <b>raw ${medPair(raw)}</b>${std ? ` → <b>calibrated ${medPair(std)}</b>` : ""}</span>` : "");
 }
 
 /* The median free-fit K of a session, for information (analysis.k_check). */
@@ -965,7 +1013,6 @@ function drawDataTaxel() {
 $("dSession").onchange = e => loadSession(e.target.value);
 $("dRefresh").onclick = () => loadSessions();
 $("dFolder").onclick = () => { if (D.name) send("open_folder", { name: D.name }); };
-$("newSession").onclick = () => showTab("setup");
 $("dShowFit").onchange = $("dShowOut").onchange = () => renderData();
 document.querySelectorAll("#dColorSeg button").forEach(b => b.onclick = () => { D.colorBy = b.dataset.v; document.querySelectorAll("#dColorSeg button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); renderData(); });
 document.querySelectorAll("#dMapSeg button").forEach(b => b.onclick = () => { D.mapKey = b.dataset.v; document.querySelectorAll("#dMapSeg button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); drawDataMaps(); });

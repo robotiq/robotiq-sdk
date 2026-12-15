@@ -166,6 +166,7 @@ tr.gone td { color: var(--fg3); text-decoration: line-through; }
 /* Results tab */
 .fitmaps.live .sep { width: 1px; align-self: stretch; background: var(--line2); margin: 0 6px; }
 .fitmaps.live .fitmap div { transition: background-color .12s linear; }
+.fitmaps.live .fitmap div.sel { outline: 2px solid var(--fg); outline-offset: 1px; }
 .lvgroups { display: flex; flex-wrap: wrap; gap: 14px 6px; align-items: stretch; }
 .lvgroups > .sep { width: 1px; background: var(--line2); margin: 0 10px; }
 .lvgroup { display: flex; flex-direction: column; align-items: center; }
