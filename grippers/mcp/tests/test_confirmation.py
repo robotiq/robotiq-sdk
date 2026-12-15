@@ -1,13 +1,16 @@
 import asyncio
+import threading
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import NamedTuple
 
 import anyio
 import pytest
-from fakes.gripper import HEALTHY, LATCHED, YES, MockGripperBackend, instant, service_of
+from fakes.gripper import HEALTHY, LATCHED, LATCHED_BUT_UNREACHABLE, YES, MockGripperBackend, instant, service_of
 from fastmcp import Client
 from fastmcp.client.elicitation import ElicitResult
+from fastmcp.exceptions import ToolError
+from mcp.shared.exceptions import MCPError
 from mcp_types import (
     ClientCapabilities,
     ElicitationCapability,
@@ -20,6 +23,7 @@ from mcp_types import (
 from robotiq_mcp.backend import README_POINTER, RECOVERY_EFFECT, SAFETY_NOTICE, SAFETY_RULES, BackendHealth
 from robotiq_mcp.confirmation import (
     ANSWER,
+    CANNOT_ASK,
     MAX_OPEN_QUESTIONS,
     NOT_ANSWERED,
     NOT_CONFIRMED,
@@ -31,6 +35,13 @@ from robotiq_mcp.confirmation import (
 )
 from robotiq_mcp.defaults import GRIPPER_NAME
 from robotiq_mcp.server import build_mcp
+from robotiq_mcp.service import (
+    ACTIVATION_FAULT_LATCHED,
+    ACTIVATION_NOT_REACHABLE,
+    NO_FAULT,
+    NOT_REACHABLE,
+    NOTICE_NOT_CONFIRMED,
+)
 
 
 @pytest.mark.parametrize(
@@ -174,6 +185,21 @@ COMMANDS = {
     ),
     "recovery": Command("gripper_recover", LATCHED, "recoveries", "recovered", recovery_question, "refuse_recovery"),
 }
+NOT_A_YES = [
+    pytest.param(ElicitResult(action="accept", content={ANSWER: False}), id="accepted-with-false"),
+    pytest.param(NO, id="declined"),
+    pytest.param(ElicitResult(action="cancel"), id="cancelled"),
+]
+CANNOT_RUN = {
+    "activation with a latched fault": ("gripper_activate", LATCHED, ACTIVATION_FAULT_LATCHED),
+    "activation of a gripper that cannot be reached": (
+        "gripper_activate",
+        LATCHED_BUT_UNREACHABLE,
+        ACTIVATION_NOT_REACHABLE,
+    ),
+    "recovery with no fault": ("gripper_recover", HEALTHY, NO_FAULT),
+    "recovery of a gripper that cannot be reached": ("gripper_recover", LATCHED_BUT_UNREACHABLE, NOT_REACHABLE),
+}
 
 
 class StaysLatched(MockGripperBackend):
@@ -190,6 +216,11 @@ def era(request):
 
 @pytest.fixture(params=COMMANDS.values(), ids=COMMANDS.keys())
 def command(request):
+    return request.param
+
+
+@pytest.fixture(params=CANNOT_RUN.values(), ids=CANNOT_RUN.keys())
+def cannot_run(request):
     return request.param
 
 
@@ -291,6 +322,40 @@ def test_the_question_is_one_box_that_starts_unticked_and_must_be_ticked(era, co
     assert schema["properties"][ANSWER]["default"] is False
 
 
+@pytest.mark.parametrize("answer", NOT_A_YES)
+def test_anything_but_a_yes_refuses_the_command_and_sends_nothing(era, answer, command):
+    gripper, mcp = server_of(command.health)
+
+    result = Session(mcp, era, answer).call(command.tool)
+
+    assert (result.outcome, result.detail) == ("refused", NOT_CONFIRMED)
+    assert nothing_ran(gripper)
+
+
+@pytest.mark.parametrize("answer", NOT_A_YES)
+def test_a_no_leaves_the_motions_refused_until_a_yes(era, answer, command):
+    gripper, mcp = server_of(command.health, require_notice=True)
+
+    Session(mcp, era, answer).call(command.tool)
+    motion = Session(mcp, era).call("gripper_close")
+
+    assert motion.outcome == "refused"
+    assert NOTICE_NOT_CONFIRMED in motion.detail
+    assert gripper.calls == []
+
+
+def test_a_refusal_is_not_made_on_the_thread_of_the_event_loop(era, command):
+    service = service_of(MockGripperBackend(sleep_fn=instant, health=command.health))
+    threads = []
+    refuse = getattr(service, command.refusal)
+    setattr(service, command.refusal, lambda *arguments: (threads.append(threading.get_ident()), refuse(*arguments))[1])
+
+    Session(build_mcp(service), era, NO).call(command.tool)
+
+    assert len(threads) == 1
+    assert threads[0] != threading.get_ident()
+
+
 def test_the_user_is_asked_again_on_every_call(era, command):
     _, mcp = server_of(command.health, gripper_class=StaysLatched)
     session = Session(mcp, era)
@@ -310,3 +375,108 @@ def test_a_yes_is_not_remembered_for_the_next_call_of_the_same_session(era, comm
     assert (second.outcome, second.detail) == ("refused", NOT_CONFIRMED)
     assert getattr(gripper, command.counter) == 1
     assert len(session.questions) == 2
+
+
+@pytest.mark.parametrize("client", CLIENTS)
+def test_every_client_is_asked_whatever_it_names_itself(era, client, command):
+    gripper, mcp = server_of(command.health)
+    session = Session(mcp, era, client=client)
+
+    result = session.call(command.tool)
+
+    assert session.questions == [command.question(GRIPPER_NAME)]
+    assert result.outcome == command.outcome
+    assert getattr(gripper, command.counter) == 1
+
+
+@pytest.mark.parametrize("client", CLIENTS)
+def test_a_client_that_cannot_ask_gets_a_refusal_and_nothing_is_sent(era, client, command):
+    gripper, mcp = server_of(command.health)
+
+    result = Session(mcp, era, client=client, can_ask=False).call(command.tool)
+
+    assert (result.outcome, result.detail) == ("refused", CANNOT_ASK)
+    assert nothing_ran(gripper)
+
+
+def test_a_client_that_fails_to_answer_gets_a_refusal_and_nothing_is_sent(command):
+    gripper, mcp = server_of(command.health)
+
+    result = Session(mcp, "legacy", MCPError(-32603, "the form could not be shown")).call(command.tool)
+
+    assert (result.outcome, result.detail) == ("refused", NOT_ANSWERED)
+    assert nothing_ran(gripper)
+
+
+def test_a_client_that_fails_to_answer_leaves_the_motions_refused(command):
+    _, mcp = server_of(command.health, require_notice=True)
+
+    Session(mcp, "legacy", MCPError(-32603, "the form could not be shown")).call(command.tool)
+    motion = Session(mcp, "legacy").call("gripper_close")
+
+    assert NOTICE_NOT_CONFIRMED in motion.detail
+
+
+def test_a_command_that_cannot_run_is_refused_for_that_reason_without_a_question(era, cannot_run):
+    tool, health, reason = cannot_run
+    gripper, mcp = server_of(health)
+    session = Session(mcp, era)
+
+    result = session.call(tool)
+
+    assert (result.outcome, result.detail) == ("refused", reason)
+    assert session.questions == []
+    assert nothing_ran(gripper)
+
+
+def test_a_client_that_cannot_ask_is_told_why_the_command_cannot_run_and_not_that_it_cannot_ask(era, cannot_run):
+    tool, health, reason = cannot_run
+    _, mcp = server_of(health)
+
+    result = Session(mcp, era, can_ask=False).call(tool)
+
+    assert result.detail == reason
+
+
+def test_a_recovery_that_ends_incomplete_after_a_yes_still_confirms_the_notice(era):
+    gripper, mcp = server_of(LATCHED, require_notice=True, gripper_class=StaysLatched)
+    session = Session(mcp, era)
+
+    recovery = session.call("gripper_recover")
+    motion = session.call("gripper_close")
+
+    assert recovery.outcome != "refused"
+    assert gripper.recoveries == 1
+    assert NOTICE_NOT_CONFIRMED not in motion.detail
+
+
+def test_a_command_that_cannot_run_leaves_the_motions_refused(era, cannot_run):
+    tool, health, _ = cannot_run
+    _, mcp = server_of(health, require_notice=True)
+    session = Session(mcp, era)
+
+    session.call(tool)
+    motion = session.call("gripper_close")
+
+    assert NOTICE_NOT_CONFIRMED in motion.detail
+
+
+def test_a_simulated_server_never_asks(era, command):
+    gripper, mcp = server_of(command.health, simulated=True)
+    session = Session(mcp, era, can_ask=False)
+
+    result = session.call(command.tool)
+
+    assert result.outcome == command.outcome
+    assert getattr(gripper, command.counter) == 1
+    assert session.questions == []
+
+
+def test_an_unknown_gripper_is_an_error_before_any_question(era, command):
+    _, mcp = server_of(command.health)
+    session = Session(mcp, era)
+
+    with pytest.raises(ToolError, match="Unknown gripper 'left'"):
+        session.call(command.tool, gripper_name="left")
+
+    assert session.questions == []
