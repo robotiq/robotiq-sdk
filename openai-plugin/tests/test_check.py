@@ -25,30 +25,11 @@ from scripts import check
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 
-HOSTS = [
-    "files.pythonhosted.org",
-    "releases.astral.sh",
-    "astral.sh",
-    "github.com",
-    "release-assets.githubusercontent.com",
-]
+HOSTS = check.HOSTS
 WEBSITE = "https://github.com/robotiq/robotiq-sdk/tree/main/openai-plugin/robotiq-connector"
 HOSTS_TEXT = "It reaches " + ", ".join(HOSTS) + ".\n"
 ROOT = "${PLUGIN_ROOT}"
-ARGS = [
-    "run",
-    "--directory",
-    ROOT,
-    "--project",
-    ROOT,
-    "--frozen",
-    "--isolated",
-    "--no-dev",
-    "--no-build",
-    "--no-config",
-    "--no-python-downloads",
-    f"{ROOT}/server.py",
-]
+ARGS = check.launcher_args()
 SERVERS = {
     "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
     "mcpServers": {"gripper": {"type": "stdio", "command": "uv", "args": ARGS}},
@@ -109,21 +90,8 @@ INSTALL_TEXT = (
     "codex plugin remove robotiq-connector@robotiq-plugins-openai\n"
     "codex plugin marketplace remove robotiq-plugins-openai\n"
 )
-TOOLS = [
-    "gripper_list_grippers",
-    "gripper_configure",
-    "gripper_get_state",
-    "gripper_get_health",
-    "gripper_open",
-    "gripper_close",
-    "gripper_move_to",
-    "gripper_activate",
-    "gripper_recover",
-]
-INSTALLERS = [
-    "curl -LsSf https://astral.sh/uv/install.sh | sh",
-    'powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"',
-]
+TOOLS = list(check.TOOLS)
+INSTALLERS = list(check.INSTALLERS)
 TOOLS_TEXT = "It has " + ", ".join(TOOLS) + ".\n"
 INSTALLERS_TEXT = "\n".join(INSTALLERS) + "\n"
 README = (
@@ -136,21 +104,7 @@ NOTICE = "This is a gripper. Keep clear of the fingers."
 BACKEND = 'SAFETY_NOTICE = (\n    "This is a gripper. "\n    "Keep clear of the fingers."\n)\n'
 
 
-CATEGORIES = [
-    "Productivity",
-    "Creativity",
-    "Developer Tools",
-    "Business & Operations",
-    "Data & Analytics",
-    "Communication",
-    "Education & Research",
-    "Security",
-    "Finance",
-    "Healthcare",
-    "Travel",
-    "Entertainment",
-    "Other",
-]
+CATEGORIES = list(check.CATEGORIES)
 
 
 def png(width: int, height: int) -> bytes:
