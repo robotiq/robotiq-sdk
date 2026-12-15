@@ -6,6 +6,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  # To run the macOS legs on a branch before it merges.
   workflow_dispatch:
 
 permissions:
@@ -31,6 +32,12 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install --group claude-plugin/pyproject.toml:dev
           PYTHON="$RUNNER_TEMP/venv/bin/python" claude-plugin/scripts/check.sh --skip-validate
 
+  # Starts the launcher of the plugin with a simulated gripper. Every leg
+  # installs the uv pinned in .github/release-tools, except the floor leg,
+  # which installs the oldest uv the plugin supports. No macOS on pull
+  # requests, for the reason given in common.yml: the last argument of
+  # format() adds its legs on main and by hand. The x86_64 leg runs under
+  # Rosetta on the arm64 runner.
   launcher:
     name: launcher (${{ matrix.name }})
     strategy:
@@ -38,11 +45,11 @@ jobs:
       matrix:
         include: >-
           ${{ fromJSON(format('[{0}{1}]',
-          '{"name": "ubuntu, uv latest", "os": "ubuntu-latest", "requirements": ".github/release-tools/requirements.txt"},
+          '{"name": "ubuntu, uv pinned", "os": "ubuntu-latest"},
           {"name": "ubuntu, uv floor", "os": "ubuntu-latest", "requirements": ".github/uv-floor/requirements.txt", "options": "--floor"},
-          {"name": "windows, uv latest", "os": "windows-latest", "requirements": ".github/release-tools/requirements.txt"}',
-          github.event_name != 'pull_request' && ', {"name": "macos arm64, uv latest", "os": "macos-latest", "requirements": ".github/release-tools/requirements.txt"},
-          {"name": "macos x86_64, uv latest", "os": "macos-latest", "requirements": ".github/release-tools/requirements.txt", "python": "cpython-3.12-macos-x86_64"}' || '')) }}
+          {"name": "windows, uv pinned", "os": "windows-latest"}',
+          github.event_name != 'pull_request' && ', {"name": "macos arm64, uv pinned", "os": "macos-latest"},
+          {"name": "macos x86_64, uv pinned", "os": "macos-latest", "python": "cpython-3.12-macos-x86_64"}' || '')) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
@@ -56,7 +63,11 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install uv
-        run: python -m pip install --require-hashes -r ${{ matrix.requirements }}
+        env:
+          REQUIREMENTS: ${{ matrix.requirements || '.github/release-tools/requirements.txt' }}
+        run: |
+          python -m pip install --require-hashes -r "$REQUIREMENTS"
+          uv --version
       - name: Install the Python this leg asks for
         if: matrix.python
         env:
@@ -64,9 +75,14 @@ jobs:
         run: |
           uv python install --no-bin --no-registry "$PYTHON_REQUEST"
           echo "UV_PYTHON=$PYTHON_REQUEST" >> "$GITHUB_ENV"
+      - name: Check that the Python of the leg is x86_64
+        if: matrix.python
+        run: uv run --no-project python -c "import platform, sys; print(platform.machine()); sys.exit(platform.machine() != 'x86_64')"
       - name: Start the launcher of the plugin
         working-directory: claude-plugin
-        run: python -m scripts.smoke_plugin ${{ matrix.options }}
+        env:
+          OPTIONS: ${{ matrix.options }}
+        run: python -m scripts.smoke_plugin ${OPTIONS:+"$OPTIONS"}
 
   # The one status check to require for the plugin, once a maintainer adds it
   # to the branch rules. Depends on every job above: add new jobs here, never
