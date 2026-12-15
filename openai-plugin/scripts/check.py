@@ -13,10 +13,28 @@ import sys
 import tomllib
 import unicodedata
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugins" / "common"))
+
+from plugin_checks import (
+    LAUNCHER,
+    PROGRAM_FILES,
+    PROJECT_FILE,
+    SERVER,
+    SKILL_PATH,
+    Finding,
+    check_command_stated,
+    check_notice_quoted,
+    check_pin_stated,
+    check_uv_floor,
+    launcher_args,
+    load,
+    locked_pin,
+    read_text,
+)
 
 
 def load_program_checks() -> ModuleType:
@@ -45,12 +63,12 @@ LINKS = {
 }
 POLICY = {"installation": "AVAILABLE", "authentication": "ON_INSTALL"}
 PLUGIN_ROOT = "${PLUGIN_ROOT}"
+LAUNCHER_ARGS = launcher_args(PLUGIN_ROOT)
 LAUNCHER_KEYS = {"type", "command", "args"}
 SERVERS_KEYS = {"$schema", "mcpServers"}
 SERVERS_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
 MANIFEST_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
-SHARED_FILES = ["pyproject.toml", "uv.lock", "server.py", "LICENSE", "assets/robotiq-logo.png"]
-PLUGIN_FILES = {"plugin.json", "mcp.json", "README.md", program.SKILL_PATH.as_posix(), *SHARED_FILES}
+PLUGIN_FILES = {"plugin.json", "mcp.json", "README.md", SKILL_PATH.as_posix(), *PROGRAM_FILES}
 MANIFEST_KEYS = {
     "$schema",
     "name",
@@ -123,22 +141,8 @@ OTHER_VENDORS = re.compile(r"\b(?:claude|anthropic)", re.IGNORECASE)
 CODEX_VERSION = re.compile(r"(?<=Codex )\d+\.\d+\.\d+")
 
 
-@dataclass(frozen=True)
-class Finding:
-    rule: str
-    message: str
-
-
 def without_codex_version(text: str | None) -> str | None:
     return None if text is None else CODEX_VERSION.sub("", text)
-
-
-def reuse(findings: list[Any]) -> list[Finding]:
-    return [Finding(finding.rule, finding.message) for finding in findings]
-
-
-def launcher_args() -> list[str]:
-    return [word.replace(program.PLUGIN_ROOT, PLUGIN_ROOT) for word in program.LAUNCHER_ARGS]
 
 
 def check_launcher(servers: Any) -> list[Finding]:
@@ -149,19 +153,19 @@ def check_launcher(servers: Any) -> list[Finding]:
         Finding("launcher", f"mcp.json key '{key}' is not allowed") for key in sorted(set(servers) - SERVERS_KEYS)
     )
     entries = servers.get("mcpServers", {})
-    if list(entries) != [program.SERVER]:
-        return [*findings, Finding("launcher", f"the only server must be named {program.SERVER}")]
-    server = entries[program.SERVER]
+    if list(entries) != [SERVER]:
+        return [*findings, Finding("launcher", f"the only server must be named {SERVER}")]
+    server = entries[SERVER]
     if (
         set(server.keys()) != LAUNCHER_KEYS
         or server["type"] != "stdio"
-        or server["command"] != program.LAUNCHER
-        or server["args"] != launcher_args()
+        or server["command"] != LAUNCHER
+        or server["args"] != LAUNCHER_ARGS
     ):
         findings.append(
             Finding(
                 "launcher",
-                f"the server must be of type stdio and run `{program.LAUNCHER} {' '.join(launcher_args())}` only",
+                f"the server must be of type stdio and run `{LAUNCHER} {' '.join(LAUNCHER_ARGS)}` only",
             )
         )
     return findings
@@ -169,7 +173,7 @@ def check_launcher(servers: Any) -> list[Finding]:
 
 def check_shared(root: Path) -> list[Finding]:
     findings = []
-    for name in SHARED_FILES:
+    for name in PROGRAM_FILES:
         ours, theirs = root / PLUGIN_PATH / name, root / OTHER_PLUGIN_PATH / name
         if not ours.is_file():
             continue
@@ -396,8 +400,8 @@ def check_skill_header(text: str | None) -> list[Finding]:
     header = lines[1 : lines.index("---", 1)]
     fields = dict(line.split(": ", 1) for line in header if ": " in line)
     findings = []
-    if fields.get("name") != program.SKILL_PATH.parent.name:
-        findings.append(Finding("skill", f"the setup skill header must name it {program.SKILL_PATH.parent.name}"))
+    if fields.get("name") != SKILL_PATH.parent.name:
+        findings.append(Finding("skill", f"the setup skill header must name it {SKILL_PATH.parent.name}"))
     description = fields.get("description", "")
     if not description.strip() or len(description) > SKILL_DESCRIPTION_LIMIT:
         findings.append(
@@ -432,28 +436,28 @@ def check_files(root: Path, tracked: list[str]) -> list[Finding]:
     ]
     findings += [Finding("files", f"{name} is missing or not tracked by git") for name in sorted(PLUGIN_FILES - inside)]
     for name in sorted(inside & PLUGIN_FILES):
-        findings.extend(reuse(program.check_file(root / PLUGIN_PATH / name, name)))
-    findings.extend(reuse(program.check_file(root / MARKETPLACE_PATH, MARKETPLACE_PATH.as_posix())))
+        findings.extend(program.check_file(root / PLUGIN_PATH / name, name))
+    findings.extend(program.check_file(root / MARKETPLACE_PATH, MARKETPLACE_PATH.as_posix()))
     return findings
 
 
 def check_repository(root: Path, tracked: list[str] | None = None) -> list[Finding]:
     plugin = root / PLUGIN_PATH
     try:
-        marketplace = program.load(root / MARKETPLACE_PATH)
-        manifest = program.load(plugin / "plugin.json")
-        servers = program.load(plugin / "mcp.json")
-        project = tomllib.loads((plugin / "pyproject.toml").read_text(encoding="utf-8"))
+        marketplace = load(root / MARKETPLACE_PATH)
+        manifest = load(plugin / "plugin.json")
+        servers = load(plugin / "mcp.json")
+        project = tomllib.loads((plugin / PROJECT_FILE).read_text(encoding="utf-8"))
         files = program.tracked_files(root) if tracked is None else tracked
     except subprocess.CalledProcessError as error:
         return [Finding("structure", (error.stderr or "").strip() or str(error))]
     except (OSError, ValueError) as error:
         return [Finding("structure", str(error))]
-    readme = program.read_text(plugin / "README.md")
-    skill = program.read_text(plugin / program.SKILL_PATH)
-    privacy = program.read_text(root / PRIVACY_PATH)
+    readme = read_text(plugin / "README.md")
+    skill = read_text(plugin / SKILL_PATH)
+    privacy = read_text(root / PRIVACY_PATH)
     try:
-        pin = program.locked_pin(project)
+        pin = locked_pin(project)
         extension = manifest.get("extensions", {}).get(EXTENSION, {})
         listed = "interface" in extension
         interface = extension.get("interface")
@@ -467,23 +471,23 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
             *check_names(marketplace, manifest, interface),
             *check_wording(
                 {
-                    "plugin.json": program.read_text(plugin / "plugin.json"),
+                    "plugin.json": read_text(plugin / "plugin.json"),
                     "the README": readme,
                     "the setup skill": skill,
                     "PRIVACY.md": privacy,
-                    "marketplace.json": program.read_text(root / MARKETPLACE_PATH),
+                    "marketplace.json": read_text(root / MARKETPLACE_PATH),
                 }
             ),
-            *reuse(program.check_pin_stated(pin, readme, "readme", "the README")),
-            *reuse(program.check_pin_stated(pin, skill, "skill", "the setup skill", required=False)),
-            *reuse(program.check_command_stated(readme)),
+            *check_pin_stated(pin, readme, "readme", "the README"),
+            *check_pin_stated(pin, skill, "skill", "the setup skill", required=False),
+            *check_command_stated(readme),
             *check_install_commands(readme, marketplace, manifest),
             *check_skill_header(skill),
             *check_stated(readme, "readme", "the README"),
             *check_stated(skill, "skill", "the setup skill"),
-            *reuse(program.check_uv_floor(without_codex_version(readme), "the README")),
-            *reuse(program.check_uv_floor(without_codex_version(skill), "the setup skill")),
-            *reuse(program.check_notice_quoted(pin, readme, root)),
+            *check_uv_floor(without_codex_version(readme), "the README"),
+            *check_uv_floor(without_codex_version(skill), "the setup skill"),
+            *check_notice_quoted(pin, readme, root),
             *check_hosts({"the README": readme, "PRIVACY.md": privacy}),
             *check_files(root, files),
         ]

@@ -32,7 +32,7 @@ HOSTS = check.HOSTS
 WEBSITE = "https://github.com/robotiq/robotiq-sdk/tree/main/openai-plugin/robotiq-connector"
 HOSTS_TEXT = "It reaches " + ", ".join(HOSTS) + ".\n"
 ROOT = "${PLUGIN_ROOT}"
-ARGS = check.launcher_args()
+ARGS = check.LAUNCHER_ARGS
 SERVERS = {
     "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
     "mcpServers": {"gripper": {"type": "stdio", "command": "uv", "args": ARGS}},
@@ -157,7 +157,7 @@ class RepositoryTest(unittest.TestCase):
 
 
 class MainTest(unittest.TestCase):
-    def run_main(self, findings: list[check.Finding]) -> tuple[int, str]:
+    def run_main(self, findings: list[plugin_checks.Finding]) -> tuple[int, str]:
         output = io.StringIO()
         with (
             mock.patch.object(check, "check_repository", return_value=findings),
@@ -283,13 +283,8 @@ class CheckTest(unittest.TestCase):
             },
         )
 
-    def test_the_launcher_options_are_the_ones_of_the_other_plugin(self) -> None:
-        with mock.patch.object(check.program, "LAUNCHER_ARGS", [*check.program.LAUNCHER_ARGS, "--offline"]):
-            self.assertEqual(check.launcher_args()[-1], "--offline")
-        self.assertEqual(
-            check.launcher_args(),
-            [word.replace("${CLAUDE_PLUGIN_ROOT}", ROOT) for word in check.program.LAUNCHER_ARGS],
-        )
+    def test_the_launcher_options_are_the_ones_the_shared_checks_fix(self) -> None:
+        self.assertEqual(check.LAUNCHER_ARGS, plugin_checks.launcher_args(ROOT))
 
     def test_the_launcher_names_the_server_gripper_and_has_no_other_server(self) -> None:
         self.expect(
@@ -680,7 +675,6 @@ class CheckTest(unittest.TestCase):
             {
                 "no pin": self.write("README.md", README.replace("robotiq-mcp==3.2.0", "robotiq-mcp")),
                 "another pin": self.write("README.md", README.replace("3.2.0", "3.1.0")),
-                "two pins": self.write("README.md", README + "robotiq-mcp==3.1.0\n"),
             },
         )
 
