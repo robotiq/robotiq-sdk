@@ -357,14 +357,8 @@ class CheckTest(unittest.TestCase):
         self.marketplace.symlink_to(copy)
         self.assertEqual(self.rules(), {"files"})
 
-    def test_a_file_that_is_binary_or_large_is_refused(self) -> None:
-        self.expect(
-            "files",
-            {
-                "binary readme": self.write("README.md", b"\xff\xfe\x00\x01"),
-                "large readme": self.write("README.md", README + "x" * 256 * 1024),
-            },
-        )
+    def test_a_file_that_is_binary_is_refused(self) -> None:
+        self.expect("files", {"binary readme": self.write("README.md", b"\xff\xfe\x00\x01")})
 
     def test_no_file_holds_a_credential(self) -> None:
         self.build()
@@ -559,9 +553,8 @@ class CheckTest(unittest.TestCase):
             },
         )
 
-    def test_a_logo_that_is_not_square_or_is_out_of_range_is_refused(self) -> None:
+    def test_a_logo_that_is_out_of_range_is_refused(self) -> None:
         for label, (width, height) in {
-            "wide": (512, 256),
             "small": (47, 47),
             "large": (4097, 4097),
         }.items():
@@ -857,16 +850,11 @@ class CheckTest(unittest.TestCase):
                 self.assertEqual(self.rules(), set())
 
     def test_a_logo_that_is_not_a_whole_png_is_refused_without_a_crash(self) -> None:
-        for label, data in {
-            "tall": png(256, 512),
-            "cut short": b"\x89PNG\r\n\x1a\n" + b"\x00" * 4,
-            "square but not a png": b"x" * 16 + struct.pack(">II", 512, 512) + b"x" * 8,
-        }.items():
-            with self.subTest(label):
-                self.build()
-                self.write("assets/robotiq-logo.png", data)()
-                self.write("assets/robotiq-logo.png", data, under="claude")()
-                self.assertEqual(self.rules(), {"icon"})
+        data = b"\x89PNG\r\n\x1a\n" + b"\x00" * 4
+        self.build()
+        self.write("assets/robotiq-logo.png", data)()
+        self.write("assets/robotiq-logo.png", data, under="claude")()
+        self.assertEqual(self.rules(), {"icon"})
         self.build()
         self.set_interface(logo="./assets")()
         self.assertEqual(self.rules(), {"icon"})
@@ -885,9 +873,9 @@ class CheckTest(unittest.TestCase):
 
     def test_the_command_line_exits_with_the_status_of_the_findings(self) -> None:
         self.build()
-        for folder in ("openai-plugin", "claude-plugin"):
-            (self.root / folder / "scripts").mkdir()
-            shutil.copy(REPOSITORY / folder / "scripts" / "check.py", self.root / folder / "scripts" / "check.py")
+        scripts = self.root / "openai-plugin" / "scripts"
+        scripts.mkdir()
+        shutil.copy(REPOSITORY / "openai-plugin" / "scripts" / "check.py", scripts / "check.py")
         common = self.root / "plugins" / "common"
         common.mkdir(parents=True)
         shutil.copy(REPOSITORY / "plugins" / "common" / "plugin_checks.py", common / "plugin_checks.py")

@@ -5,16 +5,13 @@
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import re
-import struct
 import subprocess
 import sys
 import tomllib
 import unicodedata
 from collections.abc import Sequence
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugins" / "common"))
@@ -27,28 +24,18 @@ from plugin_checks import (
     SKILL_PATH,
     Finding,
     check_command_stated,
+    check_file,
+    check_files,
     check_notice_quoted,
     check_pin_stated,
+    check_png,
     check_uv_floor,
     launcher_args,
     load,
     locked_pin,
     read_text,
+    tracked_files,
 )
-
-
-def load_program_checks() -> ModuleType:
-    path = Path(__file__).resolve().parents[2] / "claude-plugin" / "scripts" / "check.py"
-    spec = importlib.util.spec_from_file_location("program_checks", path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"cannot load {path}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-program: Any = load_program_checks()
 
 PLUGIN_PATH = Path("openai-plugin/robotiq-connector")
 OTHER_PLUGIN_PATH = Path("claude-plugin/robotiq-connector")
@@ -323,16 +310,7 @@ def check_prompts(declared: Any) -> list[Finding]:
 def check_icon(plugin: Path, field: str, declared: Any) -> list[Finding]:
     if not isinstance(declared, str) or not declared.startswith("./") or ".." in Path(declared).parts:
         return [Finding("icon", f"{field} must be a path inside the plugin that starts with ./ and has no ..")]
-    try:
-        data = (plugin / declared).read_bytes()
-    except OSError:
-        return [Finding("icon", f"{field}: {declared} does not exist")]
-    if not data.startswith(program.PNG_SIGNATURE) or len(data) < 24:
-        return [Finding("icon", f"{field}: {declared} is not a PNG")]
-    width, height = struct.unpack(">II", data[16:24])
-    if width != height or width not in ICON_SIZES:
-        return [Finding("icon", f"{field}: {declared} is {width}x{height}: it must be square, 48 to 4096 pixels")]
-    return []
+    return check_png(plugin / declared, f"{field}: {declared}", ICON_SIZES)
 
 
 def check_names(marketplace: Any, manifest: Any, interface: Any) -> list[Finding]:
@@ -428,19 +406,6 @@ def check_hosts(texts: dict[str, str | None]) -> list[Finding]:
     ]
 
 
-def check_files(root: Path, tracked: list[str]) -> list[Finding]:
-    prefix = f"{PLUGIN_PATH.as_posix()}/"
-    inside = {name[len(prefix) :] for name in tracked if name.startswith(prefix)}
-    findings = [
-        Finding("files", f"{name} is not allowed in the plugin folder") for name in sorted(inside - PLUGIN_FILES)
-    ]
-    findings += [Finding("files", f"{name} is missing or not tracked by git") for name in sorted(PLUGIN_FILES - inside)]
-    for name in sorted(inside & PLUGIN_FILES):
-        findings.extend(program.check_file(root / PLUGIN_PATH / name, name))
-    findings.extend(program.check_file(root / MARKETPLACE_PATH, MARKETPLACE_PATH.as_posix()))
-    return findings
-
-
 def check_repository(root: Path, tracked: list[str] | None = None) -> list[Finding]:
     plugin = root / PLUGIN_PATH
     try:
@@ -448,7 +413,7 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
         manifest = load(plugin / "plugin.json")
         servers = load(plugin / "mcp.json")
         project = tomllib.loads((plugin / PROJECT_FILE).read_text(encoding="utf-8"))
-        files = program.tracked_files(root) if tracked is None else tracked
+        files = tracked_files(root) if tracked is None else tracked
     except subprocess.CalledProcessError as error:
         return [Finding("structure", (error.stderr or "").strip() or str(error))]
     except (OSError, ValueError) as error:
@@ -489,7 +454,8 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
             *check_uv_floor(without_codex_version(skill), "the setup skill"),
             *check_notice_quoted(pin, readme, root),
             *check_hosts({"the README": readme, "PRIVACY.md": privacy}),
-            *check_files(root, files),
+            *check_files(root, files, PLUGIN_PATH, PLUGIN_FILES),
+            *check_file(root / MARKETPLACE_PATH, MARKETPLACE_PATH.as_posix()),
         ]
     except (AttributeError, TypeError, KeyError, ValueError) as error:
         return [Finding("structure", f"a file holds a value of the wrong type: {error}")]

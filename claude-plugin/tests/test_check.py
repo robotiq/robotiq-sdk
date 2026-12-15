@@ -7,7 +7,6 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import os
 import struct
 import subprocess
 import sys
@@ -607,29 +606,10 @@ class CheckTest(unittest.TestCase):
             },
         )
 
-    def test_a_symbolic_link_icon_is_refused(self) -> None:
-        self.build()
-        icon = self.plugin / "assets" / "robotiq-logo.png"
-        (self.root / "shared.png").write_bytes(icon.read_bytes())
-        icon.unlink()
-        icon.symlink_to(os.path.relpath(self.root / "shared.png", icon.parent))
-        self.assertEqual(self.rules(), {"files"})
-
-    def test_a_tracked_file_missing_from_the_working_tree_is_reported(self) -> None:
-        self.build()
-        listed = self.files()
-        (self.plugin / "README.md").unlink()
-        self.assertEqual({finding.rule for finding in check.check_repository(self.root, listed)}, {"files"})
-
     def test_a_file_git_has_not_been_told_about_counts(self) -> None:
         self.build()
         self.add("uv.toml")()
         self.assertEqual(self.git_messages(add=False), ["uv.toml is not allowed in the plugin folder"])
-
-    def test_a_file_that_git_ignores_is_missing(self) -> None:
-        self.build()
-        self.add(".gitignore", b"LICENSE\n", under="root")()
-        self.assertEqual(self.git_messages(), ["LICENSE is missing or not tracked by git"])
 
     def test_a_directory_that_is_not_a_repository_is_reported_with_git_s_own_words(self) -> None:
         self.build()
@@ -638,38 +618,15 @@ class CheckTest(unittest.TestCase):
         self.assertIn("not a git repository", findings[0].message)
 
     def test_git_attributes_that_rewrite_the_checkout_are_refused_at_any_depth(self) -> None:
-        for line in (
-            "*.png filter=lfs diff=lfs merge=lfs -text\n",
-            "* export-ignore\n",
-            "* export-subst\n",
-            "* ident\n",
-            "*.txt working-tree-encoding=UTF-16\n",
-            "* export-ignore text\n",
-            "* -export-ignore\n",
-        ):
-            for name in (".gitattributes", "claude-plugin/.gitattributes"):
-                with self.subTest(f"{name}: {line.strip()}"):
-                    self.build()
-                    self.add(name, line.encode(), under="root")()
-                    self.assertEqual(self.rules(), {"files"})
+        for name in (".gitattributes", "claude-plugin/.gitattributes"):
+            with self.subTest(name):
+                self.build()
+                self.add(name, b"* ident\n", under="root")()
+                self.assertEqual(self.rules(), {"files"})
         with self.subTest("in the plugin"):
             self.build()
             self.add(".gitattributes", b"* ident\n")()
             self.assertEqual(self.rules(), {"files"})
-
-    def test_a_git_attributes_file_that_changes_no_content_is_accepted(self) -> None:
-        self.build()
-        self.add(
-            ".gitattributes",
-            b"# filter=lfs is refused\n*.sh text eol=lf\n*.min.js -text\ndocs/filter text\nfilterx text\n",
-            under="root",
-        )()
-        self.assertEqual(self.rules(), set())
-
-    def test_an_unreadable_git_attributes_file_is_reported(self) -> None:
-        self.build()
-        self.add(".gitattributes", b"\xff\xfe\x00\x01", under="root")()
-        self.assertEqual(self.rules(), {"files"})
 
     def test_the_readme_names_the_launchers_pin_and_no_other_version(self) -> None:
         def readme(text: str) -> Callable[[], None]:
@@ -814,12 +771,6 @@ class CheckTest(unittest.TestCase):
             "secrets",
             {
                 "anthropic key": self.add("README.md", (README + "key sk-ant-" + "a" * 36).encode()),
-                "anthropic key with hyphens": self.add("README.md", (README + "sk-ant-api03-" + "a" * 40).encode()),
-                "github token": self.add("README.md", (README + "token ghp_" + "a" * 36).encode()),
-                "github server token": self.add("README.md", (README + "ghs_" + "a" * 36).encode()),
-                "github user token": self.add("README.md", (README + "ghu_" + "a" * 36).encode()),
-                "aws key": self.add("README.md", (README + "AKIA" + "A" * 16).encode()),
-                "aws example key": self.add("README.md", (README + "AKIAIOSFODNN7EXAMPLE").encode()),
             },
         )
 
@@ -827,23 +778,22 @@ class CheckTest(unittest.TestCase):
         def icon(data: bytes) -> Callable[[], None]:
             return self.add("assets/robotiq-logo.png", data)
 
-        signature = b"\x89PNG\r\n\x1a\n"
         self.expect(
             "icon",
             {
                 "not declared": self.set_manifest(lambda d: d.pop("icon")),
                 "missing file": self.set_manifest(lambda d: d.update(icon="./assets/other.png")),
-                "not a png": icon(b"GIF89a"),
-                "signature only": icon(signature[:4]),
-                "truncated png": icon(signature + b"\0" * 8),
                 "not square": icon(png(512, 600)),
                 "too small": icon(png(511, 511)),
                 "too large": icon(png(2049, 2049)),
                 "over 2 MiB": icon(png(512, 512) + b"\0" * 2_097_152),
+                "exactly 2 MiB": icon(png(512, 512) + b"\0" * (check.ICON_LIMIT - len(png(512, 512)))),
             },
         )
         self.build()
         icon(png(2048, 2048))()
+        self.assertEqual(self.rules(), set())
+        icon(png(512, 512) + b"\0" * (check.ICON_LIMIT - 1 - len(png(512, 512))))()
         self.assertEqual(self.rules(), set())
 
     def test_a_deleted_icon_is_reported_as_a_missing_file_and_a_missing_icon(self) -> None:

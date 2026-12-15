@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import argparse
 import re
-import struct
 import subprocess
 import sys
 import tomllib
@@ -26,14 +25,18 @@ from plugin_checks import (
     SKILL_PATH,
     UV_FLOOR,
     Finding,
+    check_attributes,
     check_command_stated,
+    check_files,
     check_notice_quoted,
     check_pin_stated,
+    check_png,
     check_uv_floor,
     launcher_args,
     load,
     locked_pin,
     read_text,
+    tracked_files,
 )
 
 PLUGIN_PATH = Path("claude-plugin/robotiq-connector")
@@ -76,11 +79,6 @@ MANIFEST_KEYS = {
 MARKETPLACE_ENTRY_KEYS = {"name", "source", "description"}
 RESERVED_NAMES = {"claude", "anthropic", "official", "plugin", "mcp", "test"}
 AVOIDED_WORDS = re.compile(r"mcp|official|endorse|partner", re.IGNORECASE)
-CREDENTIAL = re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}")
-REFUSED_ATTRIBUTES = "export-ignore|export-subst|filter|ident|working-tree-encoding"
-REFUSED_ATTRIBUTE = re.compile(rf"(?:^|\s)[-!]?(?:{REFUSED_ATTRIBUTES})(?:=|\s|$)")
-PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-TEXT_FILE_LIMIT = 256 * 1024
 ICON_LIMIT = 2 * 1024 * 1024
 ICON_SIZES = range(512, 2049)
 
@@ -271,77 +269,9 @@ def check_icon(plugin: Path, manifest: Any) -> list[Finding]:
     declared = manifest.get("icon")
     if not isinstance(declared, str):
         return [Finding("icon", "plugin.json declares no icon")]
-    try:
-        data = (plugin / declared).read_bytes()
-    except OSError:
-        return [Finding("icon", f"{declared} does not exist")]
-    if not data.startswith(PNG_SIGNATURE) or len(data) < 24:
-        return [Finding("icon", f"{declared} is not a PNG")]
-    width, height = struct.unpack(">II", data[16:24])
-    if width != height or width not in ICON_SIZES:
-        return [Finding("icon", f"{declared} is {width}x{height}: it must be square, 512 to 2048 pixels")]
-    if len(data) >= ICON_LIMIT:
+    findings = check_png(plugin / declared, declared, ICON_SIZES)
+    if not findings and (plugin / declared).stat().st_size >= ICON_LIMIT:
         return [Finding("icon", f"{declared} must be under 2 MiB")]
-    return []
-
-
-def check_file(path: Path, relative: str) -> list[Finding]:
-    if path.is_symlink():
-        return [Finding("files", f"{relative} is a symbolic link")]
-    if path.suffix == ".png":
-        return []
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return [Finding("files", f"{relative} is tracked but missing from the working tree")]
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        return [Finding("files", f"{relative} is a binary file")]
-    findings = []
-    if len(data) >= TEXT_FILE_LIMIT:
-        findings.append(Finding("files", f"{relative} is 256 KiB or more"))
-    if CREDENTIAL.search(text):
-        findings.append(Finding("secrets", f"{relative} holds what looks like a credential"))
-    return findings
-
-
-def tracked_files(root: Path) -> list[str]:
-    command = ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
-    listing = subprocess.run(command, capture_output=True, text=True, check=True)
-    return [name for name in listing.stdout.split("\0") if name]
-
-
-def check_attributes(root: Path, tracked: list[str]) -> list[Finding]:
-    findings = []
-    for name in tracked:
-        if Path(name).name != ".gitattributes":
-            continue
-        try:
-            text = (root / name).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            findings.append(Finding("files", f"{name} cannot be read as text"))
-            continue
-        if any(REFUSED_ATTRIBUTE.search(line) for line in text.splitlines() if not line.lstrip().startswith("#")):
-            findings.append(
-                Finding(
-                    "files",
-                    f"{name} must not set export-ignore, export-subst, filter, ident or working-tree-encoding",
-                )
-            )
-    return findings
-
-
-def check_files(root: Path, tracked: list[str]) -> list[Finding]:
-    prefix = f"{PLUGIN_PATH.as_posix()}/"
-    inside = {name[len(prefix) :] for name in tracked if name.startswith(prefix)}
-    findings = [
-        Finding("files", f"{name} is not allowed in the plugin folder") for name in sorted(inside - PLUGIN_FILES)
-    ]
-    findings += [Finding("files", f"{name} is missing or not tracked by git") for name in sorted(PLUGIN_FILES - inside)]
-    findings += check_attributes(root, tracked)
-    for name in sorted(inside & PLUGIN_FILES):
-        findings.extend(check_file(root / PLUGIN_PATH / name, name))
     return findings
 
 
@@ -381,7 +311,8 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
             *check_hosts(manifest),
             *check_stated_hosts(manifest, {"README.md": readme, "PRIVACY.md": read_text(root / PRIVACY_PATH)}),
             *check_icon(plugin, manifest),
-            *check_files(root, files),
+            *check_files(root, files, PLUGIN_PATH, PLUGIN_FILES),
+            *check_attributes(root, files),
         ]
     except (AttributeError, TypeError) as error:
         return [Finding("structure", f"a file holds a value of the wrong type: {error}")]
