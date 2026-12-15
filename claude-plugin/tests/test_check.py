@@ -86,6 +86,7 @@ README = (
     "Let Claude drive a gripper. It runs uvx robotiq-mcp==3.2.0 and nothing else. "
     f"{COMMAND_TEXT}{FLOOR_TEXT}{HOSTS_TEXT}"
 )
+FLOOR_FILE = f"uv=={check.UV_FLOOR} \\\n    --hash=sha256:{'0' * 64}\n"
 NOTICE = "This is a gripper. Keep clear of the fingers."
 BACKEND = 'SAFETY_NOTICE = (\n    "This is a gripper. "\n    "Keep clear of the fingers."\n)\n'
 
@@ -159,6 +160,8 @@ def write_tree(root: Path) -> None:
     (plugin / "README.md").write_text(README)
     (plugin / "LICENSE").write_text("BSD 3-Clause License\n")
     (root / "claude-plugin" / "PRIVACY.md").write_text(HOSTS_TEXT)
+    (root / ".github" / "uv-floor").mkdir(parents=True)
+    (root / ".github" / "uv-floor" / "requirements.txt").write_text(FLOOR_FILE)
 
 
 def stage(root: Path) -> None:
@@ -739,6 +742,38 @@ class CheckTest(unittest.TestCase):
                 "skill with the right version and a newer one": skill(f"{SKILL}Or uv 0.13.13.\n"),
             },
         )
+
+    def test_the_file_the_floor_leg_installs_from_pins_the_floor_and_nothing_else(self) -> None:
+        def floor_file(text: str) -> Callable[[], None]:
+            return self.add(".github/uv-floor/requirements.txt", text.encode(), under="root")
+
+        self.expect(
+            "uv-floor-file",
+            {
+                "another version": floor_file(FLOOR_FILE.replace(check.UV_FLOOR, "0.6.10")),
+                "a newer version": floor_file(FLOOR_FILE.replace(check.UV_FLOOR, "0.13.13")),
+                "no pin": floor_file("# nothing\n"),
+                "an empty file": floor_file(""),
+                "another package": floor_file(FLOOR_FILE.replace("uv==", "uvx==")),
+                "a second package": floor_file(f"{FLOOR_FILE}anyio==4.16.0 \\\n    --hash=sha256:{'1' * 64}\n"),
+                "a second uv": floor_file(f"{FLOOR_FILE}uv==0.6.10 \\\n    --hash=sha256:{'1' * 64}\n"),
+                "not UTF-8": self.add(".github/uv-floor/requirements.txt", b"\xff\xfe", under="root"),
+            },
+        )
+
+    def test_a_missing_floor_file_is_a_finding(self) -> None:
+        self.build()
+        (self.root / ".github" / "uv-floor" / "requirements.txt").unlink()
+        self.assertEqual(self.rules(), {"uv-floor-file"})
+
+    def test_a_header_and_comments_do_not_count_as_pins(self) -> None:
+        self.build()
+        self.add(
+            ".github/uv-floor/requirements.txt",
+            f"# uv==0.6.10 is not it\n{FLOOR_FILE}    # via nothing\n".encode(),
+            under="root",
+        )()
+        self.assertEqual(self.rules(), set())
 
     def test_other_version_numbers_are_not_read_as_the_uv_version(self) -> None:
         for label, text in {
