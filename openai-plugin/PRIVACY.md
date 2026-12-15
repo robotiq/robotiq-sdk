@@ -14,7 +14,7 @@ Nothing. The plugin and its program have no account, no analytics and no telemet
 
 ## What leaves your computer
 
-- **The result of each tool call goes to the model that runs your session**, because that is how the model reads the gripper: its opening, its status, how a move ended and, when no USB port can be chosen, the names of the USB serial ports your computer lists. The model provider that your Codex uses handles it under its own terms; with OpenAI, that is [its privacy policy](https://openai.com/policies/privacy-policy/).
+- **The result of each tool call goes to the AI agent that runs your session**, because that is how the agent reads the gripper: its opening, its status, how a move ended and, when no USB port can be chosen, the names of the USB serial ports your computer lists. The model provider that your Codex uses handles it under its own terms; with OpenAI, that is [its privacy policy](https://openai.com/policies/privacy-policy/).
 - **Downloads.** The plugin's files, the program and the libraries it needs, and sometimes a Python build and the `uv` tool, are downloaded from github.com, files.pythonhosted.org, releases.astral.sh, astral.sh and release-assets.githubusercontent.com. Those hosts see the download requests like any download. Robotiq does not run them. The plugin's README lists what is fetched, from where and when.
 
 ## How long data is kept
@@ -23,7 +23,7 @@ Robotiq keeps nothing, so there is nothing for Robotiq to delete. The model prov
 
 ## What the program sees
 
-Only the arguments of the tool calls the model makes, such as the opening to move to, and the name and version of the app that starts it. It never receives your conversation or your files.
+Only the arguments of the tool calls the agent makes, such as the opening to move to, and the name and version of the app that starts it. It never receives your conversation or your files.
 
 ## What is stored on your computer
 
