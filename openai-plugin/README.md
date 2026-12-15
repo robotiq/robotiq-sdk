@@ -22,7 +22,7 @@ The plugin starts the same program, the same way, as the plugin in [claude-plugi
 ```
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python --group dev
-PYTHON="$PWD/.venv/bin/python" ../openai-plugin/scripts/check.sh
+PYTHON="$PWD/.venv/bin/python" ../../openai-plugin/scripts/check.sh
 ```
 
 The `plugin` workflow runs the same checks on every pull request.
