@@ -17,7 +17,7 @@ The plugin starts the same program, the same way, as the plugin in [claude-plugi
 
 ## Check a change
 
-`scripts/check.sh` runs ruff, mypy in strict mode, the tests and the repository checks of the plugin's files, manifest and listing text. It needs ruff and mypy in the Python it runs: use the environment of `claude-plugin`, whose `dev` group pins both. From `claude-plugin`, with `uv`:
+`scripts/check.sh` runs ruff, mypy in strict mode, the tests and the repository checks of the plugin's files, manifest and listing text. It needs ruff and mypy in the Python it runs: use the environment of `plugins/common`, whose `dev` group pins both. From `plugins/common`, with `uv`:
 
 ```
 uv venv --python 3.12 .venv

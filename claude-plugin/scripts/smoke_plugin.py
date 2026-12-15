@@ -10,7 +10,11 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from scripts.check import MCP_FILE, PLUGIN_PATH, PLUGIN_ROOT, SERVER, UV_FLOOR, load
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugins" / "common"))
+
+from plugin_checks import SERVER, UV_FLOOR, load
+
+from scripts.check import MCP_FILE, PLUGIN_PATH, PLUGIN_ROOT
 
 SMOKE_PATH = Path("grippers/mcp/tools/smoke_launch.py")
 

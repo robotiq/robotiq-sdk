@@ -5,68 +5,57 @@
 from __future__ import annotations
 
 import argparse
-import ast
-import json
 import re
 import struct
 import subprocess
 import sys
 import tomllib
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugins" / "common"))
+
+from plugin_checks import (
+    LAUNCHER,
+    LOCK_FILE,
+    PROGRAM_FILES,
+    PROJECT_FILE,
+    SCRIPT_FILE,
+    SERVER,
+    SKILL_PATH,
+    UV_FLOOR,
+    Finding,
+    check_command_stated,
+    check_notice_quoted,
+    check_pin_stated,
+    check_uv_floor,
+    launcher_args,
+    load,
+    locked_pin,
+    read_text,
+)
+
 PLUGIN_PATH = Path("claude-plugin/robotiq-connector")
 PRIVACY_PATH = PLUGIN_PATH.parent / "PRIVACY.md"
-SKILL_PATH = Path("skills/gripper-setup/SKILL.md")
-VERSION_PATH = Path("VERSION")
-BACKEND_PATH = Path("grippers/mcp/robotiq_mcp/backend.py")
-SERVER = "gripper"
-LAUNCHER = "uv"
 PLUGIN_ROOT = "${CLAUDE_PLUGIN_ROOT}"
 MCP_FILE = ".mcp.json"
-PROJECT_FILE = "pyproject.toml"
-LOCK_FILE = "uv.lock"
-SCRIPT_FILE = "server.py"
-LAUNCHER_ARGS = [
-    "run",
-    "--directory",
-    PLUGIN_ROOT,
-    "--project",
-    PLUGIN_ROOT,
-    "--frozen",
-    "--isolated",
-    "--no-dev",
-    "--no-build",
-    "--no-config",
-    "--no-python-downloads",
-    f"{PLUGIN_ROOT}/{SCRIPT_FILE}",
-]
-PIN = re.compile(r"robotiq-mcp==[0-9]+\.[0-9]+\.[0-9]+")
+LAUNCHER_ARGS = launcher_args(PLUGIN_ROOT)
 PROJECT_KEYS = {"name", "version", "requires-python", "dependencies"}
 REQUIRES_PYTHON = ">=3.12"
-UV_FLOOR = "0.7.22"
 UV_FLOOR_PATH = Path(".github/uv-floor/requirements.txt")
 PINNED_REQUIREMENT = re.compile(r"^([\w.-]+)==(\S+)", re.MULTILINE)
-README_FOLDER = "<plugin folder>"
 REGISTRY = "https://pypi.org/simple"
 WHEEL_HOSTNAME = "files.pythonhosted.org"
 WHEEL_HOST = f"https://{WHEEL_HOSTNAME}/"
 SCRIPT_BLOCK = re.compile(r"^# /// script\s*$", re.MULTILINE)
-PIN_IN_TEXT = re.compile(r"(?<![\w-])robotiq-mcp==[0-9][\w.+-]*")
-UV_VERSION_IN_TEXT = re.compile(r"(?<![\w.])0\.\d+\.\d+(?!\.?\w)")
 OPTION_KEY = "userConfig"
 PLUGIN_FILES = {
     ".claude-plugin/plugin.json",
     MCP_FILE,
-    PROJECT_FILE,
-    LOCK_FILE,
-    SCRIPT_FILE,
     "README.md",
-    "LICENSE",
-    "assets/robotiq-logo.png",
     SKILL_PATH.as_posix(),
+    *PROGRAM_FILES,
 }
 MANIFEST_KEYS = {
     "name",
@@ -96,23 +85,6 @@ ICON_LIMIT = 2 * 1024 * 1024
 ICON_SIZES = range(512, 2049)
 
 
-@dataclass(frozen=True)
-class Finding:
-    rule: str
-    message: str
-
-
-def load(path: Path) -> Any:
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def read_text(path: Path) -> str | None:
-    try:
-        return path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
-
-
 def check_launcher(servers: Any) -> list[Finding]:
     entries = servers.get("mcpServers", {})
     if list(entries) != [SERVER]:
@@ -121,18 +93,6 @@ def check_launcher(servers: Any) -> list[Finding]:
     if set(server.keys()) != {"command", "args"} or server["command"] != LAUNCHER or server["args"] != LAUNCHER_ARGS:
         return [Finding("launcher", f"the server must run `{LAUNCHER} {' '.join(LAUNCHER_ARGS)}` with nothing else")]
     return []
-
-
-def locked_pin(project: Any) -> str | None:
-    dependencies = project.get("project", {}).get("dependencies")
-    if (
-        isinstance(dependencies, list)
-        and len(dependencies) == 1
-        and isinstance(dependencies[0], str)
-        and PIN.fullmatch(dependencies[0])
-    ):
-        return dependencies[0]
-    return None
 
 
 def check_project(project: Any, pin: str | None) -> list[Finding]:
@@ -197,50 +157,6 @@ def check_script(text: str | None) -> list[Finding]:
     return []
 
 
-def check_pin_stated(pin: str | None, text: str | None, rule: str, name: str, required: bool = True) -> list[Finding]:
-    if text is None or pin is None:
-        return []
-    found = {found.rstrip(".") for found in PIN_IN_TEXT.findall(text)}
-    if found != {pin} and (required or found):
-        return [Finding(rule, f"{name} must name {pin}, the pin of {PROJECT_FILE}, and no other version")]
-    return []
-
-
-def launcher_command() -> str:
-    words = [LAUNCHER, *LAUNCHER_ARGS]
-    return " ".join(f'"{word.replace(PLUGIN_ROOT, README_FOLDER)}"' if PLUGIN_ROOT in word else word for word in words)
-
-
-def check_command_stated(text: str | None) -> list[Finding]:
-    if text is not None and launcher_command() not in text:
-        return [Finding("readme", f"the README must give the command of the launcher: {launcher_command()}")]
-    return []
-
-
-def check_uv_floor(text: str | None, name: str) -> list[Finding]:
-    if text is not None and set(UV_VERSION_IN_TEXT.findall(text)) != {UV_FLOOR}:
-        return [
-            Finding("uv-version", f"{name} must name uv {UV_FLOOR}, the oldest uv that runs the plugin, and no other")
-        ]
-    return []
-
-
-def safety_notice(root: Path) -> str | None:
-    source = read_text(root / BACKEND_PATH)
-    if source is None:
-        return None
-    try:
-        for node in ast.parse(source).body:
-            if isinstance(node, ast.Assign) and any(
-                isinstance(target, ast.Name) and target.id == "SAFETY_NOTICE" for target in node.targets
-            ):
-                notice = ast.literal_eval(node.value)
-                return notice if isinstance(notice, str) else None
-    except (SyntaxError, ValueError):
-        return None
-    return None
-
-
 def check_uv_floor_file(text: str | None) -> list[Finding]:
     if text is None or PINNED_REQUIREMENT.findall(text) != [("uv", UV_FLOOR)]:
         return [
@@ -249,20 +165,6 @@ def check_uv_floor_file(text: str | None) -> list[Finding]:
                 f"{UV_FLOOR_PATH.as_posix()} must pin uv=={UV_FLOOR}, the floor of the launcher job, and nothing else",
             )
         ]
-    return []
-
-
-def check_notice_quoted(pin: str | None, readme: str | None, root: Path) -> list[Finding]:
-    version = read_text(root / VERSION_PATH)
-    if readme is None or version is None or pin is None:
-        return []
-    if pin != f"robotiq-mcp=={version.strip()}":
-        return []
-    notice = safety_notice(root)
-    if notice is None:
-        return [Finding("notice", f"the safety notice of {pin} could not be read from {BACKEND_PATH}")]
-    if " ".join(notice.split()) not in " ".join(readme.split()):
-        return [Finding("notice", f"the README must quote the safety notice of {pin} as {BACKEND_PATH} holds it")]
     return []
 
 

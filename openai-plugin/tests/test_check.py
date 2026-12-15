@@ -20,6 +20,9 @@ from typing import Any
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugins" / "common"))
+
+import plugin_checks
 
 from scripts import check
 
@@ -81,8 +84,8 @@ SHARED = {
     "server.py": b"from robotiq_mcp.server import main\n\nmain()\n",
     "LICENSE": b"BSD 3-Clause License\n",
 }
-FLOOR_TEXT = f"It needs uv {check.program.UV_FLOOR} or later.\n"
-COMMAND_TEXT = f"It starts {check.program.launcher_command()}.\n"
+FLOOR_TEXT = f"It needs uv {plugin_checks.UV_FLOOR} or later.\n"
+COMMAND_TEXT = f"It starts {plugin_checks.launcher_command()}.\n"
 INSTALL_TEXT = (
     "codex plugin marketplace add robotiq/robotiq-sdk\n"
     "codex plugin add robotiq-connector@robotiq-plugins-openai\n"
@@ -98,7 +101,7 @@ README = (
     "Let the AI agent drive a gripper. It pins robotiq-mcp==3.2.0. "
     f"{INSTALL_TEXT}{COMMAND_TEXT}{FLOOR_TEXT}{HOSTS_TEXT}{TOOLS_TEXT}{INSTALLERS_TEXT}"
 )
-SKILL_BODY = f"Check that uv {check.program.UV_FLOOR} or later is installed.\n{TOOLS_TEXT}{INSTALLERS_TEXT}"
+SKILL_BODY = f"Check that uv {plugin_checks.UV_FLOOR} or later is installed.\n{TOOLS_TEXT}{INSTALLERS_TEXT}"
 SKILL = f"---\nname: gripper-setup\ndescription: Set up the Robotiq gripper tools.\n---\n\n{SKILL_BODY}"
 NOTICE = "This is a gripper. Keep clear of the fingers."
 BACKEND = 'SAFETY_NOTICE = (\n    "This is a gripper. "\n    "Keep clear of the fingers."\n)\n'
@@ -685,15 +688,15 @@ class CheckTest(unittest.TestCase):
         self.expect(
             "readme",
             {
-                "no command": self.write("README.md", README.replace(check.program.launcher_command(), "")),
+                "no command": self.write("README.md", README.replace(plugin_checks.launcher_command(), "")),
                 "a command without an option": self.write("README.md", README.replace(" --frozen", "")),
             },
         )
 
     def test_the_readme_and_the_skill_name_the_uv_floor_and_no_other_version(self) -> None:
         self.build()
-        self.write("README.md", README.replace(check.program.UV_FLOOR, "0.6.0"))()
-        self.write("skills/gripper-setup/SKILL.md", SKILL.replace(check.program.UV_FLOOR, "0.6.0"))()
+        self.write("README.md", README.replace(plugin_checks.UV_FLOOR, "0.6.0"))()
+        self.write("skills/gripper-setup/SKILL.md", SKILL.replace(plugin_checks.UV_FLOOR, "0.6.0"))()
         findings = check.check_repository(self.root, self.files())
         self.assertEqual({finding.rule for finding in findings}, {"uv-version"})
         self.assertEqual(len(findings), 2)
@@ -891,6 +894,9 @@ class CheckTest(unittest.TestCase):
         for folder in ("openai-plugin", "claude-plugin"):
             (self.root / folder / "scripts").mkdir()
             shutil.copy(REPOSITORY / folder / "scripts" / "check.py", self.root / folder / "scripts" / "check.py")
+        common = self.root / "plugins" / "common"
+        common.mkdir(parents=True)
+        shutil.copy(REPOSITORY / "plugins" / "common" / "plugin_checks.py", common / "plugin_checks.py")
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True, capture_output=True)
         script = self.root / "openai-plugin" / "scripts" / "check.py"

@@ -20,6 +20,9 @@ from typing import Any
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugins" / "common"))
+
+import plugin_checks
 
 from scripts import check
 
@@ -78,15 +81,15 @@ HEADER = (
     b"# Copyright (c) 2026 Robotiq, Inc.\n#\n# Licensed under the BSD-3-Clause license; see LICENSE for details.\n\n"
 )
 BLOCK = b"# /// script\n# dependencies = []\n# ///\n"
-FLOOR_TEXT = f"It needs uv {check.UV_FLOOR} or later.\n"
-COMMAND_TEXT = f"It starts {check.launcher_command()}.\n"
-SKILL_BODY = f"Check that uv {check.UV_FLOOR} or later is installed. For the real error, see the README.\n"
+FLOOR_TEXT = f"It needs uv {plugin_checks.UV_FLOOR} or later.\n"
+COMMAND_TEXT = f"It starts {plugin_checks.launcher_command()}.\n"
+SKILL_BODY = f"Check that uv {plugin_checks.UV_FLOOR} or later is installed. For the real error, see the README.\n"
 SKILL = f"---\nname: gripper-setup\ndescription: Set up the Robotiq gripper tools.\n---\n\n{SKILL_BODY}"
 README = (
     "Let Claude drive a gripper. It runs uvx robotiq-mcp==3.2.0 and nothing else. "
     f"{COMMAND_TEXT}{FLOOR_TEXT}{HOSTS_TEXT}"
 )
-FLOOR_FILE = f"uv=={check.UV_FLOOR} \\\n    --hash=sha256:{'0' * 64}\n"
+FLOOR_FILE = f"uv=={plugin_checks.UV_FLOOR} \\\n    --hash=sha256:{'0' * 64}\n"
 NOTICE = "This is a gripper. Keep clear of the fingers."
 BACKEND = 'SAFETY_NOTICE = (\n    "This is a gripper. "\n    "Keep clear of the fingers."\n)\n'
 
@@ -188,7 +191,7 @@ class MainTest(unittest.TestCase):
     FAIL = [sys.executable, "-c", "raise SystemExit(1)"]
 
     def run_main(
-        self, findings: list[check.Finding], commands: list[list[str]], argv: Sequence[str] = ()
+        self, findings: list[plugin_checks.Finding], commands: list[list[str]], argv: Sequence[str] = ()
     ) -> tuple[int, str]:
         output = io.StringIO()
         with contextlib.ExitStack() as stack:
@@ -201,7 +204,7 @@ class MainTest(unittest.TestCase):
         self.assertEqual(self.run_main([], [self.PASS, self.PASS])[0], 0)
 
     def test_a_finding_fails_the_run_and_is_printed(self) -> None:
-        code, output = self.run_main([check.Finding("launcher", "bad")], [self.PASS, self.PASS])
+        code, output = self.run_main([plugin_checks.Finding("launcher", "bad")], [self.PASS, self.PASS])
         self.assertEqual((code, output), (1, "launcher: bad\n"))
 
     def test_either_validation_failing_fails_the_run(self) -> None:
@@ -218,7 +221,7 @@ class MainTest(unittest.TestCase):
         self.assertEqual(self.run_main([], [["no-such-command-anywhere"]], ["--skip-validate"]), (0, ""))
 
     def test_a_finding_still_fails_a_run_that_skips_the_validation(self) -> None:
-        code, output = self.run_main([check.Finding("launcher", "bad")], [self.PASS], ["--skip-validate"])
+        code, output = self.run_main([plugin_checks.Finding("launcher", "bad")], [self.PASS], ["--skip-validate"])
         self.assertEqual((code, output), (1, "launcher: bad\n"))
 
     def test_the_checks_run_on_the_repository_root(self) -> None:
@@ -475,12 +478,6 @@ class CheckTest(unittest.TestCase):
             },
         )
 
-    def test_a_pin_with_multi_digit_parts_is_accepted(self) -> None:
-        self.build()
-        self.set_pin("3.10.12")()
-        self.add("README.md", README.replace("3.2.0", "3.10.12").encode())()
-        self.assertEqual(self.rules(), set())
-
     def test_the_plugin_declares_no_options(self) -> None:
         self.expect(
             "options",
@@ -683,9 +680,6 @@ class CheckTest(unittest.TestCase):
             {
                 "no pin": readme("Let Claude drive a gripper.\n"),
                 "an older pin": readme("Run uvx robotiq-mcp==3.1.0 to see the error.\n"),
-                "the right pin and an older one": readme(f"{README}Older: robotiq-mcp==3.1.0.\n"),
-                "the right pin and a version without a patch number": readme(f"{README}Or robotiq-mcp==3.2.\n"),
-                "the right pin and a release candidate": readme(f"{README}Or robotiq-mcp==3.2.0rc1.\n"),
             },
         )
 
@@ -703,8 +697,6 @@ class CheckTest(unittest.TestCase):
             "skill",
             {
                 "an older pin": skill("Run uvx robotiq-mcp==3.1.0 to see the error.\n"),
-                "the right pin and an older one": skill(f"{SKILL_BODY}Older: robotiq-mcp==3.1.0.\n"),
-                "the right pin and a release candidate": skill(f"{SKILL_BODY}Or robotiq-mcp==3.2.0rc1.\n"),
             },
         )
 
@@ -714,12 +706,6 @@ class CheckTest(unittest.TestCase):
             {
                 "no command": self.add("README.md", README.replace(COMMAND_TEXT, "").encode()),
                 "a dropped option": self.add("README.md", README.replace("--frozen ", "").encode()),
-                "options in another order": self.add(
-                    "README.md", README.replace("--frozen --isolated", "--isolated --frozen").encode()
-                ),
-                "folder without quotes": self.add(
-                    "README.md", README.replace('"<plugin folder>"', "<plugin folder>").encode()
-                ),
             },
         )
 
@@ -732,14 +718,10 @@ class CheckTest(unittest.TestCase):
             {
                 "README without a version": self.add("README.md", README.replace(FLOOR_TEXT, "").encode()),
                 "README with an older version": self.add(
-                    "README.md", README.replace(check.UV_FLOOR, "0.6.10").encode()
+                    "README.md", README.replace(plugin_checks.UV_FLOOR, "0.6.10").encode()
                 ),
-                "README with the right version and an older one": self.add(
-                    "README.md", f"{README}Older uv 0.6.10 fails.\n".encode()
-                ),
-                "skill without a version": skill(SKILL.replace(f"uv {check.UV_FLOOR} or later", "uv")),
-                "skill with an older version": skill(SKILL.replace(check.UV_FLOOR, "0.6.10")),
-                "skill with the right version and a newer one": skill(f"{SKILL}Or uv 0.13.13.\n"),
+                "skill without a version": skill(SKILL.replace(f"uv {plugin_checks.UV_FLOOR} or later", "uv")),
+                "skill with an older version": skill(SKILL.replace(plugin_checks.UV_FLOOR, "0.6.10")),
             },
         )
 
@@ -750,8 +732,8 @@ class CheckTest(unittest.TestCase):
         self.expect(
             "uv-floor-file",
             {
-                "another version": floor_file(FLOOR_FILE.replace(check.UV_FLOOR, "0.6.10")),
-                "a newer version": floor_file(FLOOR_FILE.replace(check.UV_FLOOR, "0.13.13")),
+                "another version": floor_file(FLOOR_FILE.replace(plugin_checks.UV_FLOOR, "0.6.10")),
+                "a newer version": floor_file(FLOOR_FILE.replace(plugin_checks.UV_FLOOR, "0.13.13")),
                 "no pin": floor_file("# nothing\n"),
                 "an empty file": floor_file(""),
                 "another package": floor_file(FLOOR_FILE.replace("uv==", "uvx==")),
@@ -775,41 +757,15 @@ class CheckTest(unittest.TestCase):
         )()
         self.assertEqual(self.rules(), set())
 
-    def test_other_version_numbers_are_not_read_as_the_uv_version(self) -> None:
-        for label, text in {
-            "version at the end of a sentence": README.replace(
-                f"uv {check.UV_FLOOR} or later.", f"uv {check.UV_FLOOR}."
-            ),
-            "other programs": f"{README}Claude Code 2.1.246 or later runs Python 3.12.10, plugin 1.0.1 and 10.0.1.\n"
-            "Build 2.0.1.2 and 0.6.10.1 are other programs.\n",
-        }.items():
-            with self.subTest(label):
-                self.build()
-                self.add("README.md", text.encode())()
-                self.assertEqual(self.rules(), set())
-
     def test_a_pin_that_moves_on_leaves_the_readme_behind(self) -> None:
         self.build()
         self.set_pin("3.3.0")()
         self.assertEqual(self.rules(), {"readme"})
 
-    def test_the_readme_may_end_a_sentence_with_the_pin_or_name_another_package(self) -> None:
-        for label, text in {
-            "pin at the end of a sentence": f"Run uvx robotiq-mcp==3.2.0.\n{COMMAND_TEXT}{FLOOR_TEXT}{HOSTS_TEXT}",
-            "package with a longer name": f"{README}See my-robotiq-mcp==1.0.0.\n",
-        }.items():
-            with self.subTest(label):
-                self.build()
-                self.add("README.md", text.encode())()
-                self.assertEqual(self.rules(), set())
-
-    def quote_notice(
-        self, readme: str = f"{README}> {NOTICE}\n", backend: str | None = BACKEND, version: str = "3.2.0\n"
-    ) -> Callable[[], None]:
+    def quote_notice(self, readme: str = f"{README}> {NOTICE}\n") -> Callable[[], None]:
         def apply() -> None:
-            (self.root / "VERSION").write_text(version)
-            if backend is not None:
-                self.add("grippers/mcp/robotiq_mcp/backend.py", backend.encode(), under="root")()
+            (self.root / "VERSION").write_text("3.2.0\n")
+            self.add("grippers/mcp/robotiq_mcp/backend.py", BACKEND.encode(), under="root")()
             self.add("README.md", readme.encode())()
 
         return apply
@@ -819,27 +775,11 @@ class CheckTest(unittest.TestCase):
             "notice",
             {
                 "README without the notice": self.quote_notice(readme=README),
-                "README with another notice": self.quote_notice(readme=f"{README}> Be careful.\n"),
                 "README with a changed word": self.quote_notice(
                     readme=f"{README}> {NOTICE.replace('fingers', 'hands')}\n"
                 ),
-                "server without a backend file": self.quote_notice(backend=None),
-                "backend without the notice": self.quote_notice(backend="OTHER = 'x'\n"),
-                "backend that does not parse": self.quote_notice(backend="SAFETY_NOTICE = (\n"),
-                "notice that is not a string": self.quote_notice(backend="SAFETY_NOTICE = 3\n"),
-                "notice built at run time": self.quote_notice(backend='SAFETY_NOTICE = "a" + str(1)\n'),
             },
         )
-
-    def test_the_notice_may_be_spaced_differently_in_the_readme(self) -> None:
-        self.build()
-        self.quote_notice(readme=f"{README}> This is  a gripper.\nKeep clear of the fingers.\n")()
-        self.assertEqual(self.rules(), set())
-
-    def test_the_notice_is_compared_only_when_the_pin_is_the_version_of_the_repository(self) -> None:
-        self.build()
-        self.quote_notice(readme=README, version="3.3.0\n")()
-        self.assertEqual(self.rules(), set())
 
     def test_the_manifest_declares_the_hosts_it_reaches(self) -> None:
         self.expect(

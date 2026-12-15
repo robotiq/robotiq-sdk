@@ -1,4 +1,4 @@
-# The oldest uv the plugin supports (UV_FLOOR in claude-plugin/scripts/check.py), with its hashes. The floor leg of
+# The oldest uv the plugin supports (UV_FLOOR in plugins/common/plugin_checks.py), with its hashes. The floor leg of
 # the launcher job in the plugin workflow installs it with `pip install --require-hashes -r` on this file, where
 # every other leg installs the uv of .github/release-tools. It sits in its own folder because Dependabot watches
 # that one and would raise the pin: claude-plugin/scripts/check.py fails when this file pins any other version.

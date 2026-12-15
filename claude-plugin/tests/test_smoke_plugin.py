@@ -17,6 +17,9 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugins" / "common"))
+
+import plugin_checks
 
 from scripts import check, smoke_plugin
 
@@ -62,7 +65,7 @@ class LauncherCommandTest(unittest.TestCase):
     def test_the_command_follows_the_file_and_not_a_copy_of_its_arguments(self) -> None:
         root = self.folder(
             {
-                check.SERVER: {
+                plugin_checks.SERVER: {
                     "command": "tool",
                     "args": [
                         "--plain",
@@ -82,7 +85,7 @@ class LauncherCommandTest(unittest.TestCase):
         root = self.folder(
             {
                 "before": {"command": "x", "args": []},
-                check.SERVER: {"command": "uv", "args": ["run"]},
+                plugin_checks.SERVER: {"command": "uv", "args": ["run"]},
                 "after": {"command": "y", "args": []},
             },
         )
@@ -143,7 +146,7 @@ class MainTest(unittest.TestCase):
         self.asked_for_uv.assert_not_called()
 
     def test_the_floor_option_accepts_the_floor(self) -> None:
-        code, output, run = self.run_main(["--floor"], check.UV_FLOOR)
+        code, output, run = self.run_main(["--floor"], plugin_checks.UV_FLOOR)
         self.assertEqual((code, output), (0, ""))
         run.assert_called_once()
 
@@ -152,7 +155,7 @@ class MainTest(unittest.TestCase):
             with self.subTest(version):
                 code, output, run = self.run_main(["--floor"], version)
                 self.assertEqual(code, 1)
-                self.assertEqual(output, f"uv {version} is installed, not the floor {check.UV_FLOOR}\n")
+                self.assertEqual(output, f"uv {version} is installed, not the floor {plugin_checks.UV_FLOOR}\n")
                 run.assert_not_called()
 
 
@@ -202,7 +205,7 @@ class RunAsTheWorkflowDoesTest(unittest.TestCase):
     def test_a_uv_that_is_not_the_floor_fails_the_floor_leg(self) -> None:
         result = self.run_module("#!/bin/sh\necho 'uv 9.9.9 (stand-in)'\n")
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stdout, f"uv 9.9.9 is installed, not the floor {check.UV_FLOOR}\n")
+        self.assertEqual(result.stdout, f"uv 9.9.9 is installed, not the floor {plugin_checks.UV_FLOOR}\n")
 
     def test_no_uv_at_all_fails_the_floor_leg_without_a_traceback(self) -> None:
         result = self.run_module(None)
