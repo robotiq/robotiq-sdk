@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -21,6 +23,12 @@ COMMAND = (
 )
 NOTICE = "This is a gripper.\nKeep clear of the fingers."
 BACKEND_PATH = "grippers/mcp/robotiq_mcp/backend.py"
+SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def png(width: int, height: int, size: int = 0) -> bytes:
+    header = SIGNATURE + b"\x00\x00\x00\rIHDR" + struct.pack(">II", width, height)
+    return header + b"\x00" * max(0, size - len(header))
 
 
 class TreeTest(unittest.TestCase):
@@ -34,6 +42,9 @@ class TreeTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content if isinstance(content, bytes) else content.encode())
         return path
+
+    def git(self, *arguments: str) -> None:
+        subprocess.run(["git", "-C", str(self.root), *arguments], check=True, capture_output=True)
 
 
 class LauncherTest(unittest.TestCase):
@@ -266,3 +277,198 @@ class NoticeTest(TreeTest):
         self.assertEqual(self.check("Be careful.", pin=None), [])
         (self.root / "VERSION").unlink()
         self.assertEqual(self.check("Be careful."), [])
+
+
+class PngTest(TreeTest):
+    SIZES = range(48, 4097)
+
+    def check(self, content: bytes) -> list[plugin_checks.Finding]:
+        return plugin_checks.check_png(self.write("logo.png", content), "the logo", self.SIZES)
+
+    def test_a_square_png_inside_the_sizes_is_accepted_on_both_ends(self) -> None:
+        for size in (48, 512, 4096):
+            with self.subTest(size):
+                self.assertEqual(self.check(png(size, size)), [])
+
+    def test_a_png_that_is_not_square_or_out_of_the_sizes_is_refused_with_the_sizes_in_the_message(self) -> None:
+        for width, height in ((512, 256), (47, 47), (4097, 4097)):
+            with self.subTest((width, height)):
+                self.assertEqual(
+                    self.check(png(width, height)),
+                    [
+                        plugin_checks.Finding(
+                            "icon", f"the logo is {width}x{height}: it must be square, 48 to 4096 pixels"
+                        )
+                    ],
+                )
+
+    def test_a_file_that_is_not_a_whole_png_is_refused(self) -> None:
+        wrong = {
+            "text": b"not a png",
+            "no header": SIGNATURE,
+            "short header": png(512, 512)[:23],
+            "a size where a header should be": b"x" * 16 + struct.pack(">II", 512, 512) + b"x" * 8,
+        }
+        for label, content in wrong.items():
+            with self.subTest(label):
+                self.assertEqual(self.check(content), [plugin_checks.Finding("icon", "the logo is not a PNG")])
+
+    def test_a_missing_file_is_reported(self) -> None:
+        findings = plugin_checks.check_png(self.root / "none.png", "the logo", self.SIZES)
+        self.assertEqual(findings, [plugin_checks.Finding("icon", "the logo does not exist")])
+
+
+class FileContentTest(TreeTest):
+    def check(self, name: str, content: bytes | str) -> list[plugin_checks.Finding]:
+        return plugin_checks.check_file(self.write(name, content), name)
+
+    def test_a_text_file_is_accepted_below_256_kib_and_refused_from_256_kib(self) -> None:
+        self.assertEqual(self.check("a.txt", b"x" * (256 * 1024 - 1)), [])
+        self.assertEqual(
+            self.check("b.txt", b"x" * (256 * 1024)), [plugin_checks.Finding("files", "b.txt is 256 KiB or more")]
+        )
+
+    def test_a_file_that_holds_a_credential_is_refused(self) -> None:
+        credentials = {
+            "an Anthropic key": "sk-ant-" + "a" * 36,
+            "an Anthropic key with hyphens": "sk-ant-api03-" + "a" * 40,
+            "an AWS key": "AKIA" + "A" * 16,
+            **{f"a GitHub token gh{kind}_": f"gh{kind}_" + "a" * 36 for kind in "pousr"},
+        }
+        for label, credential in credentials.items():
+            with self.subTest(label):
+                self.assertEqual(
+                    self.check("a.txt", f"key {credential}\n"),
+                    [plugin_checks.Finding("secrets", "a.txt holds what looks like a credential")],
+                )
+
+    def test_a_file_that_is_tracked_but_missing_is_reported(self) -> None:
+        self.assertEqual(
+            plugin_checks.check_file(self.root / "gone.txt", "gone.txt"),
+            [plugin_checks.Finding("files", "gone.txt is tracked but missing from the working tree")],
+        )
+
+    def test_a_symbolic_link_is_refused_even_when_it_is_a_png(self) -> None:
+        target = self.write("real.png", b"\x89PNG")
+        (self.root / "logo.png").symlink_to(target)
+        self.assertEqual(
+            plugin_checks.check_file(self.root / "logo.png", "logo.png"),
+            [plugin_checks.Finding("files", "logo.png is a symbolic link")],
+        )
+
+    def test_a_png_is_not_read_as_text_but_another_binary_file_is_refused(self) -> None:
+        self.assertEqual(self.check("logo.png", b"\xff\xfe\x00"), [])
+        self.assertEqual(
+            self.check("logo.bin", b"\xff\xfe\x00"), [plugin_checks.Finding("files", "logo.bin is a binary file")]
+        )
+
+
+class FilesTest(TreeTest):
+    FOLDER = Path("a/plugin")
+
+    def check(self, tracked: list[str], allowed: set[str]) -> set[str]:
+        return {finding.message for finding in plugin_checks.check_files(self.root, tracked, self.FOLDER, allowed)}
+
+    def test_the_folder_holds_the_allowed_files_and_no_other(self) -> None:
+        self.write("a/plugin/README.md")
+        self.write("a/plugin/extra.txt", b"\xff")
+        self.assertEqual(
+            self.check(["a/plugin/README.md", "a/plugin/extra.txt"], {"README.md", "LICENSE"}),
+            {"extra.txt is not allowed in the plugin folder", "LICENSE is missing or not tracked by git"},
+        )
+
+    def test_files_outside_the_folder_are_not_the_folders_business(self) -> None:
+        self.write("a/plugin/README.md")
+        self.write("a/other/README.md")
+        self.write("a/plugin-other/notes.txt")
+        tracked = ["a/plugin/README.md", "a/other/README.md", "a/plugin-other/notes.txt"]
+        self.assertEqual(self.check(tracked, {"README.md"}), set())
+
+    def test_each_allowed_file_is_read_for_what_a_plugin_must_not_hold(self) -> None:
+        self.write("a/plugin/README.md", b"\xff")
+        self.write("a/plugin/link.md")
+        (self.root / "a/plugin/link.md").unlink()
+        (self.root / "a/plugin/link.md").symlink_to(self.root / "a/plugin/README.md")
+        self.assertEqual(
+            self.check(["a/plugin/README.md", "a/plugin/link.md"], {"README.md", "link.md"}),
+            {"README.md is a binary file", "link.md is a symbolic link"},
+        )
+
+    def test_the_git_attributes_are_not_part_of_the_files_of_a_folder(self) -> None:
+        self.write("a/plugin/README.md")
+        self.write(".gitattributes", "*.md filter=lfs\n")
+        self.assertEqual(self.check(["a/plugin/README.md", ".gitattributes"], {"README.md"}), set())
+
+    def test_a_git_attributes_file_anywhere_in_the_tree_is_read(self) -> None:
+        self.write("deep/er/.gitattributes", "*.md filter=lfs\n")
+        self.assertEqual(
+            plugin_checks.check_attributes(self.root, ["deep/er/.gitattributes"]),
+            [
+                plugin_checks.Finding(
+                    "files",
+                    "deep/er/.gitattributes must not set export-ignore, export-subst, filter, ident or "
+                    "working-tree-encoding",
+                )
+            ],
+        )
+
+    def test_git_attributes_that_change_no_content_are_accepted(self) -> None:
+        self.write(".gitattributes", "# filter=lfs\n*.bat text eol=crlf\n")
+        self.assertEqual(plugin_checks.check_attributes(self.root, [".gitattributes"]), [])
+
+    def test_each_refused_attribute_is_found_whatever_its_form(self) -> None:
+        finding = plugin_checks.Finding(
+            "files",
+            ".gitattributes must not set export-ignore, export-subst, filter, ident or working-tree-encoding",
+        )
+        for line in (
+            "*.md filter=lfs",
+            "*.md -filter",
+            "*.md !filter",
+            "*.md filter",
+            "filter=lfs",
+            "*.md text export-ignore",
+            "*.md export-subst",
+            "*.md ident",
+            "*.md working-tree-encoding=UTF-16",
+        ):
+            with self.subTest(line):
+                self.write(".gitattributes", f"*.txt text\n{line}\n")
+                self.assertEqual(plugin_checks.check_attributes(self.root, [".gitattributes"]), [finding])
+
+    def test_a_comment_or_a_longer_name_is_not_a_refused_attribute(self) -> None:
+        for line in ("# *.md filter=lfs", "   # *.md filter=lfs", "*.md filtered", "*.md prefilter", "*.md identity=1"):
+            with self.subTest(line):
+                self.write(".gitattributes", f"{line}\n")
+                self.assertEqual(plugin_checks.check_attributes(self.root, [".gitattributes"]), [])
+
+    def test_only_files_named_git_attributes_are_read(self) -> None:
+        self.write("notes.txt", "*.md filter=lfs\n")
+        self.write("x.gitattributes", "*.md filter=lfs\n")
+        self.assertEqual(plugin_checks.check_attributes(self.root, ["notes.txt", "x.gitattributes"]), [])
+
+    def test_a_git_attributes_file_that_cannot_be_read_is_reported(self) -> None:
+        self.write("binary/.gitattributes", b"\xff\xfe\x00")
+        self.assertEqual(
+            plugin_checks.check_attributes(self.root, ["binary/.gitattributes", "gone/.gitattributes"]),
+            [
+                plugin_checks.Finding("files", "binary/.gitattributes cannot be read as text"),
+                plugin_checks.Finding("files", "gone/.gitattributes cannot be read as text"),
+            ],
+        )
+
+
+class TrackedFilesTest(TreeTest):
+    def test_the_files_git_knows_or_could_add_are_listed_and_the_ignored_ones_are_not(self) -> None:
+        self.git("init", "-q")
+        self.write(".gitignore", "ignored.txt\n")
+        self.write("tracked.txt")
+        self.write("ignored.txt")
+        self.git("add", "tracked.txt")
+        self.write("new.txt")
+        self.assertEqual(sorted(plugin_checks.tracked_files(self.root)), [".gitignore", "new.txt", "tracked.txt"])
+
+    def test_a_folder_that_is_not_a_repository_raises_with_the_error_of_git(self) -> None:
+        with self.assertRaises(subprocess.CalledProcessError) as raised:
+            plugin_checks.tracked_files(self.root)
+        self.assertIn("not a git repository", raised.exception.stderr)

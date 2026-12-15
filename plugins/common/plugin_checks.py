@@ -7,6 +7,8 @@ from __future__ import annotations
 import ast
 import json
 import re
+import struct
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -25,6 +27,11 @@ UV_FLOOR = "0.7.22"
 README_FOLDER = "<plugin folder>"
 PIN_IN_TEXT = re.compile(r"(?<![\w-])robotiq-mcp==[0-9][\w.+-]*")
 UV_VERSION_IN_TEXT = re.compile(r"(?<![\w.])0\.\d+\.\d+(?!\.?\w)")
+CREDENTIAL = re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}")
+REFUSED_ATTRIBUTES = "export-ignore|export-subst|filter|ident|working-tree-encoding"
+REFUSED_ATTRIBUTE = re.compile(rf"(?:^|\s)[-!]?(?:{REFUSED_ATTRIBUTES})(?:=|\s|$)")
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+TEXT_FILE_LIMIT = 256 * 1024
 
 
 @dataclass(frozen=True)
@@ -128,4 +135,74 @@ def check_notice_quoted(pin: str | None, readme: str | None, root: Path) -> list
         return [Finding("notice", f"the safety notice of {pin} could not be read from {BACKEND_PATH}")]
     if " ".join(notice.split()) not in " ".join(readme.split()):
         return [Finding("notice", f"the README must quote the safety notice of {pin} as {BACKEND_PATH} holds it")]
+    return []
+
+
+def check_file(path: Path, relative: str) -> list[Finding]:
+    if path.is_symlink():
+        return [Finding("files", f"{relative} is a symbolic link")]
+    if path.suffix == ".png":
+        return []
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return [Finding("files", f"{relative} is tracked but missing from the working tree")]
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return [Finding("files", f"{relative} is a binary file")]
+    findings = []
+    if len(data) >= TEXT_FILE_LIMIT:
+        findings.append(Finding("files", f"{relative} is 256 KiB or more"))
+    if CREDENTIAL.search(text):
+        findings.append(Finding("secrets", f"{relative} holds what looks like a credential"))
+    return findings
+
+
+def tracked_files(root: Path) -> list[str]:
+    command = ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+    listing = subprocess.run(command, capture_output=True, text=True, check=True)
+    return [name for name in listing.stdout.split("\0") if name]
+
+
+def check_attributes(root: Path, tracked: list[str]) -> list[Finding]:
+    findings = []
+    for name in tracked:
+        if Path(name).name != ".gitattributes":
+            continue
+        try:
+            text = (root / name).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            findings.append(Finding("files", f"{name} cannot be read as text"))
+            continue
+        if any(REFUSED_ATTRIBUTE.search(line) for line in text.splitlines() if not line.lstrip().startswith("#")):
+            findings.append(
+                Finding(
+                    "files",
+                    f"{name} must not set export-ignore, export-subst, filter, ident or working-tree-encoding",
+                )
+            )
+    return findings
+
+
+def check_files(root: Path, tracked: list[str], folder: Path, allowed: set[str]) -> list[Finding]:
+    prefix = f"{folder.as_posix()}/"
+    inside = {name[len(prefix) :] for name in tracked if name.startswith(prefix)}
+    findings = [Finding("files", f"{name} is not allowed in the plugin folder") for name in sorted(inside - allowed)]
+    findings += [Finding("files", f"{name} is missing or not tracked by git") for name in sorted(allowed - inside)]
+    for name in sorted(inside & allowed):
+        findings.extend(check_file(root / folder / name, name))
+    return findings
+
+
+def check_png(path: Path, name: str, sizes: range) -> list[Finding]:
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return [Finding("icon", f"{name} does not exist")]
+    if not data.startswith(PNG_SIGNATURE) or len(data) < 24:
+        return [Finding("icon", f"{name} is not a PNG")]
+    width, height = struct.unpack(">II", data[16:24])
+    if width != height or width not in sizes:
+        return [Finding("icon", f"{name} is {width}x{height}: it must be square, {sizes[0]} to {sizes[-1]} pixels")]
     return []
