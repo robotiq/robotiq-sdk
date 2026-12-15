@@ -49,9 +49,13 @@
     <div class="panel">
       <h2>Test plan</h2>
       <div class="form">
-        <label for="s-sensor">Sensor name</label><input id="s-sensor" placeholder="TSF-XXXXX">
-        <span class="hint">Names the session folder and the calibration files. Read from the hub when it reports one.</span>
-        <label for="s-gser">Gripper serial</label><input id="s-gser" placeholder="C-XXXXX (optional)">
+        <label for="s-sensor">Sensor name</label><input id="s-sensor" placeholder="hub_finger0_finger1">
+        <span class="hint">Names the session folder and the calibration files. By default hub_finger0_finger1, from the serials below.</span>
+        <label for="s-hser">Hub serial</label><input id="s-hser" placeholder="not reported (optional)">
+        <label for="s-f0ser">Finger 0 serial</label><input id="s-f0ser" placeholder="not reported (optional)">
+        <label for="s-f1ser">Finger 1 serial</label><input id="s-f1ser" placeholder="not reported (optional)">
+        <label for="s-gser">Gripper serial</label><input id="s-gser" placeholder="not reported (optional)">
+        <span class="hint">Read from the devices. Type a serial only when its device does not report one.</span>
         <label for="s-socks">Indenter</label><select id="s-socks"><option value="line">Line indenter (7 lines)</option><option value="full">Full-pad socks (1 position)</option></select>
         <label>Lines</label><span class="val" id="s-lines">All 7 · L0–L6</span>
         <span class="hint">Set by the socks: every position they need is run.</span>
@@ -61,14 +65,20 @@
         <span class="hint">Grip force at each speed, used as the reference force. See the warning below.</span>
         <label for="s-rep">Repeats per speed</label><input id="s-rep" type="number" min="1" max="50" value="10">
         <span class="hint">Each position runs the full speed sweep this many times: 0 → 250, then again.</span>
-        <label for="s-wait">Baseline time out (s)</label><input id="s-wait" type="number" min="2" max="60" step="0.5" value="5">
-        <span class="hint">After opening, the next grip waits until the counts are back, at most this long. A grip after a time out is left out of the fit.</span>
       </div>
       <div class="est">
         <span><span class="cap">Estimated duration</span><br><span class="num big" id="s-est">–</span> <span class="muted" id="s-estd"></span></span>
         <button class="btn primary" id="startBtn" disabled>Start collection</button>
       </div>
       <p class="note" id="startWhy"></p>
+    </div>
+
+    <div class="panel profile" id="gripPanel">
+      <h2>How the force and the count are read <span class="sub">one recorded grip: line L3, rSP 125, rFR 1</span></h2>
+      <canvas id="gripChart" role="img" aria-label="Grip force and count of one taxel against time for one grip. The force peaks at contact then relaxes; the count rises then settles. Both are read over the last 0.5 s of the hold."></canvas>
+      <ol class="grip-steps" id="gripSteps"></ol>
+      <p class="grip-point" id="gripPoint"></p>
+      <p class="note">The calibrator does not measure the force. The blue curve comes from a load cell, the way a force profile is made.</p>
     </div>
 
     <div class="panel profile" id="profilePanel">

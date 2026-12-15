@@ -164,21 +164,40 @@ function drawDist(cv, vals, xl, legendEl, digits = 0) {
 function cfgFromForm() {
   return {
     socks: $("s-socks").value, repeats: +$("s-rep").value || 10,
-    sensor: $("s-sensor").value.trim(), gripper_serial: $("s-gser").value.trim(),
+    sensor: $("s-sensor").value.trim(), hub_serial: $("s-hser").value.trim(),
+    fingers: [$("s-f0ser").value.trim(), $("s-f1ser").value.trim()], gripper_serial: $("s-gser").value.trim(),
     force_profile: $("s-profile").value || null,
     ...S.timing,     // standard timing, from the calibrator (calibration.md 2.4)
-    wait_max_s: Math.max(S.timing.wait_min_s, +$("s-wait").value || S.timing.wait_max_s),
   };
+}
+// a serial its device reports is shown read-only; the others can be typed
+function fillSerials(conn, cfg) {
+  const t = conn.tsf, g = conn.gripper, c = cfg || {}, f = t.fingers || [], cf = c.fingers || [];
+  for (const [id, read, saved] of [["s-hser", t.sensor, c.hub_serial], ["s-f0ser", f[0], cf[0]], ["s-f1ser", f[1], cf[1]], ["s-gser", g.serial, c.gripper_serial]]) {
+    const el = $(id);
+    if (read) el.value = read;
+    else if (el.readOnly) el.value = "";    // it was the serial of a device no longer connected
+    else if (saved && !el.value) el.value = saved;
+    el.readOnly = !!read;
+  }
+}
+// the default sensor name, hub_finger0_finger1, from the serials known
+const serialsName = (hub, fingers) => [hub, ...(fingers || [])].filter(Boolean).join("_");
+let autoName = "";      // the sensor name filled from the serials: it follows them until another name is typed
+function fillFromDevices(cfg) {
+  fillSerials(S.state.conn, cfg);
+  const name = $("s-sensor"), c = cfgFromForm(), auto = serialsName(c.hub_serial, c.fingers);
+  if (auto && (!name.value || name.value === autoName) && document.activeElement !== name) name.value = autoName = auto;
 }
 function fillFormFromState(first) {
   const st = S.state; if (!st) return;
-  const t = st.conn.tsf;
-  if (!$("s-sensor").value && t.sensor) $("s-sensor").value = t.sensor;
   if (first && st.cfg) {
     const c = st.cfg;
     if (c.force_profile && S.profiles.some(p => p.name === c.force_profile && !p.error)) { $("s-profile").value = c.force_profile; renderProfile(); }
-    $("s-socks").value = c.socks; $("s-rep").value = c.repeats; if (c.wait_max_s) $("s-wait").value = c.wait_max_s; $("s-sensor").value = c.sensor; $("s-gser").value = c.gripper_serial || "";
+    $("s-socks").value = c.socks; $("s-rep").value = c.repeats; $("s-sensor").value = c.sensor;
+    if (c.sensor === serialsName(c.hub_serial, c.fingers)) autoName = c.sensor;
   }
+  fillFromDevices(first && st.cfg);
   if (first && st.phase !== "setup") showTab(st.phase === "done" || st.phase === "stopped" ? "results" : "collect");
 }
 function estimate() {
@@ -188,7 +207,7 @@ function estimate() {
   $("s-est").textContent = "≈ " + hm(s); $("s-estd").textContent = `${n} grips × ~${grip.toFixed(1)} s + ${npos} sock placement${npos > 1 ? "s" : ""}`;
   $("s-lines").textContent = c.socks === "full" ? "1 position · full pad" : "All 7 · L0–L6";
 }
-["s-socks", "s-rep", "s-wait"].forEach(id => $(id).addEventListener("input", estimate));
+["s-socks", "s-rep"].forEach(id => $(id).addEventListener("input", estimate));
 $("s-socks").addEventListener("input", renderProfile);
 $("s-manual").onchange = e => { $("s-tsfport").disabled = $("s-gport").disabled = !e.target.checked; };
 $("detectBtn").onclick = () => send("detect", $("s-manual").checked ? { tsf_port: $("s-tsfport").value.trim() || null, gripper_port: $("s-gport").value.trim() || null } : {});
@@ -233,14 +252,63 @@ function renderProfile() {
 }
 $("s-profile").addEventListener("change", renderProfile);
 
+/* One grip of the plan against time, recorded with a load cell: what is read and
+   when. The windows follow the calibrator's timing (calibration.md 2.4). */
+let gripEx = null, gripExWidth = 0;
+fetch("grip_example.csv").then(r => r.ok ? r.text() : Promise.reject()).then(txt => {
+  const lines = txt.trim().split(/\r?\n/), mark = k => +txt.match(new RegExp(k + "=(-?[\\d.]+)"))[1];
+  gripEx = { rows: lines.filter(l => /^-?\d/.test(l)).map(l => l.split(",").map(Number)), close: mark("t_close"), open: mark("t_open"), next: mark("t_next") };
+  gripExWidth = 0; drawGripExample();
+}).catch(() => { $("gripPanel").hidden = true; });
+function drawGripExample() {
+  const cv = $("gripChart"), g = gripEx;
+  if (!g || !cv.clientWidth || cv.clientWidth === gripExWidth) return;
+  gripExWidth = cv.clientWidth;
+  const tm = S.timing, { ctx, w, h } = fitCanvas(cv), L = 52, W = w - L - 12, top = 46, gap = 26, H = (h - top - gap - 36) / 2;
+  const t0 = g.rows[0][0], t1 = g.rows[g.rows.length - 1][0] + .1, X = t => L + (t - t0) / (t1 - t0) * W;
+  const read = [g.open - tm.read_s, g.open], base = [g.close - tm.baseline_s, g.close];
+  const inRead = g.rows.filter(r => r[0] >= read[0] && r[0] <= read[1]), G = median(inRead.map(r => r[1])), c = median(inRead.map(r => r[2]));
+  const bottom = top + 2 * H + gap, text = (s, x, y, col, align = "left", font = "11px " + css("--sans")) => { ctx.font = font; ctx.fillStyle = col; ctx.textAlign = align; ctx.textBaseline = "middle"; ctx.fillText(s, x, y); };
+  const band = (a, b, col) => { ctx.fillStyle = col; ctx.fillRect(X(a), top, X(b) - X(a), bottom - top); };
+  band(...base, "rgba(154,166,192,.18)"); band(...read, "rgba(76,175,80,.25)");
+  const plots = [[1, 100, 25, css("--f0"), "Grip force (N)", G, `${G.toFixed(1)} N`], [2, 1500, 500, css("--f1"), "Count above baseline", c, `${Math.round(c)} counts`]];
+  plots.forEach(([col, yMax, step, color, name, val, label], k) => {
+    const box = { L, T: top + k * (H + gap), W, H }, Y = v => box.T + H - v / yMax * H;
+    axes(ctx, box, t1, yMax, k ? "Time after the object detection (s)" : "", "", { x0: t0, xstep: 1, ystep: step, noX: !k });
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.beginPath();
+    g.rows.forEach((r, i) => ctx[i ? "lineTo" : "moveTo"](X(r[0]), Y(Math.max(0, r[col])))); ctx.stroke();
+    text(name + (k ? ", one taxel" : ", load cell"), X(.25), box.T + H - 14, color, "left", "600 12px " + css("--sans"));
+    // the value read, over the window, and its label clear of the curve
+    ctx.strokeStyle = css("--ok"); ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(X(read[0]), Y(val)); ctx.lineTo(X(read[1]), Y(val)); ctx.stroke();
+    text(label, X(read[0]) - 8, Y(val) + 18, css("--fg"), "right", "600 12px " + css("--mono"));
+  });
+  const dot = (n, t, y, col, fg) => { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X(t), y, 9, 0, 7); ctx.fill(); text(n, X(t), y + .5, fg, "center", "600 11px " + css("--sans")); };
+  for (const [n, t] of [[2, g.close], [3, 0], [5, g.open], [6, g.next]]) {
+    ctx.strokeStyle = css("--fg2"); ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(X(t), 20); ctx.lineTo(X(t), bottom); ctx.stroke(); ctx.setLineDash([]);
+    dot(n, t, 11, css("--line2"), css("--fg"));
+  }
+  dot(1, (base[0] + base[1]) / 2, 34, css("--line2"), css("--fg")); dot(4, (read[0] + read[1]) / 2, 34, css("--ok"), "#10301a");
+  const steps = [
+    ["Baseline", `mean count over the ${tm.baseline_s} s before closing.`],
+    ["Close command", "from fully open, at the speed rSP that sets the force."],
+    ["Object detected", "(gOBJ = 2). The force peaks then relaxes, the count rises then settles."],
+    ["Reading", `${tm.hold_s - tm.read_s} to ${tm.hold_s} s after the detection. Count: median minus baseline. Force: from the force profile, measured over the same window.`],
+    ["Open command", `${tm.hold_s} s after the detection.`],
+    ["Next grip", `at least ${tm.wait_min_s} s after opening, once the counts are back to the baseline (${tm.wait_max_s} s at most).`]];
+  $("gripSteps").innerHTML = steps.map(([b, s], i) => `<li${i === 3 ? ' class="read"' : ""}><i>${i + 1}</i><span><b>${b}</b> ${s}</span></li>`).join("");
+  $("gripPoint").innerHTML = `<b>Calibration point of this taxel:</b> force = ${G.toFixed(1)} N ÷ 4 loaded taxels = <b class="f0">${(G / 4).toFixed(1)} N</b>, count = <b class="f1">${Math.round(c)}</b>`;
+}
+
 function renderSetup() {
   const st = S.state; if (!st) return;
   const t = st.conn.tsf, g = st.conn.gripper, gs = g.status || {};
   if ($("s-tsfport").disabled) { $("s-tsfport").value = t.port || ""; $("s-gport").value = g.port || ""; }
+  drawGripExample();
+  fillFromDevices();     // also after Auto-detect again, with other devices
   $("connSub").textContent = st.conn.detecting ? "detecting…" : "";
   $("detectBtn").disabled = st.conn.detecting || !["setup", "done", "stopped", "error"].includes(st.phase);
   $("s-tsfinfo").textContent = t.ok ? `${t.sensor || "hub"} · firmware ${t.firmware || "?"} · fingers ${t.fingers.map(f => f || "?").join(", ")}` : (t.error || "not found");
-  $("s-ginfo").textContent = g.ok ? `2F-85 · slave ID 9 · gSTA ${gs.gSTA ?? "?"}${gs.gFLT ? " · fault " + gs.gFLT : ""}` : (g.error || "not found");
+  $("s-ginfo").textContent = g.ok ? `2F-85${g.serial ? " " + g.serial : ""} · slave ID 9 · gSTA ${gs.gSTA ?? "?"}${gs.gFLT ? " · fault " + gs.gFLT : ""}` : (g.error || "not found");
   const ic = (el, cls, txt) => { el.className = "ic " + cls; el.textContent = txt; };
   if (t.ok && t.streaming) { ic($("chkTsfIc"), "ok", "✓"); $("chkTsf").innerHTML = `TSF streaming, 56 taxels <small>· ${esc(t.port)}</small>`; }
   else if (t.ok) { ic($("chkTsfIc"), "warn", "!"); $("chkTsf").innerHTML = `TSF connected, no data <small>· check the finger cables</small>`; }
@@ -567,6 +635,13 @@ function removeSpread(m, cal) {
   return out;
 }
 const sameSensor = (a, b) => String(a).replace(/[^0-9a-z]/gi, "").toUpperCase() === String(b).replace(/[^0-9a-z]/gi, "").toUpperCase();
+// the TSF connected is not the one of the session: another hub or finger, or the
+// fingers swapped. Sessions older than hub_serial only have the hub in their name.
+function otherTsf(tsf, sess) {
+  if (!sess.hub_serial) return !!(tsf.sensor && sess.sensor) && !sameSensor(tsf.sensor, sess.sensor);
+  const now = [tsf.sensor, ...(tsf.fingers || [])], then = [sess.hub_serial, ...(sess.fingers || [])];
+  return now.some((s, i) => s && then[i] && !sameSensor(s, then[i]));
+}
 function spread(v) {
   if (v.length < 2) return null;
   const m = v.reduce((a, x) => a + x, 0) / v.length, sd = Math.sqrt(v.reduce((a, x) => a + (x - m) ** 2, 0) / (v.length - 1));
@@ -637,8 +712,8 @@ function renderLive() {
   let sub = !L.now ? (tsf && tsf.ok ? "no frame from the TSF" : "no TSF connected")
     : !cal ? (D.name ? `this session has no ${L.method === "free" ? "free-K" : "gain"} calibration file: raw only` : "no session selected: raw only")
     : `calibrated with ${calName}` + (!withSpread ? " · no load spread in this file (full-pad or older session)" : L.spread ? " · load spread removed" : " · load spread kept");
-  const other = cal && sess && tsf && tsf.sensor && sess.sensor && !sameSensor(tsf.sensor, sess.sensor);
-  $("lvSub").innerHTML = esc(sub) + (other ? ` · <span style="color:var(--warn)">the TSF connected is ${esc(tsf.sensor)}, the session is ${esc(sess.sensor)}</span>` : "");
+  const other = cal && sess && tsf && otherTsf(tsf, sess);
+  $("lvSub").innerHTML = esc(sub) + (other ? ` · <span style="color:var(--warn)">the TSF connected is ${esc(serialsName(tsf.sensor, tsf.fingers))}, the session is ${esc(sess.sensor)}</span>` : "");
   $("lvBase").textContent = L.zero ? `Taking the baseline… keep the pads free (${L.zero.length} / ${ZERO_TICKS})`
     : L.base ? `Baseline taken at ${L.zeroAt.toLocaleTimeString()}. Press Zero with nothing touching the pads to take it again.`
     : "Take the baseline with nothing touching the pads.";
@@ -766,6 +841,7 @@ async function loadSession(name, fresh = true) {
   const nOut = D.pts.filter(p => p.out).length, grips = new Set(D.pts.map(p => p.grip)).size;
   const fitted = D.fits ? D.fits.flat().filter(f => f && !f.filled).length : 0;
   $("dKpis").innerHTML = `<span>Sensor <b>${esc(s.sensor || "–")}</b></span><span>Fingers <b>${esc((s.fingers || []).map(f => f || "?").join(", "))}</b></span>`
+    + (s.hub_serial && !String(s.sensor).includes(s.hub_serial) ? `<span>Hub <b>${esc(s.hub_serial)}</b></span>` : "") + (s.gripper_serial ? `<span>Gripper <b>${esc(s.gripper_serial)}</b></span>` : "")
     + `<span>Started <b>${esc(String(s.started || "–").replace("T", " "))}</b></span><span>Socks <b>${esc(socksName(s.socks))}</b></span>`
     + `<span>Grips used <b>${grips}</b></span><span>Points <b>${D.pts.length}</b></span><span>Left out <b>${nOut}</b></span>`
     + `<span${D.fits ? "" : ' class="warn"'}>Taxels fitted <b>${D.fits ? fitted + " / 56" : "no calibration file"}</b></span>`

@@ -170,6 +170,7 @@ class Runner:
                         "streaming": bool(tsf and not self._tsf_silent(tsf, now)),
                         "error": self.conn_errors.get("tsf") or getattr(tsf, "error", None)},
                 "gripper": {"ok": g is not None, "port": getattr(g, "port", None),
+                            "serial": getattr(g, "serial", ""),
                             "activated": bool(g and g.activated), "activating": self.activating,
                             "status": st, "error": self.conn_errors.get("gripper") or getattr(g, "error", None)
                             or self.activate_error},
@@ -295,17 +296,20 @@ class Runner:
             except (TypeError, ValueError, OverflowError):
                 return default
         timing = {k: num(k, an.DEFAULT_TIMING[k]) for k in an.DEFAULT_TIMING}
-        # the baseline time out is set on the page: from the minimum wait to 60 s
+        # the baseline time out: from the minimum wait to 60 s
         timing["wait_max_s"] = max(timing["wait_min_s"], min(60.0, timing["wait_max_s"]))
         self.cfg = {"socks": "full" if cfg.get("socks") == "full" else "line",
                     "repeats": max(1, min(50, num("repeats", 10, int))),
-                    "sensor": an.clean_name(cfg.get("sensor") or getattr(self.tsf, "sensor", "")) or "TSF",
+                    "hub_serial": an.clean_name(cfg.get("hub_serial") or getattr(self.tsf, "sensor", "")),
                     "fingers": [an.clean_name(f) for f in
-                                (list(cfg.get("fingers") if isinstance(cfg.get("fingers"), list) and cfg.get("fingers")
+                                (list(cfg.get("fingers") if isinstance(cfg.get("fingers"), list) and any(cfg["fingers"])
                                       else getattr(self.tsf, "fingers", None) or []) + ["", ""])[:2]],
-                    "gripper_serial": an.clean_name(cfg.get("gripper_serial")),
+                    "gripper_serial": an.clean_name(cfg.get("gripper_serial") or getattr(self.gripper, "serial", "")),
                     "force_profile": getattr(self.force_table, "name", None),
                     **timing}
+        # by default hub_finger0_finger1, from the serials known
+        serials = "_".join(s for s in (self.cfg["hub_serial"], *self.cfg["fingers"]) if s)
+        self.cfg["sensor"] = an.clean_name(cfg.get("sensor")) or serials or "TSF"
         self.positions = an.positions_for(self.cfg["socks"])
         stamp = datetime.now().strftime("%Y%m%d_%H%M")
         self.out_dir = self.out_root / f"calib_{an.slug(self.cfg['sensor'])}_{stamp}"
@@ -324,7 +328,7 @@ class Runner:
 
     def _session_info(self):
         return {
-            "sensor": self.cfg["sensor"], "fingers": self.cfg["fingers"],
+            "sensor": self.cfg["sensor"], "hub_serial": self.cfg["hub_serial"], "fingers": self.cfg["fingers"],
             "tsf_port": getattr(self.tsf, "port", None), "firmware": getattr(self.tsf, "firmware", ""),
             "gripper": "2F-85", "gripper_serial": self.cfg["gripper_serial"],
             "gripper_port": getattr(self.gripper, "port", None), "gripper_id": 9,

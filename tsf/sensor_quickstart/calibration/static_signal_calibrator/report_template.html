@@ -218,7 +218,7 @@ function header() {
   $("intro").textContent = `${where}, ${speeds.length} speeds (rSP ${speeds[0]} to ${speeds[speeds.length - 1]}) × ${ses.repeats} repeats per position, force ${ses.force}. Every count is the taxel reading minus its mean over the ${tm.baseline_s} s before the close. The count at the end of the hold is the median over the last ${tm.read_s} s of a ${tm.hold_s} s hold after contact. Pick a taxel on the pad map to see its points, its fit and its load and unload curves.`;
   const dur = ses.finished && ses.started ? Math.round((new Date(ses.finished) - new Date(ses.started)) / 60000) : null;
   $("meta").innerHTML = `
-    <div>Sensor<b>${esc(name)}</b>${esc(ses.fingers.map(f => f || "?").join(" · "))}</div>
+    <div>Sensor<b>${esc(name)}</b>${ses.hub_serial && !name.includes(ses.hub_serial) ? "hub " + esc(ses.hub_serial) + " · " : ""}${esc(ses.fingers.map(f => f || "?").join(" · "))}</div>
     <div>Gripper<b>2F-85 ${esc(ses.gripper_serial)}</b>slave ID ${esc(ses.gripper_id)} · rFR ${esc(ses.force)}</div>
     <div>Collected<b>${esc(String(ses.started || "").replace("T", " "))}</b>${dur != null ? dur + " min · " : ""}${D.grips.used} grips used of ${D.grips.total}</div>
     <div>Firmware<b>${esc(ses.firmware || "?")}</b>TSF on ${esc(ses.tsf_port || "?")}, gripper on ${esc(ses.gripper_port || "?")}</div>

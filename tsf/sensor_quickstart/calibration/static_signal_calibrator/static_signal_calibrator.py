@@ -224,6 +224,7 @@ def list_sessions(out_root):
         out.append({
             "name": d.name,
             "sensor": str(s.get("sensor", "")).strip("\x00"),
+            "hub_serial": s.get("hub_serial", ""), "gripper_serial": s.get("gripper_serial", ""),
             "fingers": s.get("fingers", ["", ""]),
             "started": s.get("started", ""),
             "socks": s.get("socks", ""),

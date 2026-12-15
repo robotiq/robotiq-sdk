@@ -780,6 +780,33 @@ def test_sensor_name_with_path_characters(tmp_path):
     assert files["calibration_csv"] == "tsf_calibration_A_B_C_gain.csv"
 
 
+def test_session_keeps_the_serials_of_the_devices(tmp_path):
+    runner = _run_session(tmp_path, "full", 1, sensor="my pads", fingers=["", ""], gripper_serial="")
+    s = json.loads((runner.out_dir / "session.json").read_text())
+    assert (s["sensor"], s["hub_serial"], s["gripper_serial"]) == ("my pads", "TSF140-SIM01", "C-SIM01")
+    assert s["fingers"] == ["TSF140-SIM01-0", "TSF140-SIM01-1"]
+    assert runner.snapshot()["conn"]["gripper"]["serial"] == "C-SIM01"
+
+
+def test_default_sensor_name_is_hub_finger0_finger1(tmp_path):
+    runner = _run_session(tmp_path, "full", 1, sensor="")
+    name = "TSF140-SIM01_TSF140-SIM01-0_TSF140-SIM01-1"
+    assert runner.cfg["sensor"] == name
+    assert runner.files["calibration_csv"] == f"tsf_calibration_{name}_gain.csv"
+
+
+def test_grip_shown_on_the_setup_page_matches_the_plan_and_the_default_profile():
+    text = (HERE / "web" / "grip_example.csv").read_text(encoding="utf-8")
+    t_close, t_open, t_next = (float(text.split(k + "=")[1].split()[0]) for k in ("t_close", "t_open", "t_next"))
+    rows = np.array([[float(v) for v in line.split(",")] for line in text.splitlines() if line[0] in "-0123456789"])
+    tm = an.DEFAULT_TIMING
+    assert rows[0, 0] <= t_close - tm["baseline_s"] + .02
+    assert t_open == pytest.approx(tm["hold_s"], abs=.02)
+    assert tm["wait_min_s"] <= t_next - t_open <= tm["wait_max_s"]
+    read = rows[(rows[:, 0] >= t_open - tm["read_s"]) & (rows[:, 0] <= t_open)]
+    assert np.median(read[:, 1]) == pytest.approx(an.load_force_profile("2F-85_default")(125, 3), abs=.2)
+
+
 def test_names_are_safe_in_files():
     assert an.file_part("TSF140-00000") == "TSF140-00000"
     assert an.file_part("A/B:C*?") == "A_B_C"
