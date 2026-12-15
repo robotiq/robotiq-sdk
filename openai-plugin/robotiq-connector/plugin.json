@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "robotiq-connector",
   "version": "1.0.0",
-  "description": "Let the AI agent open, close, move and read a Robotiq 2F gripper connected to your computer by USB. It runs only on the computer the gripper is plugged into.",
+  "description": "Let the AI agent open, close, move and read a Robotiq 2F gripper connected to your computer by USB. For local Codex sessions only: the session must run on the computer the gripper is plugged into, and that computer needs uv to start the plugin's program.",
   "author": {
     "name": "Robotiq",
     "email": "github@robotiq.com"
@@ -16,7 +16,7 @@
       "interface": {
         "displayName": "Robotiq Gripper Connector",
         "shortDescription": "Drive a Robotiq 2F gripper",
-        "longDescription": "Lets the AI agent open, close, move and read a Robotiq 2F-85 or 2F-140 gripper connected to your computer by USB, and tell you how each move ended. It is for adults who operate robot equipment: the fingers can pinch and crush, and someone must stay at the gripper. It starts a small local program with uv and runs only on the computer the gripper is plugged into.",
+        "longDescription": "Lets the AI agent open, close, move and read a Robotiq 2F-85 or 2F-140 gripper connected to your computer by USB, and tell you how each move ended. It is for adults who operate robot equipment: the fingers can pinch and crush, and someone must stay at the gripper. It is for local Codex sessions only: the session must run on the computer the gripper is plugged into, because the plugin starts a small local program with uv, and that program uses the computer's USB port.",
         "developerName": "Robotiq",
         "category": "Other",
         "capabilities": ["Read a gripper", "Open, close and move a gripper"],

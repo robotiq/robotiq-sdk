@@ -1,6 +1,6 @@
 ---
 name: gripper-setup
-description: Use when the user asks to operate a connected Robotiq gripper (open, close, move or read it) or to set up the Robotiq plugin, and the plugin's gripper tools are not available. Tells the user at once when the session does not run on their own computer, the only place the plugin works. Otherwise checks that uv is installed and that the computer has a Python 3.12 or later and, only with the user's clear permission, installs what is missing, or gives them the command to run themselves.
+description: Use when the user asks to operate a connected Robotiq gripper (open, close, move or read it) or to set up the Robotiq plugin, and the plugin's gripper tools are not available. Tells the user at once when the session is not a local Codex session on their own computer, the only place the plugin works. Otherwise checks that uv is installed and that the computer has a Python 3.12 or later and, only with the user's clear permission, installs what is missing, or gives them the command to run themselves.
 ---
 
 # Set up the Robotiq gripper tools
@@ -9,7 +9,7 @@ The gripper tools come from a small local program that this plugin starts with `
 
 Where you run decides what you can do. Work this out first, before you run anything:
 
-- If you are not running on the user's own computer, that is, you are in a chat in a browser or in a mobile app, or in a cloud task: your first reply says so, in plain words: the Robotiq gripper plugin works only in a session that runs on the computer the gripper is plugged into, so they should open the app or the command line tool there and ask again. Run nothing and look for no tools. Then stop.
+- If you are not in a Codex session that runs on the user's own computer, that is, you are in a chat in a browser or in a mobile app, in a cloud task, or in any other conversation that does not run locally in Codex: your first reply says so, in plain words: the Robotiq gripper plugin works only in a local Codex session, one that runs on the computer the gripper is plugged into, because it needs the plugin loaded there, uv to start its program and that computer's USB port, so they should open Codex on that computer and ask again. Run nothing and look for no tools. Then stop.
 - On the user's own computer: follow the steps below.
 
 The commands you run may have no network access, and may be blocked from writing even to uv's own cache folder, so a check such as `uv python find` can fail. When a command fails because the network or the sandbox blocks it, for example with `Could not resolve host` or `Operation not permitted`, do not try another way and do not guess the cause: give them the command and ask them to run it in their own terminal, then tell you what it prints or that it is done. Do not tell them to start a new session on the strength of a blocked command.

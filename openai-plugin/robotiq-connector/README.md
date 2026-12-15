@@ -2,7 +2,7 @@
 
 Let the AI agent open, close, move and read a Robotiq 2F gripper connected to your computer by USB.
 
-**Run it on the computer the gripper is plugged into.** The plugin starts a program on your computer, and that program talks to the gripper through your USB port. It does not work in a chat in a browser or in a mobile app, or in a cloud task: those do not run on your computer, so they cannot reach your USB port.
+**This plugin is for local Codex sessions only.** It works only in a Codex session that runs on the computer the gripper is plugged into, and it needs three things there: the plugin itself, which Codex makes available only to sessions that run locally; `uv`, which starts the plugin's program; and the computer's USB port, which that program uses to talk to the gripper. A chat in a browser or in a mobile app, a cloud task, and any other conversation that is not a Codex session on your computer cannot start the program or reach your USB port, so the plugin does not work there.
 
 You talk to the gripper in plain words, such as "open it", "close it slowly on the part" or "how wide is it open?". The agent moves the gripper and tells you how the move ended.
 
@@ -118,7 +118,7 @@ Robotiq collects and stores nothing through this plugin: no account, no usage da
 
 | What you see | What to do |
 |---|---|
-| The gripper tools do not appear | The first start can take a minute, longer than Codex waits. Wait, then start a new session. If they still do not appear, see "You need the real error" below. |
+| The gripper tools do not appear | Check first that you are in a Codex session that runs on the computer the gripper is plugged into (see the top of this page). The first start can take a minute, longer than Codex waits. Wait, then start a new session. If they still do not appear, see "You need the real error" below. |
 | The agent says `uv` is missing | Install it (step 1), then quit Codex completely and open it again from a new terminal window. |
 | Codex suggests adding `startup_timeout_sec` to your `config.toml` | Do not add it. A `[mcp_servers.gripper]` table in your `config.toml` makes Codex stop with the error `invalid transport`, because the plugin's server is not defined there. If you added one, delete it. Then wait a minute for the first start to finish, and start a new session. |
 | The agent cannot install `uv`, or cannot run a check, and says that the network or the sandbox blocks it | The commands the agent runs may have no network access, and may be unable to write even `uv`'s own cache folder. Paste the command the agent gives you into your own terminal (the installer of step 1, for example), then start a new session. |
