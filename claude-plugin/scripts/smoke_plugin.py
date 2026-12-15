@@ -5,19 +5,18 @@
 from __future__ import annotations
 
 import argparse
-import json
 import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from scripts.check import PLUGIN_PATH, PLUGIN_ROOT, SERVER, UV_FLOOR
+from scripts.check import MCP_FILE, PLUGIN_PATH, PLUGIN_ROOT, SERVER, UV_FLOOR, load
 
 SMOKE_PATH = Path("grippers/mcp/tools/smoke_launch.py")
 
 
 def launcher_command(plugin: Path) -> list[str]:
-    server = json.loads((plugin / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"][SERVER]
+    server = load(plugin / MCP_FILE)["mcpServers"][SERVER]
     return [server["command"], *(argument.replace(PLUGIN_ROOT, str(plugin)) for argument in server["args"])]
 
 
@@ -38,9 +37,15 @@ def main(argv: Sequence[str] = ()) -> int:
         "--floor", action="store_true", help="fail unless the installed uv is the oldest version the plugin supports"
     )
     options = parser.parse_args(argv)
-    if options.floor and (version := installed_uv_version()) != UV_FLOOR:
-        print(f"uv {version} is installed, not the floor {UV_FLOOR}")
-        return 1
+    if options.floor:
+        try:
+            version = installed_uv_version()
+        except (OSError, subprocess.CalledProcessError) as error:
+            print(f"cannot read the version of uv: {error}", file=sys.stderr)
+            return 1
+        if version != UV_FLOOR:
+            print(f"uv {version} is installed, not the floor {UV_FLOOR}")
+            return 1
     root = Path(__file__).resolve().parents[2]
     return subprocess.run(smoke_command(root, launcher_command(root / PLUGIN_PATH)), check=False).returncode
 
