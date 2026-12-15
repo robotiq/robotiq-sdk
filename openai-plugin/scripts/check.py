@@ -120,12 +120,17 @@ INSTALLERS = (
     'powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"',
 )
 OTHER_VENDORS = re.compile(r"\b(?:claude|anthropic)", re.IGNORECASE)
+CODEX_VERSION = re.compile(r"(?<=Codex )\d+\.\d+\.\d+")
 
 
 @dataclass(frozen=True)
 class Finding:
     rule: str
     message: str
+
+
+def without_codex_version(text: str | None) -> str | None:
+    return None if text is None else CODEX_VERSION.sub("", text)
 
 
 def reuse(findings: list[Any]) -> list[Finding]:
@@ -476,8 +481,8 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
             *check_skill_header(skill),
             *check_stated(readme, "readme", "the README"),
             *check_stated(skill, "skill", "the setup skill"),
-            *reuse(program.check_uv_floor(readme, "the README")),
-            *reuse(program.check_uv_floor(skill, "the setup skill")),
+            *reuse(program.check_uv_floor(without_codex_version(readme), "the README")),
+            *reuse(program.check_uv_floor(without_codex_version(skill), "the setup skill")),
             *reuse(program.check_notice_quoted(pin, readme, root)),
             *check_hosts({"the README": readme, "PRIVACY.md": privacy}),
             *check_files(root, files),

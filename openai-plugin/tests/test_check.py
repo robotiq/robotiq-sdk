@@ -52,7 +52,7 @@ MANIFEST = {
     "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
     "name": "robotiq-connector",
     "version": "0.1.0",
-    "description": "Let the model open, close, move and read a Robotiq 2F gripper connected by USB.",
+    "description": "Let the AI agent open, close, move and read a Robotiq 2F gripper connected by USB.",
     "author": {"name": "Robotiq"},
     "homepage": WEBSITE,
     "repository": "https://github.com/robotiq/robotiq-sdk",
@@ -95,7 +95,7 @@ INSTALLERS = list(check.INSTALLERS)
 TOOLS_TEXT = "It has " + ", ".join(TOOLS) + ".\n"
 INSTALLERS_TEXT = "\n".join(INSTALLERS) + "\n"
 README = (
-    "Let the model drive a gripper. It pins robotiq-mcp==3.2.0. "
+    "Let the AI agent drive a gripper. It pins robotiq-mcp==3.2.0. "
     f"{INSTALL_TEXT}{COMMAND_TEXT}{FLOOR_TEXT}{HOSTS_TEXT}{TOOLS_TEXT}{INSTALLERS_TEXT}"
 )
 SKILL_BODY = f"Check that uv {check.program.UV_FLOOR} or later is installed.\n{TOOLS_TEXT}{INSTALLERS_TEXT}"
@@ -697,6 +697,17 @@ class CheckTest(unittest.TestCase):
         findings = check.check_repository(self.root, self.files())
         self.assertEqual({finding.rule for finding in findings}, {"uv-version"})
         self.assertEqual(len(findings), 2)
+
+    def test_the_version_of_codex_is_not_read_as_the_uv_version(self) -> None:
+        self.build()
+        self.write("README.md", README + "Codex 0.177.4 or later runs it.\n")()
+        self.write("skills/gripper-setup/SKILL.md", SKILL + "Codex 0.177.4 or later.\n")()
+        self.assertEqual(self.rules(), set())
+
+    def test_an_older_uv_next_to_the_version_of_codex_is_still_found(self) -> None:
+        self.build()
+        self.write("README.md", README + "Codex 0.177.4 or later, and uv 0.6.0.\n")()
+        self.assertEqual(self.rules(), {"uv-version"})
 
     def test_the_skill_may_name_no_pin_but_not_another_version(self) -> None:
         self.expect(

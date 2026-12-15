@@ -9,7 +9,7 @@ You talk to the gripper in plain words, such as "open it", "close it slowly on t
 ## What you need
 
 - A Robotiq 2F-85 or 2F-140 gripper, with its USB-RS485 adapter and its 24 V power supply. The gripper plugs into the adapter, and the adapter into a USB port of your computer. The program also accepts the names of the Hand-E gripper (`hand_e`, `hand_e_100` and `hand_e_c10`), but they have not been tested and this plugin does not cover them.
-- Codex in its latest version, running on that same computer. The Codex extension for IDEs does not support plugins.
+- Codex 0.177.4 or later, running on that same computer. The Codex extension for IDEs does not support plugins.
 - `git`, which Codex runs to fetch the plugin from GitHub.
 - `uv` 0.7.22 or later, a free tool that starts the plugin's program, and a Python 3.12 or later on your computer. You install `uv` once, in step 1 below, and step 3 checks the Python. If `uv` is already installed, `uv --version` must show 0.7.22 or later: update it with `uv self update`, or with the tool you installed it with (Homebrew or pip, for example).
 
