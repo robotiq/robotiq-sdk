@@ -30,6 +30,10 @@ def instant(_seconds: float) -> None:
     return None
 
 
+async def says_yes(message, response_type, params, context):
+    return YES
+
+
 def service_of(gripper: GripperBackend, require_notice: bool = False) -> GripperService:
     return GripperService(lambda: {GRIPPER_NAME: gripper}, require_notice=require_notice)
 

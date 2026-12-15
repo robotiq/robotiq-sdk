@@ -5,11 +5,13 @@ from inspect import cleandoc
 from typing import Annotated, Any
 
 import anyio.to_thread
-from fastmcp import FastMCP
+from fastmcp import Context, FastMCP
+from mcp_types import InputRequiredResult
 from pydantic import Field
 
 from robotiq_mcp import __version__
 from robotiq_mcp.backend import RECOVERY_EFFECT, SAFETY_NOTICE, SWEEP_WARNING
+from robotiq_mcp.confirmation import Confirmation, activation_question, recovery_question
 from robotiq_mcp.connection import TESTED_MODELS, UNTESTED_MODELS, configure, simulation_requested
 from robotiq_mcp.defaults import DEFAULT_EFFORT, REAL_BACKEND, SIMULATED_BACKEND
 from robotiq_mcp.discovery import discover_grippers
@@ -146,11 +148,34 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
         version=__version__,
     )
     command_locks: dict[str, asyncio.Lock] = {}
+    confirmation = Confirmation()
+
+    async def run_locked[T](call: Callable[..., T], gripper_name: str, *arguments: Any) -> T:
+        async with command_locks.setdefault(gripper_name, asyncio.Lock()):
+            return await anyio.to_thread.run_sync(call, gripper_name, *arguments)
 
     async def run_command[T](call: Callable[..., T], gripper_name: str, *arguments: Any) -> T:
         await anyio.to_thread.run_sync(service.require_known, gripper_name)
-        async with command_locks.setdefault(gripper_name, asyncio.Lock()):
-            return await anyio.to_thread.run_sync(call, gripper_name, *arguments)
+        return await run_locked(call, gripper_name, *arguments)
+
+    async def run_confirmed[T](
+        ctx: Context,
+        question: str,
+        why_not: Callable[[str], str | None],
+        command: Callable[[str], T],
+        refuse: Callable[[str, str], T],
+        gripper_name: str,
+    ) -> T | InputRequiredResult:
+        if simulated:
+            return await run_command(command, gripper_name)
+        verdict: InputRequiredResult | str | None = await run_locked(why_not, gripper_name)
+        if verdict is None:
+            verdict = await confirmation.ask_to_confirm(ctx, question)
+        if isinstance(verdict, InputRequiredResult):
+            return verdict
+        if verdict is not None:
+            return await anyio.to_thread.run_sync(refuse, gripper_name, verdict)
+        return await run_locked(command, gripper_name)
 
     @mcp.tool(
         name="gripper_list_grippers",
@@ -318,8 +343,17 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
             """
         ),
     )
-    async def gripper_activate(gripper_name: GripperName) -> GripperActivationResult:
-        return await run_command(service.activate, gripper_name)
+    async def gripper_activate(
+        gripper_name: GripperName, ctx: Context
+    ) -> GripperActivationResult | InputRequiredResult:
+        return await run_confirmed(
+            ctx,
+            activation_question(gripper_name),
+            service.why_not_activate,
+            service.activate,
+            service.refuse_activation,
+            gripper_name,
+        )
 
     @mcp.tool(
         name="gripper_recover",
@@ -340,8 +374,15 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
             """
         ),
     )
-    async def gripper_recover(gripper_name: GripperName) -> GripperRecoveryResult:
-        return await run_command(service.recover, gripper_name)
+    async def gripper_recover(gripper_name: GripperName, ctx: Context) -> GripperRecoveryResult | InputRequiredResult:
+        return await run_confirmed(
+            ctx,
+            recovery_question(gripper_name),
+            service.why_not_recover,
+            service.recover,
+            service.refuse_recovery,
+            gripper_name,
+        )
 
     return mcp
 

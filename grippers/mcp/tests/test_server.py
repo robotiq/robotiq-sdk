@@ -15,6 +15,7 @@ from fakes.gripper import (
     LATCHED_BUT_UNREACHABLE,
     MockGripperBackend,
     instant,
+    says_yes,
     service_of,
 )
 from fakes.locks import HANG_CAP_S
@@ -24,7 +25,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from robotiq_mcp import __version__, server
 from robotiq_mcp import _core as sdk
-from robotiq_mcp.backend import RECOVERY_EFFECT, SAFETY_NOTICE, SWEEP_WARNING, BackendState
+from robotiq_mcp.backend import RECOVERY_EFFECT, SAFETY_NOTICE, SWEEP_WARNING, BackendActivation, BackendState
 from robotiq_mcp.defaults import DEFAULT_EFFORT, GRIPPER_NAME, REAL_BACKEND, SIMULATED_BACKEND
 from robotiq_mcp.discovery import discover_grippers
 from robotiq_mcp.errors import DiscoveryError
@@ -101,7 +102,7 @@ def queue(monkeypatch):
 
 def call(mcp, tool, **arguments):
     async def run():
-        async with Client(mcp) as client:
+        async with Client(mcp, elicitation_handler=says_yes) as client:
             return (await client.call_tool(tool, arguments)).data
 
     return asyncio.run(run())
@@ -513,13 +514,13 @@ def test_the_activation_confirms_the_notice_even_on_a_gripper_that_is_already_ac
     assert len(gripper.calls) == 1
 
 
-def test_the_recovery_confirms_the_notice_whatever_its_outcome():
-    _, mcp = gated(HEALTHY)
+def test_the_recovery_confirms_the_notice_once_the_user_has_confirmed_it():
+    _, mcp = gated(LATCHED)
 
     recovery = call(mcp, "gripper_recover", gripper_name=GRIPPER_NAME)
     motion = call(mcp, "gripper_close", gripper_name=GRIPPER_NAME)
 
-    assert recovery.outcome == "refused"
+    assert recovery.outcome == "recovered"
     assert motion.outcome in ("reached", "stopped_on_object")
 
 
@@ -532,9 +533,9 @@ def test_the_reads_work_before_the_notice_is_confirmed():
 
 def test_a_gripper_that_is_not_active_is_still_refused_after_the_notice_is_confirmed_until_it_is_activated():
     gripper, mcp = gated(INACTIVE)
-    gripper.current_health = INACTIVE
+    gripper.activate = lambda: BackendActivation("incomplete", "the gripper is still not active")
 
-    call(mcp, "gripper_recover", gripper_name=GRIPPER_NAME)
+    call(mcp, "gripper_activate", gripper_name=GRIPPER_NAME)
     refused = call(mcp, "gripper_close", gripper_name=GRIPPER_NAME)
 
     assert refused.outcome == "refused"
@@ -609,7 +610,7 @@ def test_a_recovery_cancelled_while_it_waits_never_runs(queue):
     mcp = mcp_of(gripper)
 
     async def run():
-        async with Client(mcp) as client:
+        async with Client(mcp, elicitation_handler=says_yes) as client:
             first = asyncio.create_task(client.call_tool("gripper_close", {"gripper_name": GRIPPER_NAME}))
             await asyncio.to_thread(started.wait, HANG_CAP_S)
             gripper.current_health = LATCHED

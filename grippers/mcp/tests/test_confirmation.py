@@ -1,29 +1,36 @@
 import asyncio
+from collections.abc import Callable
 from types import SimpleNamespace
+from typing import NamedTuple
 
 import anyio
 import pytest
-from fakes.gripper import YES
+from fakes.gripper import HEALTHY, LATCHED, YES, MockGripperBackend, instant, service_of
+from fastmcp import Client
 from fastmcp.client.elicitation import ElicitResult
 from mcp_types import (
     ClientCapabilities,
     ElicitationCapability,
     FormElicitationCapability,
+    Implementation,
     ListRootsResult,
     UrlElicitationCapability,
 )
 
-from robotiq_mcp.backend import README_POINTER, RECOVERY_EFFECT, SAFETY_NOTICE, SAFETY_RULES
+from robotiq_mcp.backend import README_POINTER, RECOVERY_EFFECT, SAFETY_NOTICE, SAFETY_RULES, BackendHealth
 from robotiq_mcp.confirmation import (
     ANSWER,
     MAX_OPEN_QUESTIONS,
     NOT_ANSWERED,
+    NOT_CONFIRMED,
     Confirmation,
     activation_question,
     can_show_a_form,
     recovery_question,
     said_yes,
 )
+from robotiq_mcp.defaults import GRIPPER_NAME
+from robotiq_mcp.server import build_mcp
 
 
 @pytest.mark.parametrize(
@@ -144,3 +151,162 @@ def test_a_link_that_ends_during_the_question_counts_as_no_answer(error):
     context = SimpleNamespace(session=session, request_id=1)
 
     assert asyncio.run(Confirmation().ask_to_confirm(context, "Go ahead?")) == NOT_ANSWERED
+
+
+ERAS = ["legacy", "2026-07-28"]
+CODEX = "codex-mcp-client"
+CLIENTS = ["claude-code", CODEX, "a-client-nobody-knows"]
+NO = ElicitResult(action="decline")
+
+
+class Command(NamedTuple):
+    tool: str
+    health: BackendHealth
+    counter: str
+    outcome: str
+    question: Callable[[str], str]
+    refusal: str
+
+
+COMMANDS = {
+    "activation": Command(
+        "gripper_activate", HEALTHY, "activations", "activated", activation_question, "refuse_activation"
+    ),
+    "recovery": Command("gripper_recover", LATCHED, "recoveries", "recovered", recovery_question, "refuse_recovery"),
+}
+
+
+class StaysLatched(MockGripperBackend):
+    def recover(self):
+        recovery = super().recover()
+        self.current_health = LATCHED
+        return recovery
+
+
+@pytest.fixture(params=ERAS)
+def era(request):
+    return request.param
+
+
+@pytest.fixture(params=COMMANDS.values(), ids=COMMANDS.keys())
+def command(request):
+    return request.param
+
+
+class Session:
+    def __init__(self, mcp, era, *answers, client=CODEX, can_ask=True):
+        self.questions = []
+        self.schemas = []
+        self._mcp, self._era, self._can_ask = mcp, era, can_ask
+        self._answers = list(answers) or [YES]
+        self._client = Implementation(name=client, version="1")
+
+    async def _answer_it(self, message, response_type, params, context):
+        self.questions.append(message)
+        self.schemas.append(params.requested_schema)
+        answer = self._answers.pop(0) if len(self._answers) > 1 else self._answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def connect(self):
+        return Client(
+            self._mcp,
+            mode=self._era,
+            client_info=self._client,
+            elicitation_handler=self._answer_it if self._can_ask else None,
+        )
+
+    def call(self, tool, **arguments):
+        return self.call_each(tool, **arguments)[0]
+
+    def call_each(self, *tools, **arguments):
+        async def run():
+            async with self.connect() as client:
+                return [
+                    (await client.call_tool(tool, {"gripper_name": GRIPPER_NAME, **arguments})).data for tool in tools
+                ]
+
+        return asyncio.run(run())
+
+
+def server_of(health, simulated=False, require_notice=False, gripper_class=MockGripperBackend):
+    gripper = gripper_class(sleep_fn=instant, health=health)
+    return gripper, build_mcp(service_of(gripper, require_notice=require_notice), simulated)
+
+
+def nothing_ran(gripper):
+    return (gripper.activations, gripper.recoveries) == (0, 0)
+
+
+def test_the_command_runs_once_the_user_says_yes(era, command):
+    gripper, mcp = server_of(command.health)
+
+    result = Session(mcp, era).call(command.tool)
+
+    assert result.outcome == command.outcome
+    assert getattr(gripper, command.counter) == 1
+
+
+def test_the_user_is_asked_before_the_command_runs_and_is_given_the_safety_rules_without_the_readme_pointer(
+    era, command
+):
+    _, mcp = server_of(command.health)
+    session = Session(mcp, era)
+
+    session.call(command.tool)
+
+    assert session.questions == [command.question(GRIPPER_NAME)]
+    assert SAFETY_RULES in session.questions[0]
+    assert README_POINTER not in session.questions[0]
+
+
+def test_the_question_names_the_gripper_it_is_about(era, command):
+    _, mcp = server_of(command.health)
+    session = Session(mcp, era)
+
+    session.call(command.tool)
+
+    assert f"`{GRIPPER_NAME}`" in session.questions[0]
+
+
+def test_the_question_the_user_sees_for_the_recovery_says_what_the_reset_does(era):
+    _, mcp = server_of(LATCHED)
+    session = Session(mcp, era)
+
+    session.call("gripper_recover")
+
+    assert RECOVERY_EFFECT in session.questions[0]
+
+
+def test_the_question_is_one_box_that_starts_unticked_and_must_be_ticked(era, command):
+    _, mcp = server_of(command.health)
+    session = Session(mcp, era)
+
+    session.call(command.tool)
+
+    [schema] = session.schemas
+    assert schema["required"] == [ANSWER]
+    assert schema["properties"][ANSWER]["type"] == "boolean"
+    assert schema["properties"][ANSWER]["default"] is False
+
+
+def test_the_user_is_asked_again_on_every_call(era, command):
+    _, mcp = server_of(command.health, gripper_class=StaysLatched)
+    session = Session(mcp, era)
+
+    session.call_each(command.tool, command.tool)
+
+    assert session.questions == [command.question(GRIPPER_NAME)] * 2
+
+
+def test_a_yes_is_not_remembered_for_the_next_call_of_the_same_session(era, command):
+    gripper, mcp = server_of(command.health, gripper_class=StaysLatched)
+    session = Session(mcp, era, YES, NO)
+
+    first, second = session.call_each(command.tool, command.tool)
+
+    assert first.outcome == command.outcome
+    assert (second.outcome, second.detail) == ("refused", NOT_CONFIRMED)
+    assert getattr(gripper, command.counter) == 1
+    assert len(session.questions) == 2
