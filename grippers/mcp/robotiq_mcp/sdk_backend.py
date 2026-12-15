@@ -82,7 +82,7 @@ FAULT_LATCHED_MOTION = "Nothing was sent: a major fault is latched ({fault}). {a
 CARRY_ON_WITH_THE_MOTION = "Once it is active, carry on with the motion the user asked for."
 CONFIRM_THE_ACTIVATION = (
     "when the calibration is not running, tell the user that "
-    f"{SWEEP_WARNING}, then call gripper_activate: the client asks the user to confirm it"
+    f"{SWEEP_WARNING}, then call gripper_activate: the user is asked to confirm it"
 )
 CALL_THE_ACTIVATION = "when the calibration is not running, call gripper_activate."
 IS_NOT_ACTIVATED = "is not activated, or its calibration is still running"

@@ -31,7 +31,15 @@ from mcp_types import (
     UrlElicitationCapability,
 )
 
-from robotiq_mcp.backend import README_POINTER, RECOVERY_EFFECT, SAFETY_NOTICE, SAFETY_RULES, BackendHealth
+from robotiq_mcp.backend import (
+    CLIENT_CANNOT_ASK,
+    DO_NOT_CALL_AGAIN,
+    README_POINTER,
+    RECOVERY_EFFECT,
+    SAFETY_NOTICE,
+    SAFETY_RULES,
+    BackendHealth,
+)
 from robotiq_mcp.confirmation import (
     ANSWER,
     CANNOT_ASK,
@@ -52,6 +60,7 @@ from robotiq_mcp.service import (
     NO_FAULT,
     NOT_REACHABLE,
     NOTICE_NOT_CONFIRMED,
+    STOP_WHEN_THE_CLIENT_CANNOT_ASK,
 )
 
 
@@ -559,3 +568,19 @@ def test_a_question_is_asked_with_a_new_state_each_time(command):
     first, second = talk(mcp, script)
 
     assert first.request_state != second.request_state
+
+
+def test_a_refused_motion_has_the_model_stop_when_the_activation_was_refused_for_want_of_a_question(era):
+    _, mcp = server_of(HEALTHY, require_notice=True)
+    session = Session(mcp, era, can_ask=False)
+
+    session.call("gripper_activate")
+    motion = session.call("gripper_close")
+
+    assert STOP_WHEN_THE_CLIENT_CANNOT_ASK in motion.detail
+
+
+def test_the_sentence_that_has_the_model_stop_and_the_refusal_for_a_client_that_cannot_ask_share_their_words():
+    for text in (STOP_WHEN_THE_CLIENT_CANNOT_ASK, CANNOT_ASK):
+        assert CLIENT_CANNOT_ASK in text
+        assert DO_NOT_CALL_AGAIN in text

@@ -55,8 +55,9 @@ Speed = Annotated[
 
 NOTICE_BEFORE_ACTIVATING = (
     "Before the first motion of a session, and when a motion is refused because the gripper is not active, give "
-    "the user the safety notice from the description of gripper_activate, then call it: the client asks the user "
-    "to confirm. Motions are refused until it has been called once; after that, do not ask for each motion yourself."
+    "the user the safety notice from the description of gripper_activate, then call it: the user is asked to "
+    "confirm. Motions are refused until the user has confirmed it once; after that, do not ask for each motion "
+    "yourself."
 )
 RECOVER_ON_REQUEST = (
     "Call gripper_recover only when the user's own message asks for it, and otherwise say the user can ask for it."
@@ -94,11 +95,11 @@ SIMULATED_NOTE = (
 SIMULATED_INSTRUCTIONS = f"{BASE_INSTRUCTIONS} {RECOVER_ON_REQUEST}{SIMULATED_NOTE}"
 ACTIVATE_WHEN = (
     f"tell the user that {SWEEP_WARNING} before every call, and call it again whenever a motion is refused "
-    "because the gripper is not active; the client asks the user to confirm each call"
+    "because the gripper is not active; the user is asked to confirm each call"
 )
 NOTICE_ROLE = (
     "Call it before the first motion of a session, even for a gripper that is already active, which it leaves "
-    "alone: the motion tools refuse until it has been called once, and it is how the user confirms the safety "
+    "alone: the motion tools refuse until the user has confirmed it once, and it is how the user confirms the safety "
     f"notice. Safety notice to give the user before the call: {SAFETY_NOTICE}"
 )
 ACTIVATE_WHEN_SIMULATED = (
@@ -337,9 +338,9 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
             The calibration moves the fingers through their full range, which can crush or drop anything
             between them, and a calibration done on an object is wrong: {activate_when}.
             An active gripper is left alone. Refused when a major fault is latched (gripper_get_health says
-            what can be done) and when the gripper is not reachable. outcome="incomplete" means the
-            calibration may still be running: do not call it again, and read gripper_get_health, then
-            gripper_get_state, before acting.
+            what can be done), when the gripper is not reachable and when the user does not confirm.
+            outcome="incomplete" means the calibration may still be running: do not call it again, and read
+            gripper_get_health, then gripper_get_state, before acting.
             """
         ),
     )
@@ -367,10 +368,11 @@ def build_mcp(service: GripperService, simulated: bool = False) -> FastMCP:
             {OBJECT_STAYS_IN_THE_JAWS}
 
             Only for a gripper whose gripper_get_health shows fault_needs_recover=true: it is refused
-            when no major fault is latched and when the gripper is not reachable. outcome="incomplete"
-            means the fingers may still be sweeping their full range, that the gripper still reports the
-            fault afterwards, or that the link dropped before the fault could be read: then
-            do not call it again, and read gripper_get_health, then gripper_get_state, before acting.
+            when no major fault is latched, when the gripper is not reachable and when the user does not
+            confirm. outcome="incomplete" means the fingers may still be sweeping their full range, that the
+            gripper still reports the fault afterwards, or that the link dropped before the fault could be
+            read: then do not call it again, and read gripper_get_health, then gripper_get_state, before
+            acting.
             """
         ),
     )

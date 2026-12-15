@@ -930,6 +930,21 @@ def test_the_activation_description_says_what_the_sweep_does_and_when_it_is_refu
     assert "do not call it again" in description
 
 
+def test_the_texts_the_model_reads_say_the_user_is_asked_to_confirm_and_never_that_the_client_asks(tools):
+    descriptions = [words(tools[name].description) for name in ("gripper_activate", "gripper_recover")]
+    for text in (NOTICE_BEFORE_ACTIVATING, ACTIVATE_WHEN, NOTICE_ROLE, INSTRUCTIONS, *descriptions):
+        assert "the client asks" not in text
+        assert "the client ask" not in text
+    assert "the user is asked to confirm" in NOTICE_BEFORE_ACTIVATING
+    assert "the user is asked to confirm each call" in ACTIVATE_WHEN
+    assert "until the user has confirmed it once" in NOTICE_ROLE
+
+
+def test_the_refusals_the_descriptions_list_include_the_user_not_confirming(tools):
+    for name in ("gripper_activate", "gripper_recover"):
+        assert "when the user does not confirm" in words(tools[name].description), name
+
+
 def test_the_health_schema_does_not_send_the_caller_to_the_recovery_tool(tools):
     assert "gripper_recover" not in json.dumps(tools["gripper_get_health"].output_schema)
 

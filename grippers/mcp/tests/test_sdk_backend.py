@@ -662,9 +662,9 @@ def test_a_gripper_that_is_not_active_makes_the_model_warn_the_user_and_call_the
     assert "gripper_activate" in detail
 
 
-def test_the_call_to_the_activation_warns_of_the_sweep_and_has_the_client_ask_the_user():
+def test_the_call_to_the_activation_warns_of_the_sweep_and_says_the_user_is_asked():
     assert SWEEP_WARNING in sdk_backend.CONFIRM_THE_ACTIVATION
-    assert "the client asks the user to confirm it" in sdk_backend.CONFIRM_THE_ACTIVATION
+    assert "the user is asked to confirm it" in sdk_backend.CONFIRM_THE_ACTIVATION
 
 
 def test_a_refused_motion_has_the_model_carry_on_with_it_once_active_and_a_health_reading_does_not(

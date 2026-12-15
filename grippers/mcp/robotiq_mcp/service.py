@@ -4,6 +4,8 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 
 from robotiq_mcp.backend import (
+    CLIENT_CANNOT_ASK,
+    DO_NOT_CALL_AGAIN,
     HEALTH_HOLDS_THE_ADVICE,
     REQUEST_STAYS,
     SAFETY_NOTICE,
@@ -51,10 +53,12 @@ NO_FAULT = (
 )
 
 
+STOP_WHEN_THE_CLIENT_CANNOT_ASK = f"If gripper_activate was refused because {CLIENT_CANNOT_ASK}, {DO_NOT_CALL_AGAIN}."
 NOTICE_NOT_CONFIRMED = (
     "Nothing was sent: the user has not confirmed the safety notice in this session. "
-    f"Tell the user: {SAFETY_NOTICE} Then call gripper_activate: the client asks the user to confirm it, and on "
-    "a gripper that is already active nothing moves. Once it has run, repeat the motion the user asked for."
+    f"Tell the user: {SAFETY_NOTICE} Then call gripper_activate: the user is asked to confirm it, and on "
+    "a gripper that is already active nothing moves. Once the user has confirmed it, repeat the motion the user "
+    f"asked for. {STOP_WHEN_THE_CLIENT_CANNOT_ASK}"
 )
 NOT_CONFIGURABLE = "This server cannot be configured from a conversation."
 ALREADY_IN_USE = (
