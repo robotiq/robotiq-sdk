@@ -12,6 +12,9 @@ servers, which cannot reach a USB port. Cowork and chat in the Claude desktop ap
 supported. Cowork runs commands in a virtual machine, not on the computer, so it cannot
 install `uv`, which the server needs.
 
+Another client can still start the server. The server asks the user to confirm an activation or a
+recovery itself, so that does not depend on the client (see [Safety](#safety)).
+
 No gripper at hand? See [Try it without a gripper](#try-it-without-a-gripper).
 
 ## Requirements
@@ -120,8 +123,8 @@ Claude asks again unless the variables are set.
 | `gripper_get_state` | Opening in millimetres and the gripper's own object detection. |
 | `gripper_get_health` | Reachable, active, fault, and whether a recovery is needed. |
 | `gripper_open`, `gripper_close`, `gripper_move_to` | Move the fingers. Return an `outcome`: `reached`, `stopped_on_object`, `incomplete` or `refused`. |
-| `gripper_activate` | Activate a gripper that is not active, and the way the user confirms the safety notice (see [Safety](#safety)). The model gives the user the notice and then calls it, and the client asks the user to confirm the call. The motion tools are refused until it has been called once in a session, even on a gripper that is already active, where it moves nothing. On a gripper that is not active it calibrates by moving the fingers through their full range, so the jaws must be empty and clear. Refused while a major fault is latched. The simulated server needs neither the notice nor the confirmation. |
-| `gripper_recover` | Reset a gripper that reports a latched major fault: it releases anything the gripper holds and sweeps the fingers, so clear the jaws first if you can. If an object stays between the fingers, the sweep calibrates on it: power-cycle the gripper and activate it again with the jaws clear. The model calls it only when the user's own message asks for it, and the client asks the user to confirm the call. Refused when no fault is latched. |
+| `gripper_activate` | Activate a gripper that is not active, and the way the user confirms the safety notice. The model gives the user the notice and then calls it, and the user is asked to confirm the call (see [Safety](#safety)). The motion tools are refused until the user has confirmed it once in a session, even on a gripper that is already active, where it moves nothing. On a gripper that is not active it calibrates by moving the fingers through their full range, so the jaws must be empty and clear. Refused while a major fault is latched and when the user does not confirm. The simulated server needs neither the notice nor the confirmation. |
+| `gripper_recover` | Reset a gripper that reports a latched major fault: it releases anything the gripper holds and sweeps the fingers, so clear the jaws first if you can. If an object stays between the fingers, the sweep calibrates on it: power-cycle the gripper and activate it again with the jaws clear. The model calls it only when the user's own message asks for it, and the user is asked to confirm the call (see [Safety](#safety)). Refused when no fault is latched and when the user does not confirm. |
 
 ## Example prompts
 
@@ -138,10 +141,10 @@ Claude asks again unless the variables are set.
   full range. On a real gripper the motion tools are also refused until the user has
   confirmed the safety notice once in the session, even if the gripper is already active.
   The server's instructions tell the model to give the user the notice (it is quoted in
-  [Safety](#safety)) and to call `gripper_activate`: the client asks the user to confirm the
+  [Safety](#safety)) and to call `gripper_activate`: the user is asked to confirm the
   call, and on a gripper that is already active nothing moves. A call to `gripper_recover`
-  counts as the confirmation too. After that the model carries out what the user asks
-  without asking for each motion. When the gripper is not active, the model also tells the
+  that the user confirms counts as the confirmation too. After that the model carries out
+  what the user asks without asking for each motion. When the gripper is not active, the model also tells the
   user that the fingers will sweep and the jaws must be empty and clear. The model calls
   `gripper_recover`, for a latched major fault, only when the user's own message asks for
   it; otherwise it reports the fault, and the user can ask for it or power-cycle the
@@ -204,16 +207,23 @@ part. On a real gripper the user confirms a safety notice once per session. The 
 
 > This is an industrial gripper, not a toy: its fingers can pinch and crush. Someone must stay at the gripper the whole time, with hands clear of the fingers and able to reach its 24 V supply at once. Interrupting the model does not stop a motion in progress, and this server has no stop command: to stop the gripper, cut its 24 V supply. Activating or recovering sweeps the fingers through their full range, so the jaws must be empty and clear. The Safety section of the README has the rest.
 
-The model gives it before it calls `gripper_activate`, and the server marks `gripper_activate` and
-`gripper_recover` (`_meta["anthropic/requiresUserInteraction"]`) so that a client which honours the
-mark asks the user before every call. Claude Code 2.1.246 or later does: in every permission mode,
-auto and bypass included, with no "always allow", and it denies the call where nobody can answer
-(`-p`, `dontAsk`). The motion tools are refused until `gripper_activate` or `gripper_recover` has
-been called once in the session, so the confirmation cannot be skipped by calling a motion first.
-After it the server asks nothing more: whether Claude Code asks before each motion depends on the
-user's own permission settings, and in auto mode it does not. A client that ignores the mark falls
-back on its own settings: there, keep `gripper_activate` and `gripper_recover` on ask-each-time and
-do not allow-list them.
+The model gives it before it calls `gripper_activate`. The server asks the user to confirm every call
+to `gripper_activate` and to `gripper_recover` itself, in every client and whatever the client's own
+approval settings say: the call returns a form with the safety rules, the name of the gripper and a
+box that starts unticked, and the command runs only when the user ticks the box. A no, a cancelled
+question, a form the client fails to answer and a client that cannot show a form all get the
+`refused` outcome, and its detail says that nothing was sent to the gripper. A call that would be
+refused anyway (a recovery when no fault is latched, an activation while one is, a gripper that
+cannot be reached) gets that refusal without a question, and does not confirm the notice.
+The server also marks both tools (`_meta["anthropic/requiresUserInteraction"]`), so a client which
+honours the mark asks for its own approval before the call. Claude Code 2.1.246 or later does: in
+every permission mode, auto and bypass included, with no "always allow", and it denies the call
+where nobody can answer (`-p`, `dontAsk`). The user is then asked twice, and remembering or
+allow-listing the client's approval does not skip the server's question. The motion tools are
+refused until `gripper_activate` or `gripper_recover` has been confirmed once in the session, so the
+confirmation cannot be skipped by calling a motion first. After it the server asks nothing more:
+whether the client asks before each motion depends on the user's own permission settings, and in
+Claude Code's auto mode it does not.
 After a 24 V cut the gripper comes back not activated and does nothing by itself (seen on
 a 2F-85 after a short cut, with the server left running and no reconnect needed): motions
 are refused until the activation (`gripper_activate`), which the user confirms and which sweeps the

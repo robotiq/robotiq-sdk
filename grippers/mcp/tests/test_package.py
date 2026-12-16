@@ -63,8 +63,12 @@ def test_the_readme_states_the_values_the_code_uses():
     assert all(name in readme for name in (*TESTED_MODELS, MODEL_VARIABLE, PORT_VARIABLE, SIMULATED_VARIABLE))
 
 
-def test_the_readme_says_to_keep_the_activation_and_the_recovery_on_ask_each_time():
-    assert "`gripper_activate` and `gripper_recover` on ask-each-time" in readme_text()
+def test_the_readme_says_the_server_asks_the_user_itself_in_every_client():
+    readme = " ".join(readme_text().split())
+
+    assert "The server asks the user to confirm every call" in readme
+    assert "in every client" in readme
+    assert "Another client can still start the server" in readme
 
 
 def test_the_readme_quotes_the_safety_notice_the_server_has_the_model_give():

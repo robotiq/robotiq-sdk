@@ -1,11 +1,19 @@
 import threading
 
 import pytest
-from fakes.gripper import INACTIVE, LATCHED, LATCHED_BUT_UNREACHABLE, MockGripperBackend, instant, service_of
+from fakes.gripper import HEALTHY, INACTIVE, LATCHED, LATCHED_BUT_UNREACHABLE, MockGripperBackend, instant, service_of
 from fakes.locks import HANG_CAP_S
 
 from robotiq_mcp.backend import HEALTH_HOLDS_THE_ADVICE, BackendHealth
 from robotiq_mcp.defaults import GRIPPER_NAME
+from robotiq_mcp.errors import UnknownGripperError
+from robotiq_mcp.service import (
+    ACTIVATION_FAULT_LATCHED,
+    ACTIVATION_NOT_REACHABLE,
+    NO_FAULT,
+    NOT_REACHABLE,
+    NOTICE_NOT_CONFIRMED,
+)
 
 
 @pytest.fixture
@@ -214,3 +222,91 @@ def test_an_activation_waits_for_a_motion_under_way(blocked_motion, lock_watch):
     mover.join(HANG_CAP_S)
 
     assert gripper.activations == 1
+
+
+WHY = "the user did not confirm"
+
+
+@pytest.mark.parametrize("refuse", ["refuse_activation", "refuse_recovery"])
+def test_a_command_the_user_did_not_confirm_is_refused_with_the_reason_and_sends_nothing(refuse):
+    gripper = MockGripperBackend(health=LATCHED)
+
+    result = getattr(service_of(gripper), refuse)(GRIPPER_NAME, WHY)
+
+    assert (result.outcome, result.detail, result.backend) == ("refused", WHY, gripper.name)
+    assert (gripper.activations, gripper.recoveries) == (0, 0)
+
+
+@pytest.mark.parametrize("refuse", ["refuse_activation", "refuse_recovery"])
+def test_a_command_the_user_did_not_confirm_leaves_the_notice_unconfirmed(refuse):
+    service = service_of(MockGripperBackend(), require_notice=True)
+
+    getattr(service, refuse)(GRIPPER_NAME, WHY)
+    motion = service.close_fully(GRIPPER_NAME)
+
+    assert motion.outcome == "refused"
+    assert NOTICE_NOT_CONFIRMED in motion.detail
+
+
+@pytest.mark.parametrize("refuse", ["refuse_activation", "refuse_recovery"])
+def test_a_refusal_names_the_unknown_gripper_instead_of_answering_for_it(refuse):
+    with pytest.raises(UnknownGripperError, match="Unknown gripper 'left'"):
+        getattr(service_of(MockGripperBackend()), refuse)("left", WHY)
+
+
+CANNOT_RUN = [
+    pytest.param(
+        "why_not_activate", "activate", LATCHED, ACTIVATION_FAULT_LATCHED, id="activation-with-a-latched-fault"
+    ),
+    pytest.param(
+        "why_not_activate", "activate", LATCHED_BUT_UNREACHABLE, ACTIVATION_NOT_REACHABLE, id="activation-unreachable"
+    ),
+    pytest.param("why_not_recover", "recover", HEALTHY, NO_FAULT, id="recovery-with-no-fault"),
+    pytest.param("why_not_recover", "recover", LATCHED_BUT_UNREACHABLE, NOT_REACHABLE, id="recovery-unreachable"),
+]
+CAN_RUN = [
+    pytest.param("why_not_activate", HEALTHY, id="activation-of-an-active-gripper"),
+    pytest.param("why_not_activate", INACTIVE, id="activation-of-an-inactive-gripper"),
+    pytest.param("why_not_recover", LATCHED, id="recovery-with-a-latched-fault"),
+]
+
+
+@pytest.mark.parametrize(("why_not", "command", "health", "reason"), CANNOT_RUN)
+def test_the_service_says_why_a_command_cannot_run_without_sending_anything(why_not, command, health, reason):
+    gripper = MockGripperBackend(health=health)
+    service = service_of(gripper)
+
+    assert getattr(service, why_not)(GRIPPER_NAME) == reason
+    assert (gripper.activations, gripper.recoveries, gripper.calls) == (0, 0, [])
+
+
+@pytest.mark.parametrize(("why_not", "command", "health", "reason"), CANNOT_RUN)
+def test_the_command_refuses_for_the_reason_the_service_gave(why_not, command, health, reason):
+    result = getattr(service_of(MockGripperBackend(health=health)), command)(GRIPPER_NAME)
+
+    assert (result.outcome, result.detail) == ("refused", reason)
+
+
+@pytest.mark.parametrize(("why_not", "health"), CAN_RUN)
+def test_the_service_gives_no_reason_for_a_command_that_can_run(why_not, health):
+    gripper = MockGripperBackend(health=health)
+
+    assert getattr(service_of(gripper), why_not)(GRIPPER_NAME) is None
+    assert (gripper.activations, gripper.recoveries) == (0, 0)
+
+
+@pytest.mark.parametrize("why_not", ["why_not_activate", "why_not_recover"])
+def test_asking_why_a_command_cannot_run_leaves_the_notice_unconfirmed(why_not):
+    service = service_of(MockGripperBackend(health=LATCHED_BUT_UNREACHABLE), require_notice=True)
+
+    getattr(service, why_not)(GRIPPER_NAME)
+    motion = service.close_fully(GRIPPER_NAME)
+
+    assert motion.outcome == "refused"
+    assert NOTICE_NOT_CONFIRMED in motion.detail
+
+
+@pytest.mark.parametrize("why_not", ["why_not_activate", "why_not_recover"])
+def test_asking_why_a_command_cannot_run_names_the_unknown_gripper(why_not):
+    with pytest.raises(UnknownGripperError, match="Unknown gripper 'left'"):
+        getattr(service_of(MockGripperBackend()), why_not)("left")

@@ -2,6 +2,8 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
+from fastmcp.client.elicitation import ElicitResult
+
 from robotiq_mcp.backend import (
     BackendActivation,
     BackendHealth,
@@ -10,10 +12,12 @@ from robotiq_mcp.backend import (
     BackendState,
     GripperBackend,
 )
+from robotiq_mcp.confirmation import ANSWER
 from robotiq_mcp.defaults import GRIPPER_NAME
 from robotiq_mcp.service import GripperService
 
 FINGERS = 2
+YES = ElicitResult(action="accept", content={ANSWER: True})
 HEALTHY = BackendHealth(reachable=True, active=True, fault=None, fault_needs_recover=False)
 INACTIVE = BackendHealth(reachable=True, active=False, fault=None, fault_needs_recover=False)
 LATCHED = BackendHealth(reachable=True, active=True, fault="gripper fault InternalFault", fault_needs_recover=True)
@@ -24,6 +28,10 @@ LATCHED_BUT_UNREACHABLE = BackendHealth(
 
 def instant(_seconds: float) -> None:
     return None
+
+
+async def says_yes(message, response_type, params, context):
+    return YES
 
 
 def service_of(gripper: GripperBackend, require_notice: bool = False) -> GripperService:
