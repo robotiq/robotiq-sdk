@@ -1,16 +1,21 @@
 # robotiq-mcp
 
-MCP server that lets Claude Code open, close, move, read and recover a Robotiq 2F
+MCP server that lets Claude Code or Codex open, close, move, read and recover a Robotiq 2F
 gripper over a serial port (RS-485), usually through a USB adapter. It speaks MCP over
 stdio and drives it through
 compiled Python bindings of the SDK, which the package carries as a private module
 (`grippers/mcp/bindings`).
 
-**Claude Code is the only supported client**, running on the computer the gripper is plugged
-into. Claude chat in a browser or a mobile app and Claude Code on the web run on Anthropic's
-servers, which cannot reach a USB port. Cowork and chat in the Claude desktop app are not
-supported. Cowork runs commands in a virtual machine, not on the computer, so it cannot
-install `uv`, which the server needs.
+**Claude Code and Codex are the supported clients**, running on the computer the gripper is
+plugged into. Claude chat in a browser or a mobile app and Claude Code on the web run on
+Anthropic's servers, which cannot reach a USB port; ChatGPT in a browser or a mobile app and
+Codex cloud tasks run on OpenAI's servers, which cannot either. Cowork and chat in the Claude
+desktop app are not supported. Cowork runs commands in a virtual machine, not on the computer,
+so it cannot install `uv`, which the server needs. Each client has its own plugin in this
+repository: [for Claude Code](https://github.com/robotiq/robotiq-sdk/tree/main/claude-plugin/robotiq-connector)
+and [for Codex](https://github.com/robotiq/robotiq-sdk/tree/main/openai-plugin/robotiq-connector).
+The sections below are written for Claude Code; with Codex, follow the README of its plugin, which
+says how Codex's own approval questions apply.
 
 Another client can still start the server. The server asks the user to confirm an activation or a
 recovery itself, so that does not depend on the client (see [Safety](#safety)).
@@ -55,7 +60,7 @@ run it once with `--reinstall-package robotiq-mcp`.
 ## Try it without a gripper
 
 The simulation is for trying the server, and for reviewing it, when no gripper is at hand: it
-shows that the server starts, that the tools answer and how Claude behaves with them. It
+shows that the server starts, that the tools answer and how the AI agent behaves with them. It
 says nothing about how a real gripper moves, grips or releases, and it is not a substitute for
 a test on one.
 
@@ -98,13 +103,13 @@ server from the wheel on all three systems.
 ## Configuration
 
 The model and the port can be given in two ways: by whoever runs the server, with the
-variables below, or in the conversation, where Claude asks the user and calls
+variables below, or in the conversation, where the agent asks the user and calls
 `gripper_configure`. Values given with `gripper_configure` replace the variables.
 
 | Variable | Meaning |
 |---|---|
-| `ROBOTIQ_GRIPPER_MODEL` | `2f_85` or `2f_140`. The Hand-E names `hand_e`, `hand_e_100` and `hand_e_c10` are accepted and not tested. Without it, Claude asks which gripper the user has. |
-| `ROBOTIQ_GRIPPER_PORT` | Optional. The serial port of the gripper. Without it, the one FTDI USB serial port found is used; zero or several is an error that lists the ports and tells Claude to ask. Ignored when `ROBOTIQ_GRIPPER_SIMULATED` is `1`. |
+| `ROBOTIQ_GRIPPER_MODEL` | `2f_85` or `2f_140`. The Hand-E names `hand_e`, `hand_e_100` and `hand_e_c10` are accepted and not tested. Without it, the agent asks which gripper the user has. |
+| `ROBOTIQ_GRIPPER_PORT` | Optional. The serial port of the gripper. Without it, the one FTDI USB serial port found is used; zero or several is an error that lists the ports and tells the agent to ask. Ignored when `ROBOTIQ_GRIPPER_SIMULATED` is `1`. |
 | `ROBOTIQ_GRIPPER_SIMULATED` | Optional. `1` for a simulated gripper, which uses no port (a port given to `gripper_configure` is neither checked nor stored) and still needs a model, from `ROBOTIQ_GRIPPER_MODEL` or `gripper_configure`; `0`, empty or unset for a real one. Any other value, and any other name that starts with `ROBOTIQ_GRIPPER_SIM`, is refused, so that a mistyped value or name never selects a real gripper by accident. |
 
 A change to one of these variables applies once the server is reconnected (in Claude Code, run
@@ -112,7 +117,7 @@ A change to one of these variables applies once the server is reconnected (in Cl
 computer lists (also by its stable name, such as one in `/dev/serial/by-id`) or a device file such
 as a pseudo-terminal, and it says what it replaced. What it sets applies at the next call that
 needs the gripper, and lasts until the server stops: it is not saved, so after a restart
-Claude asks again unless the variables are set.
+the agent asks again unless the variables are set.
 
 ## Tools
 
@@ -181,11 +186,11 @@ used.
 
 | Message or symptom | What to do |
 |---|---|
-| The gripper model is not set | Claude asks which gripper the user has and calls `gripper_configure`. To set it once for every session, set `ROBOTIQ_GRIPPER_MODEL` in the server's configuration, then reconnect. |
+| The gripper model is not set | The agent asks which gripper the user has and calls `gripper_configure`. To set it once for every session, set `ROBOTIQ_GRIPPER_MODEL` in the server's configuration, then reconnect. |
 | `ROBOTIQ_GRIPPER_SIMULATED` is '…', which is neither 1 nor 0 | Set it to `1` for the simulation, or remove it for a real gripper, then reconnect. |
 | … looks like a mistyped `ROBOTIQ_GRIPPER_SIMULATED` | Correct the variable name, or remove it for a real gripper, then reconnect. |
-| No Robotiq gripper port was found | Plug in the gripper's USB cable, or give Claude the port: it calls `gripper_configure`. To set it for every session, set `ROBOTIQ_GRIPPER_PORT`. No gripper at hand? See [Try it without a gripper](#try-it-without-a-gripper). |
-| Several FTDI USB serial ports were found | Tell Claude which port is the gripper's: it calls `gripper_configure`. To set it for every session, set `ROBOTIQ_GRIPPER_PORT`. |
+| No Robotiq gripper port was found | Plug in the gripper's USB cable, or give the agent the port: it calls `gripper_configure`. To set it for every session, set `ROBOTIQ_GRIPPER_PORT`. No gripper at hand? See [Try it without a gripper](#try-it-without-a-gripper). |
+| Several FTDI USB serial ports were found | Tell the agent which port is the gripper's: it calls `gripper_configure`. To set it for every session, set `ROBOTIQ_GRIPPER_PORT`. |
 | The port is in use by another program | Close the other MCP server, Robotiq tool or serial terminal. |
 | Permission denied | On Linux, add the user to the group that owns the port, usually `dialout` (`uucp` on some distributions), then log out and back in. |
 | The port opened but no gripper answered | Check that the gripper is powered and plugged in, and that no other program is using the port. |
@@ -194,10 +199,10 @@ used.
 ## Safety
 
 The fingers can pinch and crush: keep hands, and anything that must not be pinched,
-clear of them while Claude is connected. Interrupting Claude does not stop a motion
+clear of them while the agent is connected. Interrupting the agent does not stop a motion
 in progress and this server has no stop command. To stop the gripper, cut its 24 V
 supply; unplugging the USB cable sends no stop, and a request already sent may keep
-running. When Claude disconnects or the server exits, nothing is sent to the gripper: it
+running. When the agent disconnects or the server exits, nothing is sent to the gripper: it
 is not opened, stopped or deactivated, the SDK only stops talking to it. After about a
 second without messages the gripper reports a minor communication fault that clears by
 itself; what the fingers do is not documented here. This is
@@ -236,7 +241,7 @@ be carried out when the link comes back; that case has not been tried on a bench
 The server collects and stores no data, shares nothing with a third party and keeps
 nothing after it exits. It makes no network connection of its own: no name lookup and no
 outgoing connection (the update check of its framework is switched off). Usage: what a
-tool returns, including the USB serial ports found when none can be chosen, goes to Claude
+tool returns, including the USB serial ports found when none can be chosen, goes to the agent
 as the result of the call, and the server's logs go to stderr, which the client may keep.
 Contact: support@robotiq.com.
 

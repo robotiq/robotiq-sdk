@@ -1,0 +1,36 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "robotiq-connector",
+  "version": "1.0.0",
+  "description": "Let the AI agent open, close, move and read a Robotiq 2F gripper connected to your computer by USB. For local Codex sessions only: the session must run on the computer the gripper is plugged into, and that computer needs uv to start the plugin's program.",
+  "author": {
+    "name": "Robotiq",
+    "email": "github@robotiq.com"
+  },
+  "homepage": "https://github.com/robotiq/robotiq-sdk/tree/main/openai-plugin/robotiq-connector",
+  "repository": "https://github.com/robotiq/robotiq-sdk",
+  "license": "BSD-3-Clause",
+  "keywords": ["robotiq", "gripper", "robotics", "2f-85", "2f-140"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Robotiq Gripper Connector",
+        "shortDescription": "Drive a Robotiq 2F gripper",
+        "longDescription": "Lets the AI agent open, close, move and read a Robotiq 2F-85 or 2F-140 gripper connected to your computer by USB, and tell you how each move ended. It is for adults who operate robot equipment: the fingers can pinch and crush, and someone must stay at the gripper. It is for local Codex sessions only: the session must run on the computer the gripper is plugged into, because the plugin starts a small local program with uv, and that program uses the computer's USB port.",
+        "developerName": "Robotiq",
+        "category": "Other",
+        "capabilities": ["Read a gripper", "Open, close and move a gripper"],
+        "websiteURL": "https://github.com/robotiq/robotiq-sdk/tree/main/openai-plugin/robotiq-connector",
+        "supportURL": "https://github.com/robotiq/robotiq-sdk/issues",
+        "privacyPolicyURL": "https://github.com/robotiq/robotiq-sdk/blob/main/openai-plugin/PRIVACY.md",
+        "defaultPrompt": [
+          "What is the gripper's opening right now, and is it healthy?",
+          "Open the gripper fully, then close it on the part and tell me how it ended.",
+          "Move the gripper to 40 millimetres."
+        ],
+        "composerIcon": "./assets/robotiq-logo.png",
+        "logo": "./assets/robotiq-logo.png"
+      }
+    }
+  }
+}
