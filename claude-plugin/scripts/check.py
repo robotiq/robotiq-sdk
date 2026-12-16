@@ -25,6 +25,7 @@ BACKEND_PATH = Path("grippers/mcp/robotiq_mcp/backend.py")
 SERVER = "gripper"
 LAUNCHER = "uv"
 PLUGIN_ROOT = "${CLAUDE_PLUGIN_ROOT}"
+MCP_FILE = ".mcp.json"
 PROJECT_FILE = "pyproject.toml"
 LOCK_FILE = "uv.lock"
 SCRIPT_FILE = "server.py"
@@ -46,6 +47,8 @@ PIN = re.compile(r"robotiq-mcp==[0-9]+\.[0-9]+\.[0-9]+")
 PROJECT_KEYS = {"name", "version", "requires-python", "dependencies"}
 REQUIRES_PYTHON = ">=3.12"
 UV_FLOOR = "0.7.22"
+UV_FLOOR_PATH = Path(".github/uv-floor/requirements.txt")
+PINNED_REQUIREMENT = re.compile(r"^([\w.-]+)==(\S+)", re.MULTILINE)
 README_FOLDER = "<plugin folder>"
 REGISTRY = "https://pypi.org/simple"
 WHEEL_HOSTNAME = "files.pythonhosted.org"
@@ -56,7 +59,7 @@ UV_VERSION_IN_TEXT = re.compile(r"(?<![\w.])0\.\d+\.\d+(?!\.?\w)")
 OPTION_KEY = "userConfig"
 PLUGIN_FILES = {
     ".claude-plugin/plugin.json",
-    ".mcp.json",
+    MCP_FILE,
     PROJECT_FILE,
     LOCK_FILE,
     SCRIPT_FILE,
@@ -236,6 +239,17 @@ def safety_notice(root: Path) -> str | None:
     except (SyntaxError, ValueError):
         return None
     return None
+
+
+def check_uv_floor_file(text: str | None) -> list[Finding]:
+    if text is None or PINNED_REQUIREMENT.findall(text) != [("uv", UV_FLOOR)]:
+        return [
+            Finding(
+                "uv-floor-file",
+                f"{UV_FLOOR_PATH.as_posix()} must pin uv=={UV_FLOOR}, the floor of the launcher job, and nothing else",
+            )
+        ]
+    return []
 
 
 def check_notice_quoted(pin: str | None, readme: str | None, root: Path) -> list[Finding]:
@@ -434,7 +448,7 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
     try:
         marketplace = load(root / ".claude-plugin" / "marketplace.json")
         manifest = load(plugin / ".claude-plugin" / "plugin.json")
-        servers = load(plugin / ".mcp.json")
+        servers = load(plugin / MCP_FILE)
         project = tomllib.loads((plugin / PROJECT_FILE).read_text(encoding="utf-8"))
         lock = tomllib.loads((plugin / LOCK_FILE).read_text(encoding="utf-8"))
         pin = locked_pin(project)
@@ -456,6 +470,7 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
             *check_command_stated(readme),
             *check_uv_floor(readme, "the README"),
             *check_uv_floor(skill or None, "the setup skill"),
+            *check_uv_floor_file(read_text(root / UV_FLOOR_PATH)),
             *check_notice_quoted(pin, readme, root),
             *check_options(manifest),
             *check_manifest_keys(manifest),
