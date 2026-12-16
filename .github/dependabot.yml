@@ -10,6 +10,7 @@ updates:
       pip:
         patterns: ['*']
     ignore:
+      - dependency-name: caio
       - dependency-name: cryptography
   - package-ecosystem: pip
     directory: /.github/release-tools
