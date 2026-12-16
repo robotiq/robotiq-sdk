@@ -993,25 +993,26 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "robotiq-mcp", specifier = "==3.4.0" }]
+requires-dist = [{ name = "robotiq-mcp", specifier = "==3.5.0" }]
 
 [[package]]
 name = "robotiq-mcp"
-version = "3.4.0"
+version = "3.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
+    { name = "caio", marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
     { name = "cryptography", marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
     { name = "fastmcp" },
     { name = "pydantic" },
     { name = "pyserial" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4f/36/99431150c696810f070cf9e49718b0faf121bc692459d6fe3cf650ce464e/robotiq_mcp-3.4.0.tar.gz", hash = "sha256:f4a00ec7877136e69e8586ca59ff8afa5ee60d1fac75f9ee40161ea594fd492c", size = 200426, upload-time = "2026-12-10T18:01:16.851Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f1/8c/3f623c25051110ddfd2ab7cffb1f611b20fb369b20ca2a06a48749d8aeb0/robotiq_mcp-3.5.0.tar.gz", hash = "sha256:29725145e21c916cf74b6ebd7eb883b5c191d37c1b664dede9c80e0888fa4237", size = 202742, upload-time = "2026-12-16T17:54:03.909Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f5/e8/3858d8da919d19a9ba63df266b65501f5f90f2c303cd77f7abbdf7556503/robotiq_mcp-3.4.0-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:ed613edb7f45bb1442d18b7c3aaecfff5966f1e6ad3002a166c683cb69f3d814", size = 150765, upload-time = "2026-12-10T18:01:11.73Z" },
-    { url = "https://files.pythonhosted.org/packages/44/c7/2d15f7dd417db505e96e7665965259e03e3b60060bc743c54bba82b970a1/robotiq_mcp-3.4.0-cp312-abi3-macosx_11_0_x86_64.whl", hash = "sha256:bb766ada75a2fa39fd72c9324a4722e9e02e2df622efe0462f93b0979f4b2d5e", size = 173323, upload-time = "2026-12-10T18:01:13.078Z" },
-    { url = "https://files.pythonhosted.org/packages/16/d4/a4444adb65fdb40fecee3f54f539b95ba962b431f9c0f017c1404d2eaa64/robotiq_mcp-3.4.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:f24962842985fc1cf309790ce537c152be03e92af2fb5880007771c2427a75c2", size = 277692, upload-time = "2026-12-10T18:01:14.238Z" },
-    { url = "https://files.pythonhosted.org/packages/4c/ab/8954ba849e0f52788e6a8fd6a7466adbee61d9ccc35f812b51548b5d4fef/robotiq_mcp-3.4.0-cp312-abi3-win_amd64.whl", hash = "sha256:b42bf31abda85c0a2e4240f82523d2d53c0fab8a1fec2ec0784d8397de045c43", size = 357154, upload-time = "2026-12-10T18:01:15.577Z" },
+    { url = "https://files.pythonhosted.org/packages/7c/41/3bc4f172611e121aed4dc437df239defd6a639690f87cf2976e114b7f8f7/robotiq_mcp-3.5.0-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:2763e0870e637335913a6e36520e967ddbc513332992cb90344795737bf26f72", size = 153140, upload-time = "2026-12-16T17:53:58.622Z" },
+    { url = "https://files.pythonhosted.org/packages/bd/8c/468d24a4446ee35155d859ece6219c3110f6800d85489d22843f0c7778e1/robotiq_mcp-3.5.0-cp312-abi3-macosx_11_0_x86_64.whl", hash = "sha256:6a965669853f48b3eec8a4e3528b5ef821bc3af06a36c1073bf59f3e1834acb4", size = 175693, upload-time = "2026-12-16T17:53:59.815Z" },
+    { url = "https://files.pythonhosted.org/packages/4a/c5/ef217fa8f260832551b36a9a0e6aace3ae78d195f67a4762edfd9fb97dbd/robotiq_mcp-3.5.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8f4f2a2a0f52008e6800f65f4cffff6ab9bdb21efc876710e537e3b116354854", size = 280057, upload-time = "2026-12-16T17:54:01.052Z" },
+    { url = "https://files.pythonhosted.org/packages/62/51/a4c211b1016f81189e4b4890ed1f07a8cad8c4c0c55b47dfc1265f908e10/robotiq_mcp-3.5.0-cp312-abi3-win_amd64.whl", hash = "sha256:5149888b4d12c145d123e56abe584dcf57e7e6c2fabe60bb3ef0c87b250279a2", size = 359534, upload-time = "2026-12-16T17:54:02.333Z" },
 ]
 
 [[package]]
