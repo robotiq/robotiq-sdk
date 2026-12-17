@@ -46,6 +46,10 @@ std::atomic<bool> g_baselineDone(false);
 // Global baseline data
 Fingers g_baseline = {0};
 
+// The IMU range of each finger, to turn raw counts into g and dps; read once
+// connected, before the display starts.
+ImuRange g_imuRange[FINGER_COUNT] = {IMU_RANGE_MAX, IMU_RANGE_MAX};
+
 // Display update throttling (limit to ~30 Hz for smooth terminal display)
 static std::chrono::steady_clock::time_point g_lastDisplayUpdate;
 static const int DISPLAY_UPDATE_INTERVAL_MS = 16;  // ~30 Hz (adjust: 16ms=60Hz, 50ms=20Hz)
@@ -112,17 +116,21 @@ void onSensorData(const Fingers& data)
         std::cout << "Dynamic Tactile: " << data.finger[f].dynamicTactile[0] << std::endl;
         std::cout << std::endl;
 
-        // Display accelerometer (raw values)
-        std::cout << "Accelerometer:  "
-                  << "X=" << data.finger[f].accelerometer[0] << ", "
-                  << "Y=" << data.finger[f].accelerometer[1] << ", "
-                  << "Z=" << data.finger[f].accelerometer[2] << std::endl;
+        // Display accelerometer, in g
+        const double perG = lsbPerG(g_imuRange[f].accel);
+        std::cout << std::fixed << std::setprecision(3)
+                  << "Accelerometer:  "
+                  << "X=" << data.finger[f].accelerometer[0] / perG << ", "
+                  << "Y=" << data.finger[f].accelerometer[1] / perG << ", "
+                  << "Z=" << data.finger[f].accelerometer[2] / perG << " g" << std::endl;
 
-        // Display gyroscope (raw values)
-        std::cout << "Gyroscope:      "
-                  << "X=" << data.finger[f].gyroscope[0] << ", "
-                  << "Y=" << data.finger[f].gyroscope[1] << ", "
-                  << "Z=" << data.finger[f].gyroscope[2] << std::endl;
+        // Display gyroscope, in degrees per second
+        const double perDps = lsbPerDps(g_imuRange[f].gyro);
+        std::cout << std::setprecision(1)
+                  << "Gyroscope:      "
+                  << "X=" << data.finger[f].gyroscope[0] / perDps << ", "
+                  << "Y=" << data.finger[f].gyroscope[1] / perDps << ", "
+                  << "Z=" << data.finger[f].gyroscope[2] / perDps << " dps" << std::endl;
 
         // Display per-finger timestamp
         std::cout << "Timestamp:      " << data.finger[f].timestamp << std::endl;
@@ -181,6 +189,26 @@ int main(int argc, char* argv[])
     {
         std::cout << "Warning: could not read firmware version ("
                   << sensor.getLastError() << ")" << std::endl;
+    }
+
+    // The SDK selected the widest IMU range when it connected; a hub before
+    // firmware 2.4.0 has only +/-2 g / +/-250 dps.
+    ImuRanges ranges = {};
+    if (sensor.getImuRange(ranges))
+    {
+        for (int f = 0; f < FINGER_COUNT; f++)
+        {
+            // A finger reconnecting takes the range the SDK selected.
+            if (ranges.known[f])
+                g_imuRange[f] = ranges.finger[f];
+            std::cout << "Finger " << f << " IMU range: +/-" << fullScaleG(g_imuRange[f].accel) << " g / +/-"
+                      << fullScaleDps(g_imuRange[f].gyro) << " dps" << std::endl;
+        }
+    }
+    else
+    {
+        std::cout << "Warning: could not read the IMU range (" << sensor.getLastError()
+                  << "), assuming +/-16 g / +/-2000 dps" << std::endl;
     }
     std::cout << std::endl;
 

@@ -22,7 +22,7 @@ from pathlib import Path
 
 import websockets
 
-from protocol import NUM_FINGERS
+from protocol import DEFAULT_IMU_RANGE, NUM_FINGERS, ImuRange
 DISPLAY_POINTS = 500  # max points sent to browser for time-series
 BROADCAST_HZ = 5      # display refresh rate until a client picks its own
 MAX_BROADCAST_HZ = 30  # the fastest a client may ask for
@@ -130,13 +130,13 @@ TIP_ANGLE_MAX_DEG = 33.0
 TIP_ORIENTATION_MIN_Y = 0.5   # |g . y| / |g| needed to call it up or down
 TIP_UP_Y_SIGN = -1.0          # sign of the IMU y reading with the fingers up
 
-# Sensor scales. The IMU is an ICM-20948, configured for +-2 g and +-250 dps,
-# and what reaches the viewer is its raw int16 counts: unscaled, unbiased, in
-# the chip's own axes, with no mounting matrix applied. Sensitivity is therefore
-# 32768 / full-scale. Accelerometer and gyroscope arrive in a single register
+# Sensor scales. The IMU is an ICM-20948 whose full scale the host selects
+# (protocol.ImuRange, hub firmware 2.4.0), and what reaches the viewer is its
+# raw int16 counts: unbiased, in the chip's own axes, with no mounting matrix
+# applied. push() scales them to g and dps with the range each sample was
+# measured at, so a range change mid-run leaves the history and the tip
+# estimate consistent. Accelerometer and gyroscope arrive in a single register
 # burst, which is why they share an axis convention below.
-ACCEL_LSB_PER_G = 32768.0 / 2.0     # 16384; only used for reporting, not the angle
-GYRO_LSB_PER_DPS = 32768.0 / 250.0  # 131.072
 
 # --- Force/torque -----------------------------------------------------------
 #
@@ -183,8 +183,9 @@ class SensorDataBuffer:
         self._lock = threading.Lock()
         self.static_tactile = [None] * NUM_FINGERS
         self.dynamic_tactile = [deque(maxlen=4096) for _ in range(NUM_FINGERS)]
-        self.accelerometer = [deque(maxlen=2000) for _ in range(NUM_FINGERS)]
-        self.gyroscope = [deque(maxlen=2000) for _ in range(NUM_FINGERS)]
+        self.accelerometer = [deque(maxlen=2000) for _ in range(NUM_FINGERS)]  # g
+        self.gyroscope = [deque(maxlen=2000) for _ in range(NUM_FINGERS)]  # dps
+        self.imu_range = [DEFAULT_IMU_RANGE] * NUM_FINGERS  # of the last sample
         self.baseline = [[0] * 28 for _ in range(NUM_FINGERS)]
         self.use_baseline = True
         self.adaptive_range = True
@@ -206,7 +207,7 @@ class SensorDataBuffer:
         # Detected orientation per finger: "up", "down", "side", or None
         # before there is anything to go on. See TIP_ORIENTATION_MIN_Y.
         self.orientation_seen = [None] * NUM_FINGERS
-        self._tip_ref_norm = [None] * NUM_FINGERS    # 1 g in raw counts
+        self._tip_ref_norm = [None] * NUM_FINGERS    # 1 g as measured, in g
         self._tip_last_time = [None] * NUM_FINGERS
         self._tip_raw_angle = [0.0] * NUM_FINGERS    # radians, in the IMU's own frame
         # Latest force/torque reading: (fx, fy, fz) N, (mx, my, mz) Nm
@@ -286,13 +287,13 @@ class SensorDataBuffer:
         last = self._tip_last_time[f]
         dt = now - last if last is not None else 0.0
         self._tip_last_time[f] = now
-        if GYRO_LSB_PER_DPS and 0.0 < dt < 0.1:
+        if 0.0 < dt < 0.1:
             # Complementary filter: the gyro carries the fast motion, the
             # accelerometer the absolute reference — but only while it is
             # trustworthy, i.e. the finger is not being accelerated. Gyro and
             # accelerometer share an axis convention because they arrive in
             # one register burst, in the chip's own frame.
-            rate = math.radians(gyro[TIP_ROTATION_AXIS] / GYRO_LSB_PER_DPS)
+            rate = math.radians(gyro[TIP_ROTATION_AXIS])
             predicted = self._tip_raw_angle[f] + rate * dt
             alpha = TIP_FILTER_TAU_S / (TIP_FILTER_TAU_S + dt)
             angle = (alpha * predicted + (1.0 - alpha) * angle) if quiescent else predicted
@@ -330,8 +331,12 @@ class SensorDataBuffer:
                     continue
                 self.static_tactile[f] = st
                 self.dynamic_tactile[f].append(finger.dynamic_tactile)
-                accel = list(finger.accelerometer)
-                gyro = list(finger.gyroscope)
+                if finger.imu_range_settling:
+                    continue
+                imu_range = finger.imu_range
+                self.imu_range[f] = imu_range
+                accel = [v / imu_range.lsb_per_g for v in finger.accelerometer]
+                gyro = [v / imu_range.lsb_per_dps for v in finger.gyroscope]
                 self.accelerometer[f].append(accel)
                 self.gyroscope[f].append(gyro)
                 # Estimated here, at the full sample rate. _update_tip_angle
@@ -428,14 +433,15 @@ class SensorDataBuffer:
         return [_envelope(s, DISPLAY_POINTS) for s in snapshots]
 
     def get_imu_snapshot(self):
-        """Return subsampled IMU data."""
+        """Return subsampled IMU data, in g and dps, and the range of each finger."""
         with self._lock:
             acc = []
             gyr = []
             for f in range(NUM_FINGERS):
                 acc.append(_subsample_deque_3axis(self.accelerometer[f], DISPLAY_POINTS))
                 gyr.append(_subsample_deque_3axis(self.gyroscope[f], DISPLAY_POINTS))
-            return acc, gyr
+            ranges = [{"accelG": r.accel_g, "gyroDps": r.gyro_dps} for r in self.imu_range]
+            return acc, gyr, ranges
 
     def compute_fft(self):
         """Compute FFT from dynamic buffer. Zero-pads to 4096 if >= 512 samples."""
@@ -602,34 +608,7 @@ class WebViewer:
         self._had_client = True
         try:
             async for message in websocket:
-                msg = json.loads(message)
-                if msg.get("type") == "tab_change":
-                    self.client_tabs[websocket] = msg["tab"]
-                elif msg.get("type") == "set_rate":
-                    try:
-                        hz = float(msg.get("hz"))
-                    except (TypeError, ValueError):
-                        continue
-                    if hz > 0:
-                        self.client_rates[websocket] = min(hz, MAX_BROADCAST_HZ)
-                elif msg.get("type") == "reset_baseline":
-                    self.buffer.reset_baseline()
-                elif msg.get("type") == "zero_wrench":
-                    self.buffer.zero_wrench()
-                elif msg.get("type") == "gripper_move" and self.gripper:
-                    self.gripper.request_move(msg.get("position"), msg.get("speed"),
-                                              msg.get("force"))
-                elif msg.get("type") == "gripper_activate" and self.gripper:
-                    self.gripper.request_activate()
-                elif msg.get("type") == "set_raw_mode":
-                    self.buffer.use_baseline = not msg.get("raw", False)
-                elif msg.get("type") == "set_adaptive_range":
-                    with self.buffer._lock:
-                        self.buffer.adaptive_range = msg.get("adaptive", True)
-                        if self.buffer.adaptive_range:
-                            self.buffer.max_range = [300.0] * NUM_FINGERS
-                        else:
-                            self.buffer.max_range = [self.buffer.default_range] * NUM_FINGERS
+                self.handle_message(websocket, json.loads(message))
         except websockets.ConnectionClosed:
             pass
         finally:
@@ -643,6 +622,42 @@ class WebViewer:
                 if not self.clients:
                     print("\nAll clients disconnected. Shutting down...")
                     os._exit(0)
+
+    def handle_message(self, websocket, msg):
+        if msg.get("type") == "tab_change":
+            self.client_tabs[websocket] = msg["tab"]
+        elif msg.get("type") == "set_rate":
+            try:
+                hz = float(msg.get("hz"))
+            except (TypeError, ValueError):
+                return
+            if hz > 0:
+                self.client_rates[websocket] = min(hz, MAX_BROADCAST_HZ)
+        elif msg.get("type") == "reset_baseline":
+            self.buffer.reset_baseline()
+        elif msg.get("type") == "zero_wrench":
+            self.buffer.zero_wrench()
+        elif msg.get("type") == "gripper_move" and self.gripper:
+            self.gripper.request_move(msg.get("position"), msg.get("speed"),
+                                      msg.get("force"))
+        elif msg.get("type") == "gripper_activate" and self.gripper:
+            self.gripper.request_activate()
+        elif msg.get("type") == "set_imu_range":
+            try:
+                imu_range = ImuRange.from_units(int(msg.get("accel")), int(msg.get("gyro")))
+            except (TypeError, ValueError):
+                return
+            if hasattr(self.monitor, "request_imu_range"):
+                self.monitor.request_imu_range(imu_range)
+        elif msg.get("type") == "set_raw_mode":
+            self.buffer.use_baseline = not msg.get("raw", False)
+        elif msg.get("type") == "set_adaptive_range":
+            with self.buffer._lock:
+                self.buffer.adaptive_range = msg.get("adaptive", True)
+                if self.buffer.adaptive_range:
+                    self.buffer.max_range = [300.0] * NUM_FINGERS
+                else:
+                    self.buffer.max_range = [self.buffer.default_range] * NUM_FINGERS
 
     def tab_message(self, tab):
         """The payload for one tab: only what that view actually draws."""
@@ -662,9 +677,11 @@ class WebViewer:
         elif tab == "dynamic":
             msg["dynamic"] = self.buffer.get_dynamic_snapshot()
         elif tab == "imu":
-            acc, gyr = self.buffer.get_imu_snapshot()
+            acc, gyr, ranges = self.buffer.get_imu_snapshot()
             msg["accel"] = acc
             msg["gyro"] = gyr
+            msg["imuRange"] = ranges
+            msg["imuRangeSettable"] = getattr(self.monitor, "imu_range_settable", False)
         return msg
 
     async def broadcast_loop(self):

@@ -54,7 +54,10 @@ window to part of the screen and keep another tool visible alongside it.
 
 **Dynamic Sensors** — dynamic tactile time-series and spectrum, per finger.
 
-**IMU** — accelerometer and gyroscope, X/Y/Z, per finger.
+**IMU** — accelerometer (g) and gyroscope (dps), X/Y/Z, per finger. The
+**Accel ±** and **Gyro ±** selectors in the toolbar change the IMU range
+(hub firmware 2.4.0 and later; disabled before). The plots stay in g and dps
+across a change: only the span to show changes.
 
 Only the tab you are looking at is computed and sent, so the other two cost
 nothing. The server shuts down automatically when you close the browser tab.
@@ -149,6 +152,8 @@ be run directly.
 | `--gripper-port DEV` | gripper serial port (default: autodetect among USB serial adapters; with `--sim`, drives that real gripper) |
 | `--no-gripper` | do not look for a gripper; no control panel |
 | `--static-floor N` | suppress static deflections below N counts (default 25; `0` shows every count) |
+| `--accel-range G` | accelerometer full scale: 2, 4, 8 or 16 g (default 2; hub firmware 2.4.0) |
+| `--gyro-range DPS` | gyroscope full scale: 250, 500, 1000 or 2000 dps (default 250; hub firmware 2.4.0) |
 
 A missing or unplugged force/torque sensor is reported and stepped over, never
 fatal: the pads and the gripper keep working and the readout says there is no
@@ -279,9 +284,10 @@ the first time they run.
 
 ```
 ================================================================================
-             Robotiq Tactile Sensor Monitor, firmware version 2.2.0
+             Robotiq Tactile Sensor Monitor, firmware version 2.4.0
 ================================================================================
 Data Rate: 160.234 KB/s  |  Refresh Rate: 1000.1 Hz  |  Total Packets: 15234
+IMU range: ±2 g / ±250 dps  (raw counts below)
 ================================================================================
 Hub      Hub     hardware revision not programmed  serial TH100032     year 2026
 Finger 0 TSF-85  hardware revision 2.3.1           serial TSF85-23130  year 2026
@@ -301,7 +307,7 @@ FINGER 0
 
   Dynamic Tactile:    123
 
-  Accelerometer: X=    12  Y=   -45  Z=  1024
+  Accelerometer: X=    12  Y=-16244  Z=   728
   Gyroscope:     X=     3  Y=    -2  Z=     1
   Magnetometer:  X=   -15  Y=    23  Z=   -87
 
@@ -330,6 +336,13 @@ after the dash of the label no longer give the hardware revision: read it here.
 - `Hardware revision and serial numbers: no valid reply from the hub`: the hub
   runs 2.1.0 or later (or its version couldn't be read) but didn't answer
   within 1 s. Relaunch quick_connect.
+
+The accelerometer and gyroscope show raw counts. quick_connect selects the IMU
+range when it connects (±2 g / ±250 dps unless `--accel-range` or
+`--gyro-range` say otherwise) and shows it under the rates; divide by the
+counts per unit of that range (16384 per g and 131 per dps at ±2 g / ±250 dps;
+see [USB_PROTOCOL.md](../USB_PROTOCOL.md#imu-full-scale)). A hub before
+firmware 2.4.0 has only ±2 g / ±250 dps.
 
 ---
 
@@ -394,7 +407,7 @@ with a 2F-85 from a web page.
 sensor_quickstart/
 ├── quick_connect.py         # Terminal-based sensor monitor
 ├── web_viewer.py            # Web-based visualization server
-├── protocol.py              # USB protocol implementation
+├── protocol.py              # USB protocol implementation (see ../USB_PROTOCOL.md)
 ├── device_info.py           # Hardware revision and serial numbers (0xE4)
 ├── ft_source.py             # Force/torque source interface
 ├── ft_modbus.py             # Force/torque reader (Modbus RTU)

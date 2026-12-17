@@ -8,7 +8,7 @@ sys.modules['websockets'].serve = None
 sys.modules['websockets.exceptions'].ConnectionClosed = Exception
 import web_viewer as W
 
-LSB, GLSB = W.ACCEL_LSB_PER_G, W.GYRO_LSB_PER_DPS
+LSB, GLSB = 1.0, 1.0                     # the estimator takes g and dps
 DT = 0.001
 SIGN = W.TIP_ANGLE_SIGN[0]
 buf = W.SensorDataBuffer()

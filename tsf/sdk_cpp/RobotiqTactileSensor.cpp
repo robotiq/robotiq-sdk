@@ -33,12 +33,14 @@
 
 #include "RobotiqTactileSensor.h"
 #include <cassert>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <exception>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 #include <utility>
 
 #include <Robotiq/common/serial_error.hpp>
@@ -67,7 +69,14 @@ enum UsbCommands
     USB_COMMAND_AUTOSEND_ASYNC_SENSORS = 0x59,
     USB_COMMAND_ENTER_BOOTLOADER = 0xE2,
     USB_COMMAND_GET_VERSION = 0xE3,
+    USB_COMMAND_GET_IMU_RANGE = 0xE6,
+    USB_COMMAND_SET_IMU_RANGE = 0xE7,
 };
+
+// 0xE6 and 0xE7 reply [f0 accel, f0 gyro, f1 accel, f1 gyro]: FS_SEL codes,
+// above 3 (0xFF) for a finger whose range is unknown.
+static const uint8_t IMU_RANGE_REPLY_SIZE = 2 * FINGER_COUNT;
+static const uint8_t IMU_RANGE_CODES = 4;
 
 // Sensor types occupy the higher 4 bits, the 2 bits lower than that identify finger,
 // and the lower 2 bits is used as an index.
@@ -115,6 +124,9 @@ static const std::chrono::milliseconds USB_WRITE_TIMEOUT(100);
 
 // Only sets how soon the read thread notices stop() and a version request.
 static const std::chrono::milliseconds USB_READ_TIMEOUT(1);
+
+// For each reply awaited while connecting.
+static const std::chrono::milliseconds USB_REPLY_TIMEOUT(1000);
 
 // False on a timeout.
 static bool usbSend(Robotiq::common::SerialPort& port, uint8_t command,
@@ -260,13 +272,60 @@ static void parseSensors(UsbPacket *packet, Fingers *fingers)
     }
 }
 
+// An unreadable version is given the benefit of the doubt.
+static bool firmwareAtLeast(const std::string& version, int major, int minor, int patch)
+{
+    for (size_t i = 0; i < version.size(); ++i)
+    {
+        int a = 0, b = 0, c = 0;
+        if (std::isdigit(static_cast<unsigned char>(version[i])) &&
+            (i == 0 || !std::isdigit(static_cast<unsigned char>(version[i - 1]))) &&
+            std::sscanf(version.c_str() + i, "%d.%d.%d", &a, &b, &c) == 3)
+            return std::make_tuple(a, b, c) >= std::make_tuple(major, minor, patch);
+    }
+    return true;
+}
+
+static ImuRanges decodeImuRanges(const uint8_t* reply)
+{
+    ImuRanges ranges = {};
+    for (int f = 0; f < FINGER_COUNT; ++f)
+    {
+        const uint8_t accel = reply[2 * f];
+        const uint8_t gyro = reply[2 * f + 1];
+        ranges.known[f] = accel < IMU_RANGE_CODES && gyro < IMU_RANGE_CODES;
+        if (ranges.known[f])
+            ranges.finger[f] = {static_cast<AccelRange>(accel), static_cast<GyroRange>(gyro)};
+    }
+    return ranges;
+}
+
+static std::string describe(const ImuRange& range)
+{
+    return "+/-" + std::to_string(fullScaleG(range.accel)) + " g / +/-" +
+           std::to_string(fullScaleDps(range.gyro)) + " dps";
+}
+
+// Empty when every finger that reports a range took the one requested; one
+// reconnecting reports none, and takes it a few milliseconds later.
+static std::string refusal(const ImuRanges& applied, const ImuRange& requested)
+{
+    std::string message;
+    for (int f = 0; f < FINGER_COUNT; ++f)
+        if (applied.known[f] && applied.finger[f] != requested)
+            message += (message.empty() ? "" : "; ") + std::string("finger ") + std::to_string(f) + " kept " +
+                       describe(applied.finger[f]) + " instead of " + describe(requested);
+    return message;
+}
+
 // ============================================================================
 // RobotiqTactileSensor Implementation
 // ============================================================================
 
 RobotiqTactileSensor::RobotiqTactileSensor(const char* portName,
                                            void (*dataCallback)(const Fingers&),
-                                           unsigned int period_ms)
+                                           unsigned int period_ms,
+                                           ImuRange imuRange)
     : m_readThreadId(std::thread::id())
     , m_dataCallback(dataCallback)
     , m_period(0)
@@ -277,6 +336,12 @@ RobotiqTactileSensor::RobotiqTactileSensor(const char* portName,
     , m_state(State::Closed)
     , m_versionRequested(false)
     , m_versionReady(false)
+    , m_imuRangeSelectable(false)
+    , m_imuRangeCommand(0)
+    , m_imuRangeData{}
+    , m_imuRangeAwaited(0)
+    , m_imuRangeReady(false)
+    , m_imuRangeReply{}
 {
     // The start command carries the period in one byte, where 0 stops.
     if (period_ms < 1 || period_ms > 255)
@@ -297,6 +362,18 @@ RobotiqTactileSensor::RobotiqTactileSensor(const char* portName,
         return;
     }
     m_port = std::move(port);
+
+    try
+    {
+        selectImuRangeAtConnection(imuRange);
+    }
+    catch (const Robotiq::common::SerialError& error)
+    {
+        m_lastError = error.what();
+        m_port->close();
+        m_port.reset();
+        return;
+    }
 
     m_state = State::Collecting;
     m_thread = std::thread(&RobotiqTactileSensor::threadLoop, this);
@@ -380,6 +457,7 @@ void RobotiqTactileSensor::start()
             return;
         m_state = State::Collecting;
         m_versionRequested = false;
+        m_imuRangeCommand = 0;
     }
     m_thread = std::thread(&RobotiqTactileSensor::threadLoop, this);
 }
@@ -421,6 +499,91 @@ bool RobotiqTactileSensor::getFirmwareVersion(std::string& version, unsigned int
     m_lastError = m_versionError.empty()
                       ? "Data collection stopped before the firmware version reply"
                       : m_versionError;
+    return false;
+}
+
+bool RobotiqTactileSensor::getImuRange(ImuRanges& ranges, unsigned int timeout_ms)
+{
+    // Only the read thread delivers the reply.
+    if (onReadThread())
+        throw std::logic_error("getImuRange() called from the data callback");
+    if (!m_imuRangeSelectable)
+    {
+        std::unique_lock<std::mutex> lk(m_mutex);
+        if (!isConnected(lk))
+        {
+            m_lastError = "Cannot read the IMU range: sensor not connected";
+            return false;
+        }
+        for (int f = 0; f < FINGER_COUNT; ++f)
+        {
+            ranges.known[f] = true;
+            ranges.finger[f] = IMU_RANGE_DEFAULT;
+        }
+        return true;
+    }
+    return queryImuRange(USB_COMMAND_GET_IMU_RANGE, nullptr, 0, ranges, timeout_ms, "read the IMU range");
+}
+
+bool RobotiqTactileSensor::setImuRange(const ImuRange& range, unsigned int timeout_ms)
+{
+    if (onReadThread())
+        throw std::logic_error("setImuRange() called from the data callback");
+    if (!m_imuRangeSelectable)
+    {
+        setLastError("Cannot select the IMU range: the hub's firmware is older than 2.4.0");
+        return false;
+    }
+    const uint8_t data[2] = {static_cast<uint8_t>(range.accel), static_cast<uint8_t>(range.gyro)};
+    ImuRanges applied = {};
+    if (!queryImuRange(USB_COMMAND_SET_IMU_RANGE, data, sizeof data, applied, timeout_ms, "select the IMU range"))
+        return false;
+    const std::string refused = refusal(applied, range);
+    if (refused.empty())
+        return true;
+    setLastError("The hub did not select the IMU range: " + refused);
+    return false;
+}
+
+bool RobotiqTactileSensor::queryImuRange(uint8_t command, const uint8_t* data, uint8_t length,
+                                         ImuRanges& ranges, unsigned int timeout_ms, const char* what)
+{
+    std::lock_guard<std::mutex> oneAtATime(m_imuRangeCallMutex);
+    std::unique_lock<std::mutex> lk(m_mutex);
+    if (!isConnected(lk))
+    {
+        m_lastError = std::string("Cannot ") + what + ": sensor not connected";
+        return false;
+    }
+    if (m_state == State::Stopped)
+    {
+        m_lastError = std::string("Cannot ") + what + ": data collection is stopped";
+        return false;
+    }
+
+    m_imuRangeCommand = command;
+    if (length > 0)
+        memcpy(m_imuRangeData, data, length);
+    m_imuRangeAwaited = command;
+    m_imuRangeReady = false;
+    m_imuRangeError.clear();
+
+    const bool ended = m_stateChanged.wait_for(lk, std::chrono::milliseconds(timeout_ms), [this] {
+        return m_imuRangeReady || !m_imuRangeError.empty() || m_state != State::Collecting;
+    });
+    m_imuRangeAwaited = 0;
+    m_imuRangeCommand = 0;
+    if (!ended)
+    {
+        m_lastError = "Timeout waiting for the IMU range reply";
+        return false;
+    }
+    if (m_imuRangeReady)
+    {
+        ranges = decodeImuRanges(m_imuRangeReply);
+        return true;
+    }
+    m_lastError = m_imuRangeError.empty() ? "Data collection stopped before the IMU range reply" : m_imuRangeError;
     return false;
 }
 
@@ -571,6 +734,7 @@ void RobotiqTactileSensor::threadLoop()
     {
         std::lock_guard<std::mutex> lk(m_mutex);
         m_versionRequested = false;
+        m_imuRangeCommand = 0;
     }
     m_stateChanged.notify_all();
     // A later thread may reuse the id.
@@ -625,14 +789,20 @@ void RobotiqTactileSensor::collectData()
     while (true)
     {
         bool versionRequested = false;
+        uint8_t imuRangeCommand = 0;
+        uint8_t imuRangeData[2] = {};
         {
             std::lock_guard<std::mutex> lk(m_mutex);
             if (m_state != State::Collecting)
                 break;
             std::swap(versionRequested, m_versionRequested);
+            std::swap(imuRangeCommand, m_imuRangeCommand);
+            memcpy(imuRangeData, m_imuRangeData, sizeof imuRangeData);
         }
         if (versionRequested)
             sendVersionRequest();
+        if (imuRangeCommand != 0)
+            sendImuRangeRequest(imuRangeCommand, imuRangeData);
 
         int64_t available = static_cast<int64_t>(m_port->readSome(
             buffer, m_receiveBuffer.size(), USB_READ_TIMEOUT));
@@ -664,6 +834,20 @@ void RobotiqTactileSensor::collectData()
                             reinterpret_cast<const char *>(recv.data),
                             recv.data_length);
                         m_versionReady = true;
+                    }
+                    m_stateChanged.notify_all();
+                    continue;
+                }
+
+                if (recv.command == USB_COMMAND_GET_IMU_RANGE || recv.command == USB_COMMAND_SET_IMU_RANGE)
+                {
+                    {
+                        std::lock_guard<std::mutex> lk(m_mutex);
+                        if (recv.command == m_imuRangeAwaited && recv.data_length == IMU_RANGE_REPLY_SIZE)
+                        {
+                            memcpy(m_imuRangeReply, recv.data, IMU_RANGE_REPLY_SIZE);
+                            m_imuRangeReady = true;
+                        }
                     }
                     m_stateChanged.notify_all();
                     continue;
@@ -732,4 +916,67 @@ void RobotiqTactileSensor::sendVersionRequest()
         m_versionError = "Failed to send GET_VERSION command";
     }
     m_stateChanged.notify_all();
+}
+
+void RobotiqTactileSensor::sendImuRangeRequest(uint8_t command, const uint8_t* data)
+{
+    const bool set = command == USB_COMMAND_SET_IMU_RANGE;
+    if (usbSend(*m_port, command, set ? data : nullptr, set ? 2 : 0))
+        return;
+    {
+        std::lock_guard<std::mutex> lk(m_mutex);
+        m_imuRangeError = "Failed to send the IMU range command";
+    }
+    m_stateChanged.notify_all();
+}
+
+void RobotiqTactileSensor::selectImuRangeAtConnection(const ImuRange& range)
+{
+    std::vector<uint8_t> reply;
+    // Without a version, the range left by the last host is unknown: ask rather than assume the default.
+    if (exchange(USB_COMMAND_GET_VERSION, nullptr, 0, reply, USB_REPLY_TIMEOUT) &&
+        !firmwareAtLeast(std::string(reply.begin(), reply.end()), 2, 4, 0))
+        return;
+    m_imuRangeSelectable = true;
+
+    const uint8_t data[2] = {static_cast<uint8_t>(range.accel), static_cast<uint8_t>(range.gyro)};
+    if (!exchange(USB_COMMAND_SET_IMU_RANGE, data, sizeof data, reply, USB_REPLY_TIMEOUT) ||
+        reply.size() != IMU_RANGE_REPLY_SIZE)
+    {
+        m_lastError = "The hub did not confirm the IMU range: read it with getImuRange()";
+        return;
+    }
+    const std::string refused = refusal(decodeImuRanges(reply.data()), range);
+    if (!refused.empty())
+        m_lastError = "The hub did not select the IMU range: " + refused;
+}
+
+bool RobotiqTactileSensor::exchange(uint8_t command, const uint8_t* data, uint8_t length,
+                                    std::vector<uint8_t>& reply, std::chrono::milliseconds timeout)
+{
+    if (!usbSend(*m_port, command, data, length))
+    {
+        char name[8];
+        std::snprintf(name, sizeof name, "0x%02X", command);
+        throw Robotiq::common::SerialError(std::string("the sensor did not take command ") + name);
+    }
+
+    UsbPacket packet = {};
+    unsigned int readSoFar = 0;
+    uint8_t* buffer = reinterpret_cast<uint8_t*>(m_receiveBuffer.data());
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    for (auto now = std::chrono::steady_clock::now(); now < deadline; now = std::chrono::steady_clock::now())
+    {
+        const size_t available = m_port->readSome(
+            buffer, m_receiveBuffer.size(),
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now));
+        // A hub left streaming by an earlier run sends samples meanwhile.
+        for (size_t i = 0; i < available; ++i)
+            if (usbReadByte(&packet, &readSoFar, buffer[i]) && packet.command == command)
+            {
+                reply.assign(packet.data, packet.data + packet.data_length);
+                return true;
+            }
+    }
+    return false;
 }

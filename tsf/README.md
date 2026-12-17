@@ -15,8 +15,14 @@ For generating synthetic tactile maps of the sensor, checkout this [TSF-85 Isaac
 ├── sdk_cpp/             C++ SDK for direct sensor access
 ├── sensor_quickstart/   Python quick-connect and web viewer
 ├── firmware/            Standalone GPL-3.0 bootloader/flashing tool (see firmware/LICENSE)
-└── utils/               Device setup and platform utilities
+├── utils/               Device setup and platform utilities
+└── USB_PROTOCOL.md      The hub's USB commands, for hosts that talk to it directly
 ```
+
+The accelerometer and gyroscope values are raw counts, at an IMU range the host
+selects on hub firmware 2.4.0 and later: see
+[USB_PROTOCOL.md](USB_PROTOCOL.md#imu-full-scale). The C++ SDK selects
+±16 g / ±2000 dps when it connects, the Python tools ±2 g / ±250 dps.
 
 ### [sdk_cpp](sdk_cpp/)
 

@@ -10,6 +10,7 @@ import select
 import time
 import signal
 import shutil
+import queue
 from typing import Optional, List, Dict, Tuple
 import math
 import os
@@ -33,8 +34,9 @@ from protocol import (
     SENSOR_TYPE_MAGNETOMETER, SENSOR_TYPE_TEMPERATURE,
     SENSOR_TYPE_TIMESTAMP,
     STATIC_TACTILE_SIZE, DYNAMIC_TACTILE_SIZE, IMU_SIZE,
-    USB_PACKET_HEADER_SIZE, USB_COMMAND_GET_VERSION,
-    read_devices_info, supports_devices_info,
+    USB_PACKET_HEADER_SIZE, USB_COMMAND_GET_VERSION, STREAM_COMMANDS,
+    ACCEL_FULL_SCALE_G, GYRO_FULL_SCALE_DPS, DEFAULT_IMU_RANGE, ImuRange,
+    read_devices_info, supports_devices_info, set_imu_range, supports_imu_range,
 )
 
 # Tactile sensor Hub VID/PID
@@ -83,6 +85,31 @@ _FIELD_BYTE_SIZES = {
 }
 
 
+def describe_imu_ranges(fingers) -> str:
+    ranges = {str(f.imu_range) for f in fingers}
+    if len(ranges) == 1:
+        return ranges.pop()
+    return ", ".join(f"finger {i} {f.imu_range}" for i, f in enumerate(fingers))
+
+
+def select_imu_range(serial_port, parser, firmware_version: str, imu_range: ImuRange) -> bool:
+    """Sets the IMU range at connection: closing the port resets it only when the last host raised DTR, which the
+    C++ SDK doesn't. Returns whether the hub can change it."""
+    if not supports_imu_range(firmware_version):
+        print(f"IMU range: {DEFAULT_IMU_RANGE} (firmware before 2.4.0 has no other)")
+        return False
+    parser.requested_imu_range = imu_range
+    ranges = set_imu_range(serial_port, imu_range)
+    # The flush of request_reply cut what the parser held.
+    parser.buffer.clear()
+    if ranges is None:
+        print(f"IMU range: the hub didn't answer, assuming {DEFAULT_IMU_RANGE}")
+        return False
+    parser.apply_imu_range(ranges)
+    print(f"IMU range: {describe_imu_ranges(parser.sensor_data.fingers)}")
+    return True
+
+
 def _delta_stats(deltas: List[int]) -> Optional[Dict]:
     """Return mean/std/min/max/count for a list of timestamp deltas, or None."""
     if not deltas:
@@ -127,6 +154,12 @@ class SensorMonitor:
         # Sensor info
         self.firmware_version = ""
         self.devices_info_lines: List[str] = []
+
+        # The IMU range to select at connection, and whether the hub can change it
+        self.imu_range_wanted = DEFAULT_IMU_RANGE
+        self.imu_range_settable = False
+        # Set from another thread (the web viewer); sent by read_serial_data, which owns the port
+        self._imu_range_requests: "queue.SimpleQueue[ImuRange]" = queue.SimpleQueue()
 
         # Per-finger baseline for static tactile (28 taxels each)
         self.baseline = [[0] * 28 for _ in range(NUM_FINGERS)]
@@ -201,6 +234,8 @@ class SensorMonitor:
             # Read firmware verison
             self.read_firmware_version()
             self.read_devices_info()
+            self.imu_range_settable = select_imu_range(self.serial_port, self.parser, self.firmware_version,
+                                                       self.imu_range_wanted)
 
             return True
 
@@ -323,6 +358,7 @@ class SensorMonitor:
         lines.append(f"Data Rate: {self.data_rate_kbs:.3f} KB/s  |  "
                      f"Refresh Rate: {self.refresh_rate_hz:.1f} Hz  |  "
                      f"Total Packets: {self.total_packets}")
+        lines.append(f"IMU range: {describe_imu_ranges(data.fingers)}  (raw counts below)")
         lines.append("=" * 80)
         lines.extend(self.devices_info_lines)
         lines.append("=" * 80)
@@ -458,9 +494,16 @@ class SensorMonitor:
         print("New baseline values set for all taxels.")
         return True
 
+    def request_imu_range(self, imu_range: ImuRange):
+        """Selects another IMU range while read_serial_data streams. Samples follow it from the hub's reply on."""
+        if self.imu_range_settable:
+            self._imu_range_requests.put(imu_range)
+
     def read_serial_data(self, callback):
         """Read serial data and invoke callback(sensor_data) for each complete frame."""
         while self.running:
+            while not self._imu_range_requests.empty():
+                self.serial_port.write(self.parser.create_set_imu_range_command(self._imu_range_requests.get()))
             waiting = self.serial_port.in_waiting
             if waiting > 0:
                 data = self.serial_port.read(waiting)
@@ -592,8 +635,8 @@ class TrackingParser(UsbPacketParser):
         Pre-scan the packet to count field arrivals and accumulate timestamp
         deltas per finger, then delegate actual parsing to the parent.
         """
-        if len(packet) < USB_PACKET_HEADER_SIZE:
-            return False
+        if len(packet) < USB_PACKET_HEADER_SIZE or packet[2] not in STREAM_COMMANDS:
+            return super().parse_sensor_packet(packet)
 
         data = packet[USB_PACKET_HEADER_SIZE:]
         data_length = len(data)
@@ -643,6 +686,7 @@ class FieldTracker:
         self.serial_port: Optional[serial.Serial] = None
         self.running      = False
         self.firmware_version = ""
+        self.imu_range_wanted = DEFAULT_IMU_RANGE
 
         # Running totals
         self.total_packets = 0
@@ -715,6 +759,7 @@ class FieldTracker:
                     break
 
             print(f"Connected to {port}  firmware: {self.firmware_version or '(unknown)'}")
+            select_imu_range(self.serial_port, self.parser, self.firmware_version, self.imu_range_wanted)
             return True
         except serial.SerialException as e:
             print(f"Failed to connect: {e}")
@@ -994,7 +1039,14 @@ def main():
     parser.add_argument('--static-floor', type=int, default=None, metavar='COUNTS',
                         help='suppress static taxel deflections below this many '
                              'counts (default: 25; 0 shows every count)')
+    parser.add_argument('--accel-range', type=int, choices=ACCEL_FULL_SCALE_G, default=2, metavar='G',
+                        help='accelerometer full scale, ±2, 4, 8 or 16 g (default: 2); '
+                             'needs hub firmware 2.4.0')
+    parser.add_argument('--gyro-range', type=int, choices=GYRO_FULL_SCALE_DPS, default=250, metavar='DPS',
+                        help='gyroscope full scale, ±250, 500, 1000 or 2000 dps (default: 250); '
+                             'needs hub firmware 2.4.0')
     args = parser.parse_args()
+    imu_range = ImuRange.from_units(args.accel_range, args.gyro_range)
 
     if serial is None:
         print("Error: pyserial not installed")
@@ -1025,6 +1077,7 @@ def main():
 
     if args.debug:
         tracker = FieldTracker()
+        tracker.imu_range_wanted = imu_range
 
         def _sig(sig, frame):
             tracker.running = False
@@ -1058,6 +1111,7 @@ def main():
 
     else:
         monitor = SensorMonitor()
+        monitor.imu_range_wanted = imu_range
 
         # Set up signal handler for graceful shutdown
         def signal_handler(sig, frame):

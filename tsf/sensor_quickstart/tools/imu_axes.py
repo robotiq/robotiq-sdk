@@ -29,7 +29,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from quick_connect import SensorMonitor  # noqa: E402
-from protocol import NUM_FINGERS  # noqa: E402
+from protocol import DEFAULT_IMU_RANGE, NUM_FINGERS  # noqa: E402
 import web_viewer  # noqa: E402
 
 AXES = "xyz"
@@ -84,7 +84,7 @@ def report_still(samples):
             continue
         accel = [mean([s[0][i] for s in finger]) for i in range(3)]
         norm = math.hypot(*accel)
-        g = norm / web_viewer.ACCEL_LSB_PER_G
+        g = norm / DEFAULT_IMU_RANGE.lsb_per_g  # SensorMonitor selects it at connection
         share = [a / norm for a in accel] if norm else [0, 0, 0]
         parts = "  ".join(f"{AXES[i]}={accel[i]:8.0f} ({share[i]:+.2f} g)" for i in range(3))
         print(f"  finger {f}: {parts}")
