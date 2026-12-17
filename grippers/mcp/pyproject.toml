@@ -26,7 +26,7 @@ dependencies = [
     "caio<1; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     # fastmcp needs cryptography, which has had no Intel macOS wheel since 49.0.0: without this an Intel Mac builds it from source
     "cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
-    "fastmcp==4.2.7",
+    "fastmcp==4.2.9",
     "pydantic==2.14.4",
     "pyserial==3.5",
 ]
@@ -44,7 +44,7 @@ dev = [
 ]
 
 [build-system]
-requires = ["scikit-build-core==1.1.2", "nanobind==3.1.0"]
+requires = ["scikit-build-core==1.2.0", "nanobind==3.1.0"]
 build-backend = "stage_backend"
 backend-path = ["_backend"]
 
