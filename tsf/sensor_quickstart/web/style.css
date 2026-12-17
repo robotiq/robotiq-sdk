@@ -124,6 +124,19 @@ header h1 {
 
 .refresh-warning::before { content: "\26A0  "; }  /* warning sign */
 
+/* No tactile sensor found ------------------------------------------------- */
+
+.tactile-missing {
+    flex: none;
+    padding: 8px 12px;
+    background: #f0b44c;
+    color: #1a1a2e;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.tactile-missing::before { content: "\26A0  "; }  /* warning sign */
+
 /* Tabs -------------------------------------------------------------------- */
 
 .tabs {

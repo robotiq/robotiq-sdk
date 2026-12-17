@@ -183,6 +183,8 @@ def check_gripper_frames(ws_url):
                 config = msg
                 if msg.get("tactile") is not False:
                     raise AssertionError(f"config says tactile={msg.get('tactile')!r}")
+                if msg.get("tactileMissing") is not False:
+                    raise AssertionError("--no-tsf warns about a missing sensor")
                 continue
             if msg.get("type") != "data":
                 continue

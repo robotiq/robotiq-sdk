@@ -8,10 +8,7 @@ rem exists; quick_connect.py prints its help with nothing installed.
 set "_HELP="
 rem --no-tsf: the gripper alone, so the tactile sensor checks are skipped.
 set "_NO_TSF="
-rem --web: with no sensor the viewer runs with the gripper alone.
-set "_WEB="
 for %%A in (%*) do (
-    if /i "%%~A"=="--web" set "_WEB=1"
     if /i "%%~A"=="--help" set "_HELP=1"
     if /i "%%~A"=="-h" set "_HELP=1"
     if /i "%%~A"=="--no-tsf" set "_NO_TSF=1"
@@ -265,7 +262,7 @@ if defined _NO_TSF (
     goto :sensor_done
 )
 echo [6/6] Looking for tactile sensor...
-python -c "import serial.tools.list_ports; sensor = next((p for p in serial.tools.list_ports.comports() if 'Robotiq' in (p.description or '') or 'Cypress' in (p.description or '') or (p.vid == 0x16d0 and p.pid == 0x14cc) or (p.vid == 0x04b4 and p.pid == 0xf232)), None); print(f'[OK] Found sensor at {sensor.device}' if sensor else ('[INFO] Sensor not found - the viewer will run with the gripper only' if '!_WEB!' else '[WARNING] Sensor not found - make sure it is plugged in'))"
+python -c "import serial.tools.list_ports; sensor = next((p for p in serial.tools.list_ports.comports() if 'Robotiq' in (p.description or '') or 'Cypress' in (p.description or '') or (p.vid == 0x16d0 and p.pid == 0x14cc) or (p.vid == 0x04b4 and p.pid == 0xf232)), None); print(f'[OK] Found sensor at {sensor.device}' if sensor else '[WARNING] Sensor not found - make sure it is plugged in')"
 :sensor_done
 echo.
 

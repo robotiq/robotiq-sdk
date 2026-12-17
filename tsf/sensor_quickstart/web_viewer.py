@@ -2,9 +2,9 @@
 Web-based visualization server for Robotiq Tactile Sensor data.
 Serves a real-time dashboard via WebSocket + HTTP.
 
-It also runs with no tactile sensor at all (monitor=None, quick_connect.py
---no-tsf): the page then shows only the gripper, its controls and the
-force/torque sensor if there is one.
+It also runs with no tactile sensor at all (monitor=None: quick_connect.py
+--no-tsf, or --web when it finds no sensor): the page then shows only the
+gripper, its controls and the force/torque sensor if there is one.
 """
 
 import asyncio
@@ -575,9 +575,12 @@ def _fft_magnitudes(real_data):
 
 
 class WebViewer:
-    def __init__(self, monitor, port=8080, ft_source=None, gripper=None):
+    def __init__(self, monitor, port=8080, ft_source=None, gripper=None,
+                 tactile_missing=False):
         self.monitor = monitor  # None: no tactile sensor, gripper only
         self.tactile = monitor is not None
+        # Looked for and not found, as opposed to not wanted: the page warns.
+        self.tactile_missing = tactile_missing
         self.port = port
         self.ft_source = ft_source
         self.gripper = gripper  # a GripperController, or None for no controls
@@ -609,7 +612,8 @@ class WebViewer:
             # What this viewer has, before any data: the page lays itself out
             # for the gripper alone without first drawing empty pads.
             await websocket.send(json.dumps({"type": "config",
-                                             "tactile": self.tactile}))
+                                             "tactile": self.tactile,
+                                             "tactileMissing": self.tactile_missing}))
             async for message in websocket:
                 msg = json.loads(message)
                 if msg.get("type") == "tab_change":
@@ -824,9 +828,10 @@ class ViewerHTTPServer(ThreadingHTTPServer):
 
 
 def run_web_viewer(monitor, port=8080, ft_source=None, open_browser=True,
-                   static_floor=None, gripper=None):
-    """Serve the viewer. monitor=None runs it without a tactile sensor."""
-    viewer = WebViewer(monitor, port, ft_source, gripper)
+                   static_floor=None, gripper=None, tactile_missing=False):
+    """Serve the viewer. monitor=None runs it without a tactile sensor;
+    tactile_missing then makes the page warn that none was found."""
+    viewer = WebViewer(monitor, port, ft_source, gripper, tactile_missing)
     if static_floor is not None:
         viewer.buffer.static_floor = static_floor
 

@@ -39,8 +39,8 @@ SIM=0
 # --no-tsf drives the gripper alone: the sensor's udev rules and device scan
 # are skipped, and only access to the serial ports is checked.
 NO_TSF=0
-# --web: with no sensor the viewer runs with the gripper alone, so a missing
-# sensor is no reason to stop and ask.
+# --web: with no sensor the viewer can still run with the gripper alone, so
+# only warn here; quick_connect.py reports the missing sensor in full.
 WEB=0
 for arg in "$@"; do
     if [ "$arg" = "--sim" ]; then SIM=1; fi
@@ -316,7 +316,7 @@ sensor_devices=($(find_sensor_devices))
 
 if ((${#sensor_devices[@]} == 0)) && [ "$WEB" = "1" ]; then
     echo ""
-    echo -e "${YELLOW}No tactile sensor detected: the viewer will run with the gripper only.${NC}"
+    echo -e "${YELLOW}Warning: no tactile sensor detected. Make sure it is plugged in.${NC}"
     check_serial_access
 elif ((${#sensor_devices[@]} == 0)); then
     echo ""

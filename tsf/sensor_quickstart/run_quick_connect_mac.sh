@@ -214,8 +214,8 @@ echo ""
 SIM=0
 # --no-tsf drives the gripper alone, so there is no sensor to look for.
 NO_TSF=0
-# --web: with no sensor the viewer runs with the gripper alone, so a missing
-# sensor is no reason to stop and ask.
+# --web: with no sensor the viewer can still run with the gripper alone, so
+# only warn here; quick_connect.py reports the missing sensor in full.
 WEB=0
 for arg in "$@"; do
     if [ "$arg" = "--sim" ]; then SIM=1; fi
@@ -230,7 +230,7 @@ elif [ "$NO_TSF" = "1" ]; then
 else
 devices="$(find_sensor_devices_mac || true)"
 if [ -z "$devices" ] && [ "$WEB" = "1" ]; then
-    echo -e "${YELLOW}No tactile sensor detected: the viewer will run with the gripper only.${NC}"
+    echo -e "${YELLOW}Warning: no tactile sensor detected. Make sure it is plugged in.${NC}"
 elif [ -z "$devices" ]; then
     echo -e "${YELLOW}No Robotiq sensor detected on USB.${NC}"
     echo ""

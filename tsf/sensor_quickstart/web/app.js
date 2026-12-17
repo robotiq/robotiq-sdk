@@ -90,14 +90,16 @@ function send(msg) {
 // --- Gripper only (no tactile sensor) ---
 
 // The server says on connect whether it has a tactile sensor. Without one
-// (quick_connect.py --no-tsf) the page is just the gripper: the pads, the
-// traces and the Dynamic and IMU tabs have nothing to show and are hidden.
+// the page is just the gripper: the pads, the traces and the Dynamic and IMU
+// tabs have nothing to show and are hidden. If the sensor was looked for and
+// not found, rather than left out with --no-tsf, a banner says so.
 let tactile = true;
 const PAGE_TITLE = { true: 'Robotiq Tactile Sensor Viewer', false: 'Robotiq Gripper Viewer' };
 
 function applyConfig(config) {
     tactile = config.tactile !== false;
     document.body.classList.toggle('no-tactile', !tactile);
+    document.getElementById('tactile-missing').hidden = !config.tactileMissing;
     document.title = PAGE_TITLE[tactile];
     document.querySelector('header h1').textContent = PAGE_TITLE[tactile];
     if (!tactile) {

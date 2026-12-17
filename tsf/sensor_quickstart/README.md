@@ -129,7 +129,6 @@ To just try out a 2F gripper, with no TSF fingertips plugged in:
 run_gripper_viewer.bat         # Windows
 ```
 
-`run_web_viewer` does the same when it finds no tactile sensor.
 The page shows only the 3D gripper, which follows its opening, and the
 **Gripper control** panel. The launcher skips the tactile sensor setup. On
 Linux it checks that you can open the USB serial adapter; if not, add yourself
@@ -137,6 +136,10 @@ to its group (`sudo usermod -aG dialout $USER`) and log out and back in. The
 gripper is found automatically, or name its port with `--gripper-port`. A
 force/torque sensor, if connected, is still shown. Add `--sim` to try it with
 a simulated gripper.
+
+`run_web_viewer` also continues with the gripper only when it finds no tactile
+sensor, but reports it as an error: the checks to make are printed in the
+terminal, and a banner on the page says the sensor was not found.
 
 ### Simulation
 
