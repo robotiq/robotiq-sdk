@@ -29,7 +29,6 @@ add_library(RobotiqTactileSensor STATIC
     RobotiqTactileSensor.cpp
     RobotiqTactileSensor.h
     finger_data.h
-    circular_buffer.h
 )
 
 target_include_directories(RobotiqTactileSensor
@@ -91,7 +90,6 @@ install(TARGETS RobotiqTactileSensor Quick_start
 install(FILES
     RobotiqTactileSensor.h
     finger_data.h
-    circular_buffer.h
     DESTINATION include/RobotiqTactileSensor
 )
 
