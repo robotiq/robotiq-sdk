@@ -594,17 +594,14 @@ body.gripper-ctl-on:not(.gripper-on) .gc-state { order: 3; flex-basis: 100%; }
 
 /* Gripper only (no tactile sensor) ------------------------------------------ */
 
-/* quick_connect.py --no-tsf: nothing from the sensor to show, so the gripper
-   column is the whole page -- the 3D view on top, its controls beneath. Kept
+/* quick_connect.py --no-tsf, or --web when it finds no sensor: nothing from
+   the sensor to show, so the gripper column is the whole page -- the 3D view on top, its controls beneath. Kept
    last so these win over the layouts above at equal specificity. */
 body.no-tactile .col-head:not(.gripper-head),
 body.no-tactile .pad-cell,
 body.no-tactile .pad-controls,
 body.no-tactile .trace-cell,
 body.no-tactile .tactile-only,
-body.no-tactile #tip-readout-0,
-body.no-tactile #tip-readout-1,
-body.no-tactile #orientation-detected,
 body.no-tactile nav.tabs { display: none; }
 
 /* Only the force/torque readout is left: centre it under the gripper. */

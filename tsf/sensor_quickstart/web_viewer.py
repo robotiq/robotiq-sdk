@@ -609,8 +609,8 @@ class WebViewer:
         self.client_rates[websocket] = BROADCAST_HZ
         self._had_client = True
         try:
-            # What this viewer has, before any data: the page lays itself out
-            # for the gripper alone without first drawing empty pads.
+            # What this viewer has, once and before any data: the page lays
+            # itself out for it, and warns if the tactile sensor is missing.
             await websocket.send(json.dumps({"type": "config",
                                              "tactile": self.tactile,
                                              "tactileMissing": self.tactile_missing}))
@@ -659,21 +659,17 @@ class WebViewer:
 
     def tab_message(self, tab):
         """The payload for one tab: only what that view actually draws."""
-        msg = {"type": "data", "tab": tab, "tactile": self.tactile}
-        if tab == "overview" and not self.tactile:
-            # The gripper alone: no pads, traces or fingertip angles to send.
-            msg["wrench"], msg["wrenchError"] = self.buffer.get_wrench_snapshot()
-            msg["ftOrigin"] = FT_ORIGIN_MM
-            msg["gripper"] = self.gripper.snapshot() if self.gripper else None
-        elif tab == "overview":
-            values, max_ranges = self.buffer.get_static_snapshot()
-            tip_angles, tip_valid = self.buffer.get_tip_snapshot()
-            msg["static"] = values
-            msg["maxRange"] = max_ranges
-            msg["dynamic"] = self.buffer.get_dynamic_snapshot(envelope=True)
-            msg["tipAngle"] = tip_angles
-            msg["tipAngleValid"] = tip_valid
-            msg["orientationSeen"] = list(self.buffer.orientation_seen)
+        msg = {"type": "data", "tab": tab}
+        if tab == "overview":
+            if self.tactile:  # else the gripper alone: no pads, traces or tips
+                values, max_ranges = self.buffer.get_static_snapshot()
+                tip_angles, tip_valid = self.buffer.get_tip_snapshot()
+                msg["static"] = values
+                msg["maxRange"] = max_ranges
+                msg["dynamic"] = self.buffer.get_dynamic_snapshot(envelope=True)
+                msg["tipAngle"] = tip_angles
+                msg["tipAngleValid"] = tip_valid
+                msg["orientationSeen"] = list(self.buffer.orientation_seen)
             msg["wrench"], msg["wrenchError"] = self.buffer.get_wrench_snapshot()
             msg["ftOrigin"] = FT_ORIGIN_MM
             msg["gripper"] = self.gripper.snapshot() if self.gripper else None

@@ -945,9 +945,10 @@ def connect_ft_sensor(args, skip_ports=()):
 def connect_gripper(args, skip_ports=()):
     """Connect the gripper for the viewer's controls, or return None.
 
-    Like the FT sensor, it is extra: without a gripper the viewer still shows
-    the pads, just without the position/speed/force sliders. With no
-    --gripper-port, open_gripper() asks each free USB serial adapter for the
+    Like the FT sensor, it is extra when there is a tactile sensor: without a
+    gripper the viewer still shows the pads, just without the
+    position/speed/force sliders. run_gripper_only() cannot do without it, and
+    treats None as an error. With no --gripper-port, open_gripper() asks each free USB serial adapter for the
     gripper's status (see gripper_control.py).
     """
     if args.no_gripper:
@@ -1017,10 +1018,13 @@ def run_gripper_only(args, tactile_missing=False):
     if gripper is None:
         print("\nError: no gripper found.")
         print("\nTroubleshooting:")
-        print("1. Check that the gripper is powered (24 V) and its USB/RS485 adapter is plugged in")
-        print("2. Name its port: --gripper-port COM7 (Windows), /dev/ttyUSB0 (Linux),")
+        print('1. Read the "Gripper:" line above: it says what failed')
+        print("2. Check that the gripper is powered (24 V) and that its serial port")
+        print("   (usually a USB/RS485 adapter) is plugged in")
+        print("3. Name its port: --gripper-port COM7 (Windows), /dev/ttyUSB0 (Linux),")
         print("   /dev/cu.usbserial-XXXX (macOS)")
-        print("3. On Linux, check that you are in the dialout group: groups")
+        print("4. On Linux, check that you are in the port's group (usually dialout,")
+        print("   uucp on some distributions): groups")
         if not tactile_missing:  # else listed just above, with the sensor's error
             print_available_ports()
         return 1
@@ -1102,10 +1106,7 @@ def main():
         port = tracker._find_port()
         if not port:
             print("Sensor not found. Check USB connection.")
-            for p in serial.tools.list_ports.comports():
-                vid = p.vid or 0
-                pid = p.pid or 0
-                print(f"  {p.device}: {p.description}  VID:PID={vid:04X}:{pid:04X}")
+            print_available_ports()
             return 1
 
         if not tracker.connect(port):

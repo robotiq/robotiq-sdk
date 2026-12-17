@@ -30,6 +30,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -149,17 +150,35 @@ def open_websocket(ws_url, deadline):
             time.sleep(0.2)
 
 
-def check_frames(ws_url):
-    """Read frames until every finger shows tactile data, not just zeros."""
+def data_frames(ws_url, tactile):
+    """Yield the data frames received within FRAME_TIMEOUT_S, after checking
+    that the config came first and says whether there is a tactile sensor."""
     deadline = time.monotonic() + FRAME_TIMEOUT_S
+    config = None
     with open_websocket(ws_url, deadline) as ws:
         while time.monotonic() < deadline:
             try:
                 msg = json.loads(ws.recv(timeout=max(0.1, deadline - time.monotonic())))
             except TimeoutError:
-                break
+                return
+            if msg.get("type") == "config":
+                config = msg
+                if msg.get("tactile") is not tactile:
+                    raise AssertionError(f"config says tactile={msg.get('tactile')!r}")
+                if msg.get("tactileMissing") is not False:
+                    raise AssertionError("the page warns about a missing sensor")
+            elif msg.get("type") == "data":
+                if config is None:
+                    raise AssertionError("a data frame came before the config")
+                yield msg
+
+
+def check_frames(ws_url):
+    """Read frames until every finger shows tactile data, not just zeros."""
+    with closing(data_frames(ws_url, tactile=True)) as frames:
+        for msg in frames:
             static = msg.get("static")
-            if msg.get("type") != "data" or static is None:
+            if static is None:
                 continue
             if len(static) != protocol.NUM_FINGERS:
                 raise AssertionError(f"{len(static)} fingers in a frame, "
@@ -170,31 +189,19 @@ def check_frames(ws_url):
 
 
 def check_gripper_frames(ws_url):
-    """Gripper only: no tactile sensor announced, gripper status streamed."""
-    deadline = time.monotonic() + FRAME_TIMEOUT_S
-    config = None
-    with open_websocket(ws_url, deadline) as ws:
-        while time.monotonic() < deadline:
-            try:
-                msg = json.loads(ws.recv(timeout=max(0.1, deadline - time.monotonic())))
-            except TimeoutError:
-                break
-            if msg.get("type") == "config":
-                config = msg
-                if msg.get("tactile") is not False:
-                    raise AssertionError(f"config says tactile={msg.get('tactile')!r}")
-                if msg.get("tactileMissing") is not False:
-                    raise AssertionError("--no-tsf warns about a missing sensor")
-                continue
-            if msg.get("type") != "data":
-                continue
-            if config is None:
-                raise AssertionError("a data frame came before the config")
+    """Gripper only: no tactile data, and a gripper that answers its polls."""
+    gripper = None
+    with closing(data_frames(ws_url, tactile=False)) as frames:
+        for msg in frames:
             if "static" in msg or "dynamic" in msg:
                 raise AssertionError("tactile data in a gripper-only frame")
-            if msg.get("gripper"):
+            # The status is sent even before the gripper's first answer, and
+            # when it fails: only a position with no error shows it was read.
+            gripper = msg.get("gripper") or {}
+            if isinstance(gripper.get("position"), int) and gripper.get("error") is None:
                 return
-    raise AssertionError(f"no gripper status within {FRAME_TIMEOUT_S:.0f} s")
+    raise AssertionError(f"no gripper position within {FRAME_TIMEOUT_S:.0f} s, "
+                         f"last status: {gripper}")
 
 
 def main():

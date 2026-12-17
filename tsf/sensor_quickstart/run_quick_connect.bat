@@ -267,7 +267,7 @@ python -c "import serial.tools.list_ports; sensor = next((p for p in serial.tool
 echo.
 
 echo ==========================================
-echo Starting Simple Sensor Checker
+echo Starting
 echo ==========================================
 echo.
 echo Using Python from: %VENV_DIR%\Scripts\python.exe
@@ -283,7 +283,7 @@ rem Cleanup
 rem ==========================================
 echo.
 echo ==========================================
-echo Sensor checker stopped.
+echo Stopped.
 echo ==========================================
 
 if defined VIRTUAL_ENV (

@@ -3,12 +3,17 @@ set -euo pipefail
 
 # On macOS this Linux launcher would try apt-get, so the macOS launcher takes
 # over. That way run_web_viewer.sh and run_quick_connect.sh work on a Mac too.
+# Through bash, so it runs even where the executable bit was lost (a ZIP download).
 if [ "$(uname -s)" = "Darwin" ]; then
-    exec "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run_quick_connect_mac.sh" "$@"
+    exec bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run_quick_connect_mac.sh" "$@"
 fi
 
+TITLE="Tactile Sensor Quick Connection"
+for arg in "$@"; do
+    if [ "$arg" = "--no-tsf" ]; then TITLE="Robotiq Gripper Viewer"; fi
+done
 echo "=========================================="
-echo "Tactile Sensor Quick Connection"
+echo "$TITLE"
 echo "=========================================="
 echo ""
 
@@ -42,7 +47,13 @@ NO_TSF=0
 # --web: with no sensor the viewer can still run with the gripper alone, so
 # only warn here; quick_connect.py reports the missing sensor in full.
 WEB=0
+# --gripper-port DEV or --gripper-port=DEV: the port to check access to.
+GRIPPER_PORT=""
+prev=""
 for arg in "$@"; do
+    if [ "$prev" = "--gripper-port" ]; then GRIPPER_PORT="$arg"; fi
+    case "$arg" in --gripper-port=*) GRIPPER_PORT="${arg#*=}" ;; esac
+    prev="$arg"
     if [ "$arg" = "--sim" ]; then SIM=1; fi
     if [ "$arg" = "--no-tsf" ]; then NO_TSF=1; fi
     if [ "$arg" = "--web" ]; then WEB=1; fi
@@ -50,27 +61,39 @@ done
 
 # The gripper's USB/RS485 adapter shows up as /dev/ttyUSB* (or ttyACM*),
 # owned by a group -- dialout on Debian and Ubuntu, uucp on Arch -- that the
-# user has to be in. Only warns: the viewer then says it found no gripper.
+# user has to be in. A port named with --gripper-port can be any serial port,
+# so then only that one is checked. Only warns: the viewer then says it found
+# no gripper.
 check_serial_access() {
-    local dev found=0
-    shopt -s nullglob
-    for dev in /dev/ttyUSB* /dev/ttyACM*; do
-        found=1
+    local dev devices
+    if [ -n "$GRIPPER_PORT" ]; then
+        if [ ! -e "$GRIPPER_PORT" ]; then
+            echo -e "${YELLOW}Warning: ${GRIPPER_PORT} (--gripper-port) does not exist.${NC}"
+            return 0
+        fi
+        devices=("$GRIPPER_PORT")
+    else
+        shopt -s nullglob
+        devices=(/dev/ttyUSB* /dev/ttyACM*)
+        shopt -u nullglob
+    fi
+    if [ "${#devices[@]}" = "0" ]; then
+        echo -e "${YELLOW}Warning: no USB serial adapter found (/dev/ttyUSB*, /dev/ttyACM*).${NC}"
+        echo "  Check that the gripper's USB/RS485 adapter is plugged in."
+        return 0
+    fi
+    for dev in "${devices[@]}"; do
         if [ -r "$dev" ] && [ -w "$dev" ]; then
             echo -e "${GREEN}✓ ${dev} is accessible${NC}"
         else
             local group
-            group="$(stat -c %G "$dev")"
+            # Unplugged since it was listed: still only a warning.
+            group="$(stat -L -c %G "$dev" 2>/dev/null || echo dialout)"
             echo -e "${YELLOW}Warning: no access to ${dev} (group ${group}).${NC}"
             echo "  Fix it once with:  sudo usermod -aG ${group} \$USER"
             echo "  then log out and back in."
         fi
     done
-    shopt -u nullglob
-    if [ "$found" = "0" ]; then
-        echo -e "${YELLOW}Warning: no USB serial adapter found (/dev/ttyUSB*, /dev/ttyACM*).${NC}"
-        echo "  Check that the gripper's USB/RS485 adapter is plugged in."
-    fi
 }
 
 # Colors for output
@@ -327,7 +350,7 @@ elif ((${#sensor_devices[@]} == 0)); then
     echo "Troubleshooting:"
     echo "1. Make sure the sensor is plugged in"
     echo "2. Try unplugging and replugging the sensor"
-    echo "3. Check if you're in the dialout group: groups"
+    echo "3. Check that you are in the port's group (usually dialout, uucp on some distributions): groups"
     echo "4. You may need to log out and back in"
     echo ""
     read -p "Continue anyway? (y/N): " response
@@ -342,11 +365,11 @@ else
     done
 fi
 
-fi  # end of hardware setup, skipped under --sim
+fi  # end of hardware setup, skipped under --sim and --no-tsf
 
 echo ""
 echo "=========================================="
-echo "Starting Sensor"
+echo "Starting"
 echo "=========================================="
 echo ""
 echo "Using Python from: $(which python3)"
@@ -360,7 +383,7 @@ python3 quick_connect.py "$@"
 # Cleanup message
 echo ""
 echo "=========================================="
-echo "Sensor stopped."
+echo "Stopped."
 echo "=========================================="
 if [ -n "${VIRTUAL_ENV:-}" ]; then
     echo "Deactivating virtual environment..."

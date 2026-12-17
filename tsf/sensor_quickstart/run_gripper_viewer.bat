@@ -1,1 +1,1 @@
-@call "%~dp0run_quick_connect.bat" --web --no-tsf %*
+@call "%~dp0run_quick_connect.bat" --no-tsf %*

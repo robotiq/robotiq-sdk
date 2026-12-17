@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+TITLE="Tactile Sensor Quick Connection"
+for arg in "$@"; do
+    if [ "$arg" = "--no-tsf" ]; then TITLE="Robotiq Gripper Viewer"; fi
+done
 echo "=========================================="
-echo "Tactile Sensor Quick Connection (macOS)"
+echo "$TITLE (macOS)"
 echo "=========================================="
 echo ""
 
@@ -252,11 +256,11 @@ else
         echo "  - $dev ($desc)"
     done
 fi
-fi  # end of device detection, skipped under --sim
+fi  # end of device detection, skipped under --sim and --no-tsf
 
 echo ""
 echo "=========================================="
-echo "Starting Sensor"
+echo "Starting"
 echo "=========================================="
 echo ""
 echo "Using Python from: $(command -v python3)"
@@ -268,7 +272,7 @@ python3 quick_connect.py "$@"
 
 echo ""
 echo "=========================================="
-echo "Sensor stopped."
+echo "Stopped."
 echo "=========================================="
 if [ -n "${VIRTUAL_ENV:-}" ]; then
     echo "Deactivating virtual environment..."

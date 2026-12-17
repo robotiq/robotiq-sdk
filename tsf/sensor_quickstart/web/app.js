@@ -94,7 +94,7 @@ function send(msg) {
 // tabs have nothing to show and are hidden. If the sensor was looked for and
 // not found, rather than left out with --no-tsf, a banner says so.
 let tactile = true;
-const PAGE_TITLE = { true: 'Robotiq Tactile Sensor Viewer', false: 'Robotiq Gripper Viewer' };
+const PAGE_TITLE = { true: document.title, false: 'Robotiq Gripper Viewer' };
 
 function applyConfig(config) {
     tactile = config.tactile !== false;

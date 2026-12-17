@@ -92,9 +92,9 @@
                     <span id="ft-note" class="dim" hidden>force and moment measured from the force/torque sensor (FT-300)</span>
                 </div>
                 <div id="gripper-readout">
-                    <span id="tip-readout-0"></span>
+                    <span id="tip-readout-0" class="tactile-only"></span>
                     <span id="wrench-readout"></span>
-                    <span id="tip-readout-1"></span>
+                    <span id="tip-readout-1" class="tactile-only"></span>
                 </div>
                 <!-- The finger tilt is gravity seen by the fingertip IMUs. The
                      server detects which way the gripper points from the same
@@ -106,7 +106,7 @@
                         The gripper must point up or down: finger tilt is
                         measured against gravity and cannot be measured like this.
                     </span>
-                    <span id="orientation-detected" class="orientation-detected"></span>
+                    <span id="orientation-detected" class="orientation-detected tactile-only"></span>
                 </div>
                 <!-- Only ever seen if the model fails to load; the column is
                      not drawn at all when the option is simply off. -->
