@@ -19,13 +19,13 @@ as STM32 microcontrollers.
 
 - [Environment setup](docs/01-environment-setup.md)
 - [Quick start](docs/02-quick-start.md)
+- [Gripper viewer](../tsf/sensor_quickstart/README.md#gripper-only-no-tactile-sensor): a browser page to try out a 2F gripper, with a 3D view and its controls. It does not use this SDK.
 - [How it works](docs/03-how-it-works.md)
 - [Good control practices](docs/04-good-control-practices.md)
 - [Robust example walkthrough](docs/05-robust-example-walkthrough.md)
 - [Embedded / bare-metal builds](docs/06-embedded-builds.md).
 - [Compiled bindings](mcp/bindings/README.md) of the SDK for the MCP server, private to it, with their [design](docs/adr/0001-nanobind-for-python-bindings.md) and [how they ship](docs/adr/0002-ship-the-bindings-inside-the-mcp-wheel.md).
 - [MCP server](mcp/README.md): an MCP server that lets Claude Code drive a 2F gripper.
-- [Gripper viewer](../tsf/sensor_quickstart/README.md#gripper-only-no-tactile-sensor): a browser page to try out a 2F gripper, with a 3D view and its controls. It does not use this SDK.
 
 ## Feature requests and bug reports
 Submit here:
