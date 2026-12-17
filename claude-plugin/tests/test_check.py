@@ -789,6 +789,7 @@ class CheckTest(unittest.TestCase):
             {
                 "not declared": self.set_manifest(lambda d: d.pop("icon")),
                 "missing file": self.set_manifest(lambda d: d.update(icon="./assets/other.png")),
+                "path with a NUL character": self.set_manifest(lambda d: d.update(icon="./assets/a\0b.png")),
                 "not square": icon(png(512, 600)),
                 "too small": icon(png(511, 511)),
                 "too large": icon(png(2049, 2049)),

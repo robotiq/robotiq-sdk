@@ -549,6 +549,7 @@ class CheckTest(unittest.TestCase):
                 "a path without the dot": self.set_interface(logo="assets/robotiq-logo.png"),
                 "a path that leaves the plugin": self.set_interface(logo="./../README.md"),
                 "a missing file": self.set_interface(logo="./assets/missing.png"),
+                "a path with a null character": self.set_interface(logo="./assets/\x00.png"),
                 "not a png": self.set_interface(logo="./README.md"),
             },
         )
@@ -903,7 +904,6 @@ class CheckTest(unittest.TestCase):
                 "an interface that is null": self.set_manifest(
                     lambda d: d["extensions"]["com.openai"].update(interface=None)
                 ),
-                "a logo path with a null character": self.set_interface(logo="./assets/\x00.png"),
                 "a project file that holds a string": self.write("pyproject.toml", 'project = "x"\n'),
             },
         )

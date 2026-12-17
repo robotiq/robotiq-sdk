@@ -317,6 +317,10 @@ class PngTest(TreeTest):
         findings = plugin_checks.check_png(self.root / "none.png", "the logo", self.SIZES)
         self.assertEqual(findings, [plugin_checks.Finding("icon", "the logo does not exist")])
 
+    def test_a_path_with_a_nul_character_is_reported_as_a_missing_file(self) -> None:
+        findings = plugin_checks.check_png(self.root / "a\0b.png", "the logo", self.SIZES)
+        self.assertEqual(findings, [plugin_checks.Finding("icon", "the logo does not exist")])
+
 
 class FileContentTest(TreeTest):
     def check(self, name: str, content: bytes | str) -> list[plugin_checks.Finding]:

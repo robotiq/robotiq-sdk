@@ -200,7 +200,7 @@ def check_files(root: Path, tracked: list[str], folder: Path, allowed: set[str])
 def check_png(path: Path, name: str, sizes: range) -> list[Finding]:
     try:
         data = path.read_bytes()
-    except OSError:
+    except (OSError, ValueError):
         return [Finding("icon", f"{name} does not exist")]
     if not data.startswith(PNG_SIGNATURE) or len(data) < 24:
         return [Finding("icon", f"{name} is not a PNG")]
