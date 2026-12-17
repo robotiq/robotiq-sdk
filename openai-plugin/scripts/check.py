@@ -17,6 +17,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugins" / "common"))
 
 from plugin_checks import (
+    HOSTS,
     LAUNCHER,
     PROGRAM_FILES,
     PROJECT_FILE,
@@ -29,6 +30,7 @@ from plugin_checks import (
     check_notice_quoted,
     check_pin_stated,
     check_png,
+    check_stated_hosts,
     check_uv_floor,
     launcher_args,
     load,
@@ -102,13 +104,6 @@ PROMPT_LIMIT = 128
 PROMPT_COUNT = 3
 ICONS = ("composerIcon", "logo")
 ICON_SIZES = range(48, 4097)
-HOSTS = [
-    "files.pythonhosted.org",
-    "releases.astral.sh",
-    "astral.sh",
-    "github.com",
-    "release-assets.githubusercontent.com",
-]
 TOOLS = (
     "gripper_list_grippers",
     "gripper_configure",
@@ -396,16 +391,6 @@ def check_stated(text: str | None, rule: str, name: str) -> list[Finding]:
     return [Finding(rule, f"{name} must give {item}") for item in (*TOOLS, *INSTALLERS) if item not in text]
 
 
-def check_hosts(texts: dict[str, str | None]) -> list[Finding]:
-    return [
-        Finding("hosts", f"{host} is reached by the plugin but not named in {name}")
-        for name, text in texts.items()
-        if text is not None
-        for host in HOSTS
-        if not re.search(rf"(?<![\w.-]){re.escape(host)}(?![\w-])", text)
-    ]
-
-
 def check_repository(root: Path, tracked: list[str] | None = None) -> list[Finding]:
     plugin = root / PLUGIN_PATH
     try:
@@ -453,7 +438,7 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
             *check_uv_floor(without_codex_version(readme), "the README"),
             *check_uv_floor(without_codex_version(skill), "the setup skill"),
             *check_notice_quoted(pin, readme, root),
-            *check_hosts({"the README": readme, "PRIVACY.md": privacy}),
+            *check_stated_hosts(HOSTS, {"the README": readme, "PRIVACY.md": privacy}),
             *check_files(root, files, PLUGIN_PATH, PLUGIN_FILES),
             *check_file(root / MARKETPLACE_PATH, MARKETPLACE_PATH.as_posix()),
         ]

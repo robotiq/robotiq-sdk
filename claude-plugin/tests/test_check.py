@@ -27,8 +27,8 @@ from scripts import check
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 
-HOSTS = ["pypi.org", "files.pythonhosted.org"]
-HOSTS_TEXT = "It reaches pypi.org and files.pythonhosted.org.\n"
+HOSTS = list(plugin_checks.HOSTS)
+HOSTS_TEXT = "It reaches " + ", ".join(HOSTS) + ".\n"
 DESCRIPTION = "Let Claude open, close, move and read a Robotiq 2F gripper connected by USB."
 MARKETPLACE = {
     "name": "robotiq-plugins",
@@ -738,26 +738,32 @@ class CheckTest(unittest.TestCase):
             },
         )
 
-    def test_the_manifest_declares_the_hosts_it_reaches(self) -> None:
+    def test_the_manifest_declares_exactly_the_hosts_the_plugins_reach(self) -> None:
         self.expect(
             "hosts",
             {
                 "missing": self.set_manifest(lambda d: d.pop("network")),
                 "empty": self.set_manifest(lambda d: d.update(network={"hosts": []})),
                 "not a list of names": self.set_manifest(lambda d: d.update(network={"hosts": [1]})),
-                "empty name": self.set_manifest(lambda d: d.update(network={"hosts": ["pypi.org", ""]})),
-                "a string": self.set_manifest(lambda d: d.update(network={"hosts": "pypi.org"})),
-                "without the host of the wheels": self.set_manifest(
-                    lambda d: d.update(network={"hosts": ["pypi.org"]})
-                ),
+                "a string": self.set_manifest(lambda d: d.update(network={"hosts": HOSTS[0]})),
+                "a host fewer": self.set_manifest(lambda d: d.update(network={"hosts": HOSTS[1:]})),
+                "a host more": self.set_manifest(lambda d: d.update(network={"hosts": [*HOSTS, "example.com"]})),
+                "a host twice": self.set_manifest(lambda d: d.update(network={"hosts": [*HOSTS, HOSTS[0]]})),
             },
         )
+
+    def test_the_hosts_may_be_declared_in_any_order(self) -> None:
+        self.build()
+        self.set_manifest(lambda d: d.update(network={"hosts": HOSTS[::-1]}))()
+        self.assertEqual(self.rules(), set())
 
     def test_the_hosts_are_stated_in_the_readme_and_the_privacy_policy(self) -> None:
         self.expect(
             "hosts",
             {
-                "README without a host": self.add("README.md", README.replace("pypi.org", "elsewhere").encode()),
+                "README without a host": self.add(
+                    "README.md", README.replace(HOSTS_TEXT, HOSTS_TEXT.replace("github.com", "elsewhere")).encode()
+                ),
                 "privacy policy without a host": self.add(
                     "claude-plugin/PRIVACY.md",
                     HOSTS_TEXT.replace("files.pythonhosted.org", "elsewhere").encode(),

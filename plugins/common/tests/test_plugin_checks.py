@@ -472,3 +472,35 @@ class TrackedFilesTest(TreeTest):
         with self.assertRaises(subprocess.CalledProcessError) as raised:
             plugin_checks.tracked_files(self.root)
         self.assertIn("not a git repository", raised.exception.stderr)
+
+
+class HostsTest(unittest.TestCase):
+    def test_a_host_is_named_when_the_text_holds_the_whole_name(self) -> None:
+        for text in ("a.com", "It reaches a.com.", "(a.com)", "a.com, b.org", "https://a.com/path", "a.com.\n"):
+            with self.subTest(text):
+                self.assertEqual(plugin_checks.check_stated_hosts(["a.com"], {"the README": text}), [])
+
+    def test_a_host_is_not_named_by_a_longer_name_that_holds_it(self) -> None:
+        for text in ("x.a.com", "evil-a.com", "a.company", "a.com-x", "a.com.evil.org", "no host"):
+            with self.subTest(text):
+                self.assertEqual(
+                    plugin_checks.check_stated_hosts(["a.com"], {"the README": text}),
+                    [plugin_checks.Finding("hosts", "a.com is reached by the plugin but not named in the README")],
+                )
+
+    def test_a_dot_in_a_host_is_not_a_wildcard(self) -> None:
+        self.assertEqual(
+            plugin_checks.check_stated_hosts(["a.com"], {"the README": "abcom"}),
+            [plugin_checks.Finding("hosts", "a.com is reached by the plugin but not named in the README")],
+        )
+
+    def test_every_text_is_read_and_a_text_that_is_missing_is_skipped(self) -> None:
+        findings = plugin_checks.check_stated_hosts(
+            ["a.com", "b.org"], {"the README": "a.com b.org", "PRIVACY.md": "a.com", "the skill": None}
+        )
+        self.assertEqual(
+            findings, [plugin_checks.Finding("hosts", "b.org is reached by the plugin but not named in PRIVACY.md")]
+        )
+
+    def test_the_host_of_the_wheels_is_one_of_the_hosts(self) -> None:
+        self.assertIn(plugin_checks.WHEEL_HOSTNAME, plugin_checks.HOSTS)

@@ -28,7 +28,7 @@ from scripts import check
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 
-HOSTS = check.HOSTS
+HOSTS = plugin_checks.HOSTS
 WEBSITE = "https://github.com/robotiq/robotiq-sdk/tree/main/openai-plugin/robotiq-connector"
 HOSTS_TEXT = "It reaches " + ", ".join(HOSTS) + ".\n"
 ROOT = "${PLUGIN_ROOT}"
@@ -741,17 +741,6 @@ class CheckTest(unittest.TestCase):
                 self.build()
                 self.write("skills/gripper-setup/SKILL.md", SKILL.replace(item, "x"))()
                 self.assertEqual(self.rules(), {"skill"})
-
-    def test_a_host_is_not_met_by_a_longer_name_that_holds_it(self) -> None:
-        for host, longer in (
-            ("astral.sh", "example.com"),
-            ("github.com", "evil-github.com"),
-            ("github.com", "github.company"),
-        ):
-            with self.subTest(longer):
-                self.build()
-                self.write("openai-plugin/PRIVACY.md", HOSTS_TEXT.replace(f", {host},", f", {longer},"), under="root")()
-                self.assertEqual(self.rules(), {"hosts"})
 
     def test_the_author_the_repository_and_the_license_are_text_and_the_author_has_only_known_keys(self) -> None:
         self.expect(

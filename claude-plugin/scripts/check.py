@@ -16,6 +16,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "plugins" / "common"))
 
 from plugin_checks import (
+    HOSTS,
     LAUNCHER,
     LOCK_FILE,
     PROGRAM_FILES,
@@ -24,6 +25,7 @@ from plugin_checks import (
     SERVER,
     SKILL_PATH,
     UV_FLOOR,
+    WHEEL_HOSTNAME,
     Finding,
     check_attributes,
     check_command_stated,
@@ -31,6 +33,7 @@ from plugin_checks import (
     check_notice_quoted,
     check_pin_stated,
     check_png,
+    check_stated_hosts,
     check_uv_floor,
     launcher_args,
     load,
@@ -49,7 +52,6 @@ REQUIRES_PYTHON = ">=3.12"
 UV_FLOOR_PATH = Path(".github/uv-floor/requirements.txt")
 PINNED_REQUIREMENT = re.compile(r"^([\w.-]+)==(\S+)", re.MULTILINE)
 REGISTRY = "https://pypi.org/simple"
-WHEEL_HOSTNAME = "files.pythonhosted.org"
 WHEEL_HOST = f"https://{WHEEL_HOSTNAME}/"
 SCRIPT_BLOCK = re.compile(r"^# /// script\s*$", re.MULTILINE)
 OPTION_KEY = "userConfig"
@@ -236,33 +238,11 @@ def check_names(marketplace: Any, manifest: Any) -> list[Finding]:
     return findings
 
 
-def declared_hosts(manifest: Any) -> list[str] | None:
-    hosts = manifest.get("network", {}).get("hosts")
-    if isinstance(hosts, list) and hosts and all(isinstance(host, str) and host for host in hosts):
-        return hosts
-    return None
-
-
 def check_hosts(manifest: Any) -> list[Finding]:
-    hosts = declared_hosts(manifest)
-    if hosts is None:
-        return [Finding("hosts", "plugin.json must list the hosts the plugin reaches under network.hosts")]
-    if WHEEL_HOSTNAME not in hosts:
-        return [Finding("hosts", f"plugin.json must list {WHEEL_HOSTNAME}, where {LOCK_FILE} takes every wheel from")]
+    declared = manifest.get("network", {}).get("hosts")
+    if not isinstance(declared, list) or sorted(map(str, declared)) != sorted(HOSTS):
+        return [Finding("hosts", f"plugin.json must list under network.hosts exactly these hosts: {', '.join(HOSTS)}")]
     return []
-
-
-def check_stated_hosts(manifest: Any, texts: dict[str, str | None]) -> list[Finding]:
-    hosts = declared_hosts(manifest)
-    if hosts is None:
-        return []
-    return [
-        Finding("hosts", f"{host} is in plugin.json but not in {name}")
-        for name, text in texts.items()
-        if text is not None
-        for host in hosts
-        if host not in text
-    ]
 
 
 def check_icon(plugin: Path, manifest: Any) -> list[Finding]:
@@ -309,7 +289,7 @@ def check_repository(root: Path, tracked: list[str] | None = None) -> list[Findi
             *check_listing_text(marketplace, manifest, skill),
             *check_names(marketplace, manifest),
             *check_hosts(manifest),
-            *check_stated_hosts(manifest, {"README.md": readme, "PRIVACY.md": read_text(root / PRIVACY_PATH)}),
+            *check_stated_hosts(HOSTS, {"README.md": readme, "PRIVACY.md": read_text(root / PRIVACY_PATH)}),
             *check_icon(plugin, manifest),
             *check_files(root, files, PLUGIN_PATH, PLUGIN_FILES),
             *check_attributes(root, files),

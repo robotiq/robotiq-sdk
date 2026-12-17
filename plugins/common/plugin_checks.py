@@ -22,6 +22,8 @@ PROJECT_FILE = "pyproject.toml"
 SCRIPT_FILE = "server.py"
 LOCK_FILE = "uv.lock"
 PROGRAM_FILES = [PROJECT_FILE, LOCK_FILE, SCRIPT_FILE, "LICENSE", "assets/robotiq-logo.png"]
+WHEEL_HOSTNAME = "files.pythonhosted.org"
+HOSTS = [WHEEL_HOSTNAME, "releases.astral.sh", "astral.sh", "github.com", "release-assets.githubusercontent.com"]
 PIN = re.compile(r"robotiq-mcp==[0-9]+\.[0-9]+\.[0-9]+")
 UV_FLOOR = "0.7.22"
 README_FOLDER = "<plugin folder>"
@@ -206,3 +208,13 @@ def check_png(path: Path, name: str, sizes: range) -> list[Finding]:
     if width != height or width not in sizes:
         return [Finding("icon", f"{name} is {width}x{height}: it must be square, {sizes[0]} to {sizes[-1]} pixels")]
     return []
+
+
+def check_stated_hosts(hosts: list[str], texts: dict[str, str | None]) -> list[Finding]:
+    return [
+        Finding("hosts", f"{host} is reached by the plugin but not named in {name}")
+        for name, text in texts.items()
+        if text is not None
+        for host in hosts
+        if not re.search(rf"(?<![\w.-]){re.escape(host)}(?![\w-]|\.[\w-])", text)
+    ]
