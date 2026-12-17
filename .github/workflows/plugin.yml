@@ -23,17 +23,22 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      # claude plugin validate needs the claude command and stays a step of
-      # the release: see claude-plugin/README.md.
-      - name: Check the plugin without claude plugin validate
+      - id: tools
+        name: Install ruff and mypy for the checks
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --upgrade pip
-          "$RUNNER_TEMP/venv/bin/pip" install --group claude-plugin/pyproject.toml:dev
-          PYTHON="$RUNNER_TEMP/venv/bin/python" claude-plugin/scripts/check.sh --skip-validate
+          "$RUNNER_TEMP/venv/bin/pip" install --group plugins/common/pyproject.toml:dev
+      # claude plugin validate needs the claude command and stays a step of
+      # the release: see claude-plugin/README.md.
+      - name: Check the plugin without claude plugin validate
+        run: PYTHON="$RUNNER_TEMP/venv/bin/python" claude-plugin/scripts/check.sh --skip-validate
       - name: Check the OpenAI plugin
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         run: PYTHON="$RUNNER_TEMP/venv/bin/python" openai-plugin/scripts/check.sh
+      - name: Check what the two plugin checks share
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: PYTHON="$RUNNER_TEMP/venv/bin/python" plugins/common/check.sh
 
   # Starts the launcher of the plugin with a simulated gripper. Every leg
   # installs the uv pinned in .github/release-tools, except the floor leg,
