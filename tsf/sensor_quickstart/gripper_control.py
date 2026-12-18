@@ -32,6 +32,7 @@ POLL_HZ = 10           # status refresh rate, and the rate slider moves are sent
 DEFAULT_SPEED = 128    # 0-255; the gripper's own default (255) is its fastest and hardest
 DEFAULT_FORCE = 128
 GSTA_ACTIVATED = 3     # gSTA once the activation routine has completed
+SERIAL_NUMBER_REGISTER = 510  # holding registers 510 to 513
 
 
 def _clamp_byte(value):
@@ -95,6 +96,36 @@ def open_gripper(port=None, skip_ports=()):
             return rq.RobotiqGripper(com_port=candidate), candidate
     raise rq.GripperConnectionError(
         "no gripper answered on " + (", ".join(candidates) or "any free USB serial port"))
+
+
+def decode_serial_number(registers):
+    """The serial as on the label, e.g. C-12345. "" if the registers hold none.
+
+    Registers 510 and 511: up to 3 ASCII letters, high byte first (the low byte
+    of 511 is not used). 512 and 513: the number, low word first.
+    """
+    if len(registers) != 4:
+        return ""
+    r0, r1, low, high = (int(r) for r in registers)
+    letters = bytes([r0 >> 8, r0 & 0xFF, r1 >> 8]).replace(b"\0", b"")
+    number = high * 65536 + low
+    if not letters.isalpha() or number in (0, 0xFFFFFFFF):
+        return ""
+    return f"{letters.decode('ascii')}-{number:05}"
+
+
+def read_serial_number(gripper):
+    """Serial number of a connected gripper, "" if it does not give one.
+
+    Only a read: the gripper does not move. pyrobotiqgripper 3.3.14 has no
+    method for it, so this goes through its Modbus client.
+    """
+    try:
+        reply = gripper._client.read_holding_registers(
+            address=SERIAL_NUMBER_REGISTER, count=4, device_id=gripper.device_id)
+        return "" if reply.isError() else decode_serial_number(reply.registers)
+    except Exception:  # the serial is only a label: never a reason to lose the gripper
+        return ""
 
 
 def _ready(status):

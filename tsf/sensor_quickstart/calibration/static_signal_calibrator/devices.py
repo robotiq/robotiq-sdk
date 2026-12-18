@@ -52,7 +52,7 @@ class TsfStream:
         self.monitor = None
         self.port = None
         self.firmware = ""
-        self.sensor = ""            # hub label, e.g. TSF140-XXXXX
+        self.sensor = ""            # hub serial, e.g. TH1XXXXX
         self.fingers = ["", ""]     # finger labels
         self.error = None
         self.last_frame = None
@@ -145,12 +145,14 @@ class GripperLink:
         self.clock = clock
         self.port = None
         self.gripper = None
+        self.serial = ""            # e.g. C-XXXXX
         self.status = {}
         self.error = None
 
     def open(self, port=None, skip_ports=()):
-        from gripper_control import open_gripper
+        from gripper_control import open_gripper, read_serial_number
         self.gripper, self.port = open_gripper(port, skip_ports)
+        self.serial = read_serial_number(self.gripper)
 
     def activate(self):
         self.gripper.activate()
@@ -220,6 +222,7 @@ class SimRig:
         self.final = None
         self.status = {}
         self.port = "simulated"
+        self.serial = "C-SIM01"
         self.error = None
         # tsf side
         self.sensor = "TSF140-SIM01"

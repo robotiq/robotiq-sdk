@@ -49,9 +49,13 @@
     <div class="panel">
       <h2>Test plan</h2>
       <div class="form">
-        <label for="s-sensor">Sensor name</label><input id="s-sensor" placeholder="TSF-XXXXX">
-        <span class="hint">Names the session folder and the calibration files. Read from the hub when it reports one.</span>
-        <label for="s-gser">Gripper serial</label><input id="s-gser" placeholder="C-XXXXX (optional)">
+        <label for="s-sensor">Sensor name</label><input id="s-sensor" placeholder="hub_finger0_finger1">
+        <span class="hint">Names the session folder and the calibration files. By default hub_finger0_finger1, from the serials below.</span>
+        <label for="s-hser">Hub serial</label><input id="s-hser" placeholder="not reported (optional)">
+        <label for="s-f0ser">Finger 0 serial</label><input id="s-f0ser" placeholder="not reported (optional)">
+        <label for="s-f1ser">Finger 1 serial</label><input id="s-f1ser" placeholder="not reported (optional)">
+        <label for="s-gser">Gripper serial</label><input id="s-gser" placeholder="not reported (optional)">
+        <span class="hint">Read from the devices. Type a serial only when its device does not report one.</span>
         <label for="s-socks">Indenter</label><select id="s-socks"><option value="line">Line indenter (7 lines)</option><option value="full">Full-pad socks (1 position)</option></select>
         <label>Lines</label><span class="val" id="s-lines">All 7 · L0–L6</span>
         <span class="hint">Set by the socks: every position they need is run.</span>
@@ -61,14 +65,20 @@
         <span class="hint">Grip force at each speed, used as the reference force. See the warning below.</span>
         <label for="s-rep">Repeats per speed</label><input id="s-rep" type="number" min="1" max="50" value="10">
         <span class="hint">Each position runs the full speed sweep this many times: 0 → 250, then again.</span>
-        <label for="s-wait">Baseline time out (s)</label><input id="s-wait" type="number" min="2" max="60" step="0.5" value="5">
-        <span class="hint">After opening, the next grip waits until the counts are back, at most this long. A grip after a time out is left out of the fit.</span>
       </div>
       <div class="est">
         <span><span class="cap">Estimated duration</span><br><span class="num big" id="s-est">–</span> <span class="muted" id="s-estd"></span></span>
         <button class="btn primary" id="startBtn" disabled>Start collection</button>
       </div>
       <p class="note" id="startWhy"></p>
+    </div>
+
+    <div class="panel profile" id="gripPanel">
+      <h2>How the force and the count are read <span class="sub">one recorded grip: line L3, rSP 125, rFR 1</span></h2>
+      <canvas id="gripChart" role="img" aria-label="Grip force and count of one taxel against time for one grip. The force peaks at contact then relaxes; the count rises then settles. Both are read over the last 0.5 s of the hold."></canvas>
+      <ol class="grip-steps" id="gripSteps"></ol>
+      <p class="grip-point" id="gripPoint"></p>
+      <p class="note">The calibrator does not measure the force. The blue curve comes from a load cell, the way a force profile is made.</p>
     </div>
 
     <div class="panel profile" id="profilePanel">
@@ -208,7 +218,6 @@
       <button class="btn ghost" id="dRefresh">Refresh</button>
       <a class="btn primary" id="dReport" target="_blank" rel="noopener" hidden>Open report</a>
       <button class="btn" id="dFolder" hidden>Open folder</button>
-      <button class="btn ghost" id="newSession">New sensor</button>
     </div>
     <div class="kpis" id="dKpis" style="margin:10px 0 0"></div>
     <p class="muted" id="dEmpty" hidden style="margin:8px 0 0">No session in the data folder yet. The fits, the report and the calibration files appear here when a collection ends.</p>
@@ -239,15 +248,19 @@
         </div>
       </div>
     </div>
+    <div class="ctl" style="margin-top:10px">
+      Taxels <div class="seg" id="lvView"><button data-v="count" aria-pressed="true" title="Count of each taxel">Count</button><button data-v="balance" aria-pressed="false" title="Each taxel compared with the taxel facing it on the other finger">Balance</button></div>
+    </div>
     <div class="legend dkey">
       <span><i style="background:var(--ok)"></i>Within 5 %</span>
       <span><i style="background:var(--warn)"></i>5 to 15 %</span>
       <span><i style="background:var(--serious)"></i>15 to 30 %</span>
       <span><i style="background:var(--bad)"></i>Over 30 %</span>
-      <span class="muted">Balance dials: total count of each finger. Needle centred: equal totals. It points to the finger with the larger total; full scale when one is twice the other.</span>
+      <span class="muted">Balance dials: total count of each finger. Needle centred: equal totals. It points to the finger with the larger total; full scale when one is twice the other. Taxels in the Balance view use the same colours.</span>
     </div>
     <div class="kpis" id="lvStats" style="margin:10px 0 0"></div>
-    <p class="note">Raw: count above the baseline. Calibrated: standard count, 1200·K·c / (K·c + 6·(Cmax − c)) with the taxel's Cmax and K: with the gain method (K = 6 N), the gain 1200 / Cmax (calibration.md, section 2.12). Same colour scale for both.</p>
+    <p class="note">Raw: count above the baseline. Calibrated: standard count, 1200·K·c / (K·c + 6·(Cmax − c)) with the taxel's Cmax and K: with the gain method (K = 6 N), the gain 1200 / Cmax (calibration.md, section 2.12).</p>
+    <p class="note">Taxels, Count view: colour shows the count, on one scale per side, so the highest raw taxel and the highest calibrated taxel have the same colour. Balance view: count compared with the facing taxel of the other finger (+ reads more, − reads less; – when the pair is not loaded or one of the two reads zero). The pads face each other, so columns are mirrored: T0 faces T3. Point at a taxel to outline its facing one.</p>
   </div>
 
   <div class="panel">

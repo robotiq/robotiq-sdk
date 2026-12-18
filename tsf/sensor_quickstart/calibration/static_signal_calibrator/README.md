@@ -30,10 +30,12 @@ The page has three tabs:
 
 1. **Setup**: the TSF and the gripper are detected (gripper slave ID 9).
    Activate the gripper with its jaws empty: an activation with the socks
-   or an object in the jaws calibrates the travel on them. Check the sensor
-   name, choose the line indenter (7 lines) or the full-pad socks
-   (1 position) and the [force profile](#force-profile) of your gripper,
-   press **Start collection**.
+   or an object in the jaws calibrates the travel on them. The serials of
+   the hub, the two fingers and the gripper are read from the devices; type
+   the ones they do not report. The sensor name is
+   `<hub>_<finger0>_<finger1>` unless you type another one. Choose the line indenter (7 lines) or
+   the full-pad socks (1 position) and the [force profile](#force-profile)
+   of your gripper, press **Start collection**.
 2. **Collection**: place the indenter where the page shows, press **Start**.
    Each position runs the sweep rSP 0, 25, …, 250 at rFR 1, repeated 10 times
    by default. Pause or redo the last grip between grips, redo the last
@@ -49,19 +51,26 @@ The page has three tabs:
    session's gain or free-K file ([calibration.md](../calibration.md),
    section 2.12), the load spread removed or kept: press **Zero** with
    nothing touching the pads, then press a taxel or a line. A dial above each
-   pair of pads shows the balance of the two fingers' total counts. The **Gripper** panel activates the gripper and moves it
-   to a position at the speed and force set, or opens and closes it, to press
+   pair of pads shows the balance of the two fingers' total counts. The taxels
+   show their count, or their balance: each one compared with the taxel facing
+   it on the other finger (columns are mirrored: T0 faces T3). Each finger is
+   matched to its calibration by serial number, so fingers swapped on the hub
+   since the session still get their own. The **Gripper**
+   panel activates the gripper and moves it to a position at the speed and force set, or opens and closes it, to press
    an object on the pads; it works only between sessions. Opening the page at
    `http://localhost:8090/#results` shows this tab directly.
 
 ## Each grip
+
+The Setup page shows these steps on one recorded grip, with its force and count
+against time.
 
 | Step | Time |
 | --- | --- |
 | Baseline, fingers open | 0.5 s before the close command |
 | Close at rSP, rFR 1, full stroke | until the gripper reports the object (gOBJ = 2) |
 | Hold, count = median of the last 0.5 s | 5 s after contact |
-| Full open (rSP 255), recorded as the unload | at least 2 s, then until every loaded taxel is back within 30 counts of its baseline and falling less than 15 counts/s; time out 5 s, set on the Setup page |
+| Full open (rSP 255), recorded as the unload | at least 2 s, then until every loaded taxel is back within 30 counts of its baseline and falling less than 15 counts/s; time out 5 s |
 
 Force per taxel = grip force ÷ loaded taxels (4 per line, 28 for the full
 pad). The grip force comes from the force profile chosen on the Setup page,
@@ -145,7 +154,7 @@ load-cell test.
 | `points.csv`, `grips.csv` | Points and grips, written as the test runs; `grips.csv` gives the grip force of each grip (`measured_force_N` when a force sensor measured it) |
 | `fits.csv` | Fit of every taxel, with its free-fit K (see [Fit method](#fit-method)) |
 | `raw/` | Every TSF frame (60 Hz) and gripper status of every grip |
-| `session.json` | Setup, serials, plan, timing, force profile, summary and file list |
+| `session.json` | Setup, serials (hub, fingers, gripper), plan, timing, force profile, summary and file list |
 
 Sessions recorded before the gain method had its name call the gain files
 `_K6`: the page still reads them.
@@ -199,7 +208,7 @@ The first line names the sensor, the second gives the force curve (see
 below), the third is the header, then one row per taxel, pad 0 first:
 
 ```text
-# serial: TSF-XXXXX
+# serial: TH1XXXXX_TSF85-XXXXX_TSF85-XXXXX
 # force_curve: Cmax=1043.5, K=3.540
 pad,taxel,A,Cmax,K,f_min,f_max,S_m2,S_m1,S_p1,S_p2
 0,0,0.0000,887.1225,6.000000,4.1500,31.0500,0.0000,0.0000,0.1044,0.0042
