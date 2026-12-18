@@ -102,7 +102,7 @@ class Server:
                     # a saved session of the Results tab: only a folder inside the data folder
                     path = data_path(self.out_root, str(m["name"]))
                     m = {"path": path} if path.is_dir() else {}
-                if cmd in ("activate", "detect", "start", "move", "continue", "pause", "resume",
+                if cmd in ("activate", "detect", "start", "move", "serials", "continue", "pause", "resume",
                            "redo_last", "redo_line", "stop", "open_folder"):
                     self.runner.command(cmd, **m)
         except Exception:

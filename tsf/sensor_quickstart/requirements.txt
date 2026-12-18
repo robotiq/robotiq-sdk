@@ -1,4 +1,4 @@
 pyserial==3.5
 websockets>=12.0
-pyrobotiqgripper>=3.3.14; python_version >= "3.10"
+pyrobotiqgripper>=3.3.16; python_version >= "3.10"
 numpy>=1.24

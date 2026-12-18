@@ -491,7 +491,8 @@ def test_list_sessions_for_the_data_tab(tmp_path):
     for d, started in ((old, "2026-01-01T10:00:00"), (new, "2026-02-01T10:00:00")):
         d.mkdir()
         (d / "points.csv").write_text("grip,position,rep,speed,pad,taxel,force_per_taxel_N,count,outlier\n")
-        (d / "session.json").write_text(json.dumps({"sensor": "TH1\u0000", "started": started, "socks": "line", "fit_method": "k6"}))
+        (d / "session.json").write_text(json.dumps({"sensor": "TH1\u0000", "started": started, "socks": "line", "fit_method": "k6",
+                                                    **({"hub_serial": "TH1", "gripper_serial": "C-70000"} if d == new else {})}))
     (new / "tsf_calibration_TH1_free_k.csv").write_text("pad,taxel,A,Cmax,K,f_min,f_max\n")  # not listed
     (new / "tsf_calibration_TH1_K6.csv").write_text("pad,taxel,A,Cmax,K,f_min,f_max\n")
     (new / "report.html").write_text("")
@@ -500,6 +501,9 @@ def test_list_sessions_for_the_data_tab(tmp_path):
     assert [x["name"] for x in s] == ["calib_a_2", "calib_a_1"]     # newest first
     assert s[0]["sensor"] == "TH1" and s[0]["calibration"] == "tsf_calibration_TH1_K6.csv" and s[0]["report"] == "report.html"
     assert s[1]["calibration"] is None and s[1]["report"] is None
+    # the page compares the TSF with these: a session saved before them has none
+    assert (s[0]["hub_serial"], s[0]["gripper_serial"]) == ("TH1", "C-70000")
+    assert (s[1]["hub_serial"], s[1]["gripper_serial"]) == ("", "")
     # sessions saved before session.json listed its files: found on disk
     assert s[0]["files"] == {"calibration_csv": "tsf_calibration_TH1_K6.csv", "calibration_free_csv": "tsf_calibration_TH1_free_k.csv",
                              "report": "report.html", "points": "points.csv", "session": "session.json"}
@@ -793,6 +797,97 @@ def test_default_sensor_name_is_hub_finger0_finger1(tmp_path):
     name = "TSF140-SIM01_TSF140-SIM01-0_TSF140-SIM01-1"
     assert runner.cfg["sensor"] == name
     assert runner.files["calibration_csv"] == f"tsf_calibration_{name}_gain.csv"
+
+
+def _setup_runner(tmp_path, hub="TSF140-SIM01", fingers=("TSF140-SIM01-0", "TSF140-SIM01-1")):
+    """A runner on the Setup page, with the serials the TSF reports."""
+    clock = Clock(60.0)
+    rig = _sim_rig(clock, FORCE)
+    rig.sensor, rig.fingers = hub, list(fingers)
+    return Runner(clock, rig, rig, FORCE, tmp_path)
+
+
+def test_default_sensor_name_keeps_the_place_of_each_serial():
+    assert an.sensor_name("TH100001", ["F0", "F1"]) == "TH100001_F0_F1"
+    assert an.sensor_name("TH100001", ["", "TSF85-00022"]) == "TH100001_unknown_TSF85-00022"
+    assert an.sensor_name("", ["F0", ""]) == "unknown_F0_unknown"
+    assert an.sensor_name("", ["", ""]) == an.sensor_name(None, None) == "TSF"
+    assert an.sensor_name("H\x00", ["F0\n", "F1"]) == "H_F0_F1"
+    assert len(an.sensor_name("H" * 40, ["F" * 40, "G"])) == 64
+
+
+def test_typed_serials_when_the_tsf_reports_none(tmp_path):
+    # a hub firmware before 2.1.0 reports no serial
+    runner = _setup_runner(tmp_path, hub="", fingers=("", ""))
+    assert runner.snapshot()["default_sensor"] == "TSF"
+    runner._start_session({"hub_serial": "TH100001", "fingers": ["", "TSF85-00022"], "sensor": ""})
+    assert (runner.cfg["hub_serial"], runner.cfg["fingers"]) == ("TH100001", ["", "TSF85-00022"])
+    assert runner.cfg["sensor"] == "TH100001_unknown_TSF85-00022" and runner.cfg["auto_name"]
+    s = json.loads((runner.out_dir / "session.json").read_text())
+    assert (s["sensor"], s["hub_serial"], s["fingers"]) == ("TH100001_unknown_TSF85-00022", "TH100001", ["", "TSF85-00022"])
+
+
+def test_a_typed_serial_replaces_the_one_the_device_reports(tmp_path):
+    runner = _setup_runner(tmp_path)
+    runner._start_session({"hub_serial": "TH100009", "fingers": ["", "TSF85-00022"], "gripper_serial": "C-70000"})
+    assert (runner.cfg["hub_serial"], runner.cfg["fingers"]) == ("TH100009", ["TSF140-SIM01-0", "TSF85-00022"])
+    assert runner.cfg["gripper_serial"] == "C-70000"
+    assert runner.cfg["sensor"] == "TH100009_TSF140-SIM01-0_TSF85-00022"
+
+
+def test_no_serial_at_all_names_the_sensor_tsf(tmp_path):
+    runner = _setup_runner(tmp_path, hub="", fingers=("", ""))
+    runner._start_session({})
+    assert runner.cfg["sensor"] == "TSF" and runner.cfg["auto_name"]
+    assert runner.cfg["hub_serial"] == "" and runner.cfg["fingers"] == ["", ""]
+
+
+def test_a_typed_sensor_name_is_kept(tmp_path):
+    runner = _setup_runner(tmp_path)
+    runner._start_session({"sensor": "my pads"})
+    assert runner.cfg["sensor"] == "my pads" and not runner.cfg["auto_name"]
+
+
+def test_the_page_gets_the_default_name_of_the_serials_typed(tmp_path):
+    runner = _setup_runner(tmp_path, hub="TH100001", fingers=("", "TSF85-00022"))
+    threading.Thread(target=runner.run, daemon=True).start()
+    assert runner.snapshot()["default_sensor"] == "TH100001_unknown_TSF85-00022"
+    runner.command("serials", hub_serial="", fingers=["TSF85-00011", ""])
+    deadline = time.time() + 5
+    while runner.snapshot()["default_sensor"] != "TH100001_TSF85-00011_TSF85-00022" and time.time() < deadline:
+        time.sleep(.02)
+    assert runner.snapshot()["default_sensor"] == "TH100001_TSF85-00011_TSF85-00022"
+    # an emptied field goes back to the device's serial; anything else sent is ignored
+    runner.command("serials", hub_serial=None, fingers="x")
+    deadline = time.time() + 5
+    while runner.snapshot()["default_sensor"] != "TH100001_unknown_TSF85-00022" and time.time() < deadline:
+        time.sleep(.02)
+    assert runner.snapshot()["default_sensor"] == "TH100001_unknown_TSF85-00022"
+
+
+def test_gripper_link_keeps_the_serial_read_when_it_opens(monkeypatch):
+    import gripper_control
+    from devices import GripperLink
+    calls = []
+
+    def open_gripper(port, skip_ports):
+        calls.append((port, skip_ports))
+        return object(), "COM7", "C-70000"
+    monkeypatch.setattr(gripper_control, "open_gripper", open_gripper)
+    link = GripperLink(Clock(1.0))
+    link.open(None, ["COM3"])
+    assert (link.port, link.serial, calls) == ("COM7", "C-70000", [(None, ["COM3"])])
+
+
+def test_page_rules():
+    """web/match.js: which calibration a finger gets, facing taxels, the warning."""
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    r = subprocess.run([node, "--test", str(HERE / "tests" / "test_match.js")], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 def test_grip_shown_on_the_setup_page_matches_the_plan_and_the_default_profile():

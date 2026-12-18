@@ -32,8 +32,9 @@ The page has three tabs:
    Activate the gripper with its jaws empty: an activation with the socks
    or an object in the jaws calibrates the travel on them. The serials of
    the hub, the two fingers and the gripper are read from the devices; type
-   the ones they do not report. The sensor name is
-   `<hub>_<finger0>_<finger1>` unless you type another one. Choose the line indenter (7 lines) or
+   the ones they do not report, or over a wrong one. The sensor name is
+   `<hub>_<finger0>_<finger1>`, with `unknown` for a serial not known,
+   unless you type another one. Choose the line indenter (7 lines) or
    the full-pad socks (1 position) and the [force profile](#force-profile)
    of your gripper, press **Start collection**.
 2. **Collection**: place the indenter where the page shows, press **Start**.

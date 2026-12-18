@@ -150,9 +150,8 @@ class GripperLink:
         self.error = None
 
     def open(self, port=None, skip_ports=()):
-        from gripper_control import open_gripper, read_serial_number
-        self.gripper, self.port = open_gripper(port, skip_ports)
-        self.serial = read_serial_number(self.gripper)
+        from gripper_control import open_gripper
+        self.gripper, self.port, self.serial = open_gripper(port, skip_ports)
 
     def activate(self):
         self.gripper.activate()

@@ -25,7 +25,7 @@ const S = {
 function connect() {
   const ws = new WebSocket(`ws://${location.hostname || "localhost"}:${(+location.port || 8090) + 1}`);
   S.ws = ws;
-  ws.onopen = () => { $("hdrConn").hidden = true; };
+  ws.onopen = () => { $("hdrConn").hidden = true; sentSerials = ""; };
   ws.onclose = () => { $("hdrConn").hidden = false; setTimeout(connect, 1500); };
   ws.onmessage = e => {
     const m = JSON.parse(e.data);
@@ -170,23 +170,35 @@ function cfgFromForm() {
     ...S.timing,     // standard timing, from the calibrator (calibration.md 2.4)
   };
 }
-// a serial its device reports is shown read-only; the others can be typed
+// a serial its device reports fills its field; another one can be typed over
+// it, for a device that reports none or a wrong one. An emptied field goes back
+// to the device's serial.
+const SERIAL_FIELDS = ["s-hser", "s-f0ser", "s-f1ser", "s-gser"];
+const typedSerial = {};     // field id -> true while a serial typed there is kept
+SERIAL_FIELDS.forEach(id => $(id).addEventListener("input", e => { typedSerial[id] = !!e.target.value.trim(); sendSerials(); }));
 function fillSerials(conn, cfg) {
   const t = conn.tsf, g = conn.gripper, c = cfg || {}, f = t.fingers || [], cf = c.fingers || [];
   for (const [id, read, saved] of [["s-hser", t.sensor, c.hub_serial], ["s-f0ser", f[0], cf[0]], ["s-f1ser", f[1], cf[1]], ["s-gser", g.serial, c.gripper_serial]]) {
     const el = $(id);
-    if (read) el.value = read;
-    else if (el.readOnly) el.value = "";    // it was the serial of a device no longer connected
+    if (typedSerial[id]) { /* kept as typed */ }
+    else if (read) el.value = read;
+    else if (el.dataset.read) el.value = "";    // it was the serial of a device no longer connected
     else if (saved && !el.value) el.value = saved;
-    el.readOnly = !!read;
+    el.dataset.read = read || "";
+    el.title = read && el.value.trim() !== read ? `The device reports ${read}. Empty the field to use it.` : "";
   }
 }
-// the default sensor name, hub_finger0_finger1, from the serials known
-const serialsName = (hub, fingers) => [hub, ...(fingers || [])].filter(Boolean).join("_");
+// the serials go to the calibrator, which sends back the default sensor name
+let sentSerials = "";
+function sendSerials() {
+  const c = cfgFromForm(), msg = JSON.stringify([c.hub_serial, c.fingers]);
+  if (msg !== sentSerials && S.ws && S.ws.readyState === 1) { sentSerials = msg; send("serials", { hub_serial: c.hub_serial, fingers: c.fingers }); }
+}
 let autoName = "";      // the sensor name filled from the serials: it follows them until another name is typed
 function fillFromDevices(cfg) {
   fillSerials(S.state.conn, cfg);
-  const name = $("s-sensor"), c = cfgFromForm(), auto = serialsName(c.hub_serial, c.fingers);
+  sendSerials();
+  const name = $("s-sensor"), auto = S.state.default_sensor;
   if (auto && (!name.value || name.value === autoName) && document.activeElement !== name) name.value = autoName = auto;
 }
 function fillFormFromState(first) {
@@ -195,7 +207,7 @@ function fillFormFromState(first) {
     const c = st.cfg;
     if (c.force_profile && S.profiles.some(p => p.name === c.force_profile && !p.error)) { $("s-profile").value = c.force_profile; renderProfile(); }
     $("s-socks").value = c.socks; $("s-rep").value = c.repeats; $("s-sensor").value = c.sensor;
-    if (c.sensor === serialsName(c.hub_serial, c.fingers)) autoName = c.sensor;
+    if (c.auto_name || c.sensor === st.default_sensor) autoName = c.sensor;
   }
   fillFromDevices(first && st.cfg);
   if (first && st.phase !== "setup") showTab(st.phase === "done" || st.phase === "stopped" ? "results" : "collect");
@@ -617,10 +629,7 @@ $("lvZero").onclick = () => { L.zero = []; renderLive(); };
 document.querySelectorAll("#lvMethod button").forEach(b => b.onclick = () => { L.method = b.dataset.v; document.querySelectorAll("#lvMethod button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); renderLive(); });
 document.querySelectorAll("#lvSpread button").forEach(b => b.onclick = () => { L.spread = b.dataset.v === "on"; document.querySelectorAll("#lvSpread button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); renderLive(); });
 document.querySelectorAll("#lvView button").forEach(b => b.onclick = () => { L.view = b.dataset.v; document.querySelectorAll("#lvView button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); renderLive(); });
-/* The pads face each other, so the columns of finger 1 are mirrored: in a row,
-   T0 of one finger faces T3 of the other. Index 0-55 -> index of the facing taxel. */
-const facing = i => (i < 28 ? 28 : 0) + ((i % 28) >> 2) * 4 + 3 - i % 4;
-const imbalance = (a, b) => { const lo = Math.min(a, b); return lo > 0 ? Math.max(a, b) / lo - 1 : Infinity; };
+// facing, imbalance and the matching of the fingers to the session: match.js
 for (const pad of [0, 1]) for (const id of ["lvR", "lvC"]) {
   const el = $(id + pad);
   el.onmouseover = e => { const c = e.target.closest("[data-t]"); L.hover = c ? pad * 28 + +c.dataset.t : null; renderLive(); };
@@ -643,25 +652,6 @@ function removeSpread(m, cal) {
     idx.forEach((i, r) => { out[i] = Math.max(0, c[r]); });
   }
   return out;
-}
-const sameSensor = (a, b) => String(a).replace(/[^0-9a-z]/gi, "").toUpperCase() === String(b).replace(/[^0-9a-z]/gi, "").toUpperCase();
-// the TSF connected is not the one of the session: another hub or finger, or the
-// fingers swapped. Sessions older than hub_serial only have the hub in their name.
-function otherTsf(tsf, sess) {
-  if (!sess.hub_serial) return !!(tsf.sensor && sess.sensor) && !sameSensor(tsf.sensor, sess.sensor);
-  const now = [tsf.sensor, ...(tsf.fingers || [])], then = [sess.hub_serial, ...(sess.fingers || [])];
-  return now.some((s, i) => s && then[i] && !sameSensor(s, then[i]));
-}
-/* Which finger of the session each connected finger is, by serial number: the
-   calibration and the load spread belong to the finger, not to its place on the
-   hub. [1, 0] when the two are swapped since the session; null for a finger the
-   session does not have, or without serials. */
-function fingerMatch(tsf, sess) {
-  const now = (tsf && tsf.fingers) || [], then = (sess && sess.fingers) || [];
-  return [0, 1].map(p => {
-    const q = [p, 1 - p].find(k => now[p] && then[k] && sameSensor(now[p], then[k]));
-    return q == null ? null : q;
-  });
 }
 function spread(v) {
   if (v.length < 2) return null;
@@ -725,8 +715,8 @@ function drawDial(cv, txtEl, t0, t1) {
 function renderLive() {
   if (S.tab !== "results") return;
   const tsf = S.state && S.state.conn && S.state.conn.tsf, sess = D.sessions.find(x => x.name === D.name);
-  const match = fingerMatch(tsf, sess), known = match.every(q => q != null) && match[0] !== match[1], swapped = known && match[0] === 1;
-  const file = L.method === "free" ? D.calFree : D.cal, cal = file && swapped ? [file[1], file[0]] : file, calName = L.method === "free" ? D.calFreeName : D.calName;
+  const { swapped, diff } = liveMatch(tsf, sess);
+  const file = L.method === "free" ? D.calFree : D.cal, cal = calForFingers(file, swapped), calName = L.method === "free" ? D.calFreeName : D.calName;
   const raw = L.now && L.base ? L.now.map((v, i) => v - L.base[i]) : null;
   const withSpread = hasSpread(cal);
   const direct = raw && cal && L.spread && withSpread ? removeSpread(raw, cal) : raw;
@@ -734,10 +724,7 @@ function renderLive() {
   let sub = !L.now ? (tsf && tsf.ok ? "no frame from the TSF" : "no TSF connected")
     : !cal ? (D.name ? `this session has no ${L.method === "free" ? "free-K" : "gain"} calibration file: raw only` : "no session selected: raw only")
     : `calibrated with ${calName}` + (!withSpread ? " · no load spread in this file (full-pad or older session)" : L.spread ? " · load spread removed" : " · load spread kept");
-  // swapped fingers get their own calibration: only another finger or hub is a warning
-  const otherHub = sess && tsf && sess.hub_serial && tsf.sensor && !sameSensor(tsf.sensor, sess.hub_serial);
-  const other = cal && sess && tsf && (known ? otherHub : otherTsf(tsf, sess));
-  $("lvSub").innerHTML = esc(sub) + (cal && swapped ? ` · <span style="color:var(--fg)">fingers swapped since the session: each one uses its own calibration</span>` : "") + (other ? ` · <span style="color:var(--warn)">the TSF connected is ${esc(serialsName(tsf.sensor, tsf.fingers))}, the session is ${esc(sess.sensor)}</span>` : "");
+  $("lvSub").innerHTML = esc(sub) + (cal && swapped ? ` · <span style="color:var(--fg)">fingers swapped since the session: each one uses its own calibration</span>` : "") + (cal && diff.length ? ` · <span style="color:var(--warn)">not the TSF of the session: ${esc(diff.join("; "))}</span>` : "");
   $("lvBase").textContent = L.zero ? `Taking the baseline… keep the pads free (${L.zero.length} / ${ZERO_TICKS})`
     : L.base ? `Baseline taken at ${L.zeroAt.toLocaleTimeString()}. Press Zero with nothing touching the pads to take it again.`
     : "Take the baseline with nothing touching the pads.";
@@ -755,8 +742,8 @@ function renderLive() {
     if (L.view === "balance") {
       const a = Math.max(0, v[i]), b = Math.max(0, v[facing(i)]);
       if (Math.min(a, b) < 1) return `<div ${at} style="background:#2a2f3c;color:var(--fg3)">T${t}<b>–</b></div>`;
-      const p = Math.round((a / b - 1) * 100);
-      const txt = p > 999 ? ">+999" : (p > 0 ? "+" : p < 0 ? "−" : "") + Math.abs(p);
+      const p = Math.round(signedImbalance(a, b) * 100);
+      const txt = (p > 0 ? "+" : p < 0 ? "−" : "") + (Math.abs(p) > 999 ? ">999" : Math.abs(p));
       return `<div ${at} style="background:var(${DIAL_ZONES.find(z => imbalance(a, b) <= z[0])[1]})">T${t}<b>${txt} %</b></div>`;
     }
     const u = Math.min(1, Math.max(0, v[i] / scale));

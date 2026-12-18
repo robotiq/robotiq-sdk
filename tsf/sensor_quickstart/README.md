@@ -105,8 +105,8 @@ the launcher. It needs Python 3.10 or later, which the launchers install
 when the computer has an older one.
 
 The gripper is found automatically: each USB serial adapter that the tactile
-and force/torque sensors are not already using is asked for the gripper's
-status. To skip the
+and force/torque sensors are not already using is asked for its firmware
+version, through pyrobotiqgripper's `find_gripper`. To skip the
 search, or if it picks the wrong port, name the port:
 
 ```bash

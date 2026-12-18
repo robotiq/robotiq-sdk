@@ -83,6 +83,7 @@ class Runner:
         self.error = None
         self.activate_error = None          # last failed activation, kept until the next one
         self.stop_requested = False         # set by command("stop"), read inside a grip
+        self.typed = {}                     # serials typed on the Setup page (command "serials")
         self._last_live = -1.0
         # frames of the last RECENT_S, for the settle check: kept by time, not
         # by count, since the hardware sends far more than 60 frames/s
@@ -176,6 +177,7 @@ class Runner:
                             or self.activate_error},
             },
             "cfg": self.cfg, "out_dir": str(self.out_dir) if self.out_dir else None,
+            "default_sensor": an.sensor_name(*self._serials(self.typed)),
             "positions": [an.position_name(p) for p in self.positions],
             "speeds": an.SPEEDS,
             "progress": {"done": len(done), "total": total,
@@ -249,6 +251,8 @@ class Runner:
                 self.detecting = False
             elif name == "move" and self.phase in ("setup", "done", "stopped", "error"):
                 self._manual_move(args)
+            elif name == "serials":
+                self.typed = args
             elif name == "start" and self.phase in ("setup", "done", "stopped", "error"):
                 if self._select_profile(args.get("force_profile")):
                     self._run_plan(args)
@@ -300,16 +304,15 @@ class Runner:
         timing["wait_max_s"] = max(timing["wait_min_s"], min(60.0, timing["wait_max_s"]))
         self.cfg = {"socks": "full" if cfg.get("socks") == "full" else "line",
                     "repeats": max(1, min(50, num("repeats", 10, int))),
-                    "hub_serial": an.clean_name(cfg.get("hub_serial") or getattr(self.tsf, "sensor", "")),
-                    "fingers": [an.clean_name(f) for f in
-                                (list(cfg.get("fingers") if isinstance(cfg.get("fingers"), list) and any(cfg["fingers"])
-                                      else getattr(self.tsf, "fingers", None) or []) + ["", ""])[:2]],
+                    **dict(zip(("hub_serial", "fingers"), self._serials(cfg))),
                     "gripper_serial": an.clean_name(cfg.get("gripper_serial") or getattr(self.gripper, "serial", "")),
                     "force_profile": getattr(self.force_table, "name", None),
                     **timing}
-        # by default hub_finger0_finger1, from the serials known
-        serials = "_".join(s for s in (self.cfg["hub_serial"], *self.cfg["fingers"]) if s)
-        self.cfg["sensor"] = an.clean_name(cfg.get("sensor")) or serials or "TSF"
+        # by default hub_finger0_finger1, from the serials known; auto_name
+        # tells the page that the name still follows the serials
+        default = an.sensor_name(self.cfg["hub_serial"], self.cfg["fingers"])
+        self.cfg["sensor"] = an.clean_name(cfg.get("sensor")) or default
+        self.cfg["auto_name"] = self.cfg["sensor"] == default
         self.positions = an.positions_for(self.cfg["socks"])
         stamp = datetime.now().strftime("%Y%m%d_%H%M")
         self.out_dir = self.out_root / f"calib_{an.slug(self.cfg['sensor'])}_{stamp}"
@@ -325,6 +328,14 @@ class Runner:
         self.started_at = datetime.now()
         self._write_session()
         self._event("reset")
+
+    def _serials(self, cfg):
+        """(hub, [finger 0, finger 1]): each serial as typed on the Setup page,
+        or as its device reports it."""
+        typed = cfg.get("fingers") if isinstance(cfg.get("fingers"), list) else []
+        read = list(getattr(self.tsf, "fingers", None) or [])
+        fingers = [an.clean_name(t or r) for t, r in zip((typed + ["", ""])[:2], (read + ["", ""])[:2])]
+        return an.clean_name(cfg.get("hub_serial") or getattr(self.tsf, "sensor", "")), fingers
 
     def _session_info(self):
         return {

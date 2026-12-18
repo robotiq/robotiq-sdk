@@ -723,6 +723,14 @@ def clean_name(text) -> str:
     return "".join(ch for ch in str(text or "") if ch.isprintable()).strip()[:64]
 
 
+def sensor_name(hub, fingers) -> str:
+    """The default sensor name, hub_finger0_finger1. A serial not known keeps
+    its place as "unknown", so that a finger never reads as the other one;
+    "TSF" when no serial is known."""
+    parts = [clean_name(s) for s in (hub, *(list(fingers or []) + ["", ""])[:2])]
+    return clean_name("_".join(s or "unknown" for s in parts)) if any(parts) else "TSF"
+
+
 # ---------------------------------------------------------- load spread ----
 
 SPREAD_ROWS = (-2, -1, 1, 2)        # row offsets of the S_m2, S_m1, S_p1, S_p2 columns

@@ -947,8 +947,8 @@ def connect_gripper(args, skip_ports=()):
 
     Like the FT sensor, it is extra: without a gripper the viewer still shows
     the pads, just without the position/speed/force sliders. With no
-    --gripper-port, open_gripper() asks each free USB serial adapter for the
-    gripper's status (see gripper_control.py).
+    --gripper-port, open_gripper() probes each free USB serial adapter for the
+    gripper (see gripper_control.py).
     """
     if args.no_gripper:
         return None
@@ -961,7 +961,7 @@ def connect_gripper(args, skip_ports=()):
     print("Gripper: " + (f"connecting on {args.gripper_port}" if args.gripper_port
                          else "looking for it (use --gripper-port to skip the search)"))
     try:
-        gripper, device = open_gripper(args.gripper_port, skip_ports)
+        gripper, device, _serial = open_gripper(args.gripper_port, skip_ports)
     except Exception as exc:
         # pyrobotiqgripper raises its own errors and lets pymodbus and pyserial
         # ones through; none of them should stop the viewer.

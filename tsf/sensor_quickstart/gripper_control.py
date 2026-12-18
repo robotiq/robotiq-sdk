@@ -9,6 +9,7 @@ gripper is reported and stepped over, and the viewer runs without the controls.
 controls can be worked on with nothing plugged in.
 """
 
+import re
 import sys
 import threading
 import time
@@ -32,7 +33,6 @@ POLL_HZ = 10           # status refresh rate, and the rate slider moves are sent
 DEFAULT_SPEED = 128    # 0-255; the gripper's own default (255) is its fastest and hardest
 DEFAULT_FORCE = 128
 GSTA_ACTIVATED = 3     # gSTA once the activation routine has completed
-SERIAL_NUMBER_REGISTER = 510  # holding registers 510 to 513
 
 
 def _clamp_byte(value):
@@ -51,81 +51,40 @@ def _as_int(value):
     return int(value)
 
 
-def _answers_as_gripper(port, rq):
-    """True if a gripper replies on `port`: one read of its status register.
-
-    The same test pyrobotiqgripper's own auto-detection makes, without the
-    subprocess per port it wraps each one in, and with a short timeout and no
-    retries, so a port that is silent costs a fraction of a second.
-    """
-    from pymodbus.client import ModbusSerialClient
-    client = ModbusSerialClient(port=port, baudrate=rq.BAUDRATE, parity="N",
-                                stopbits=1, bytesize=8, timeout=0.3, retries=0)
-    try:
-        if not client.connect():
-            return False
-        reply = client.read_input_registers(address=2000, count=1, device_id=9)
-        return not reply.isError() and len(reply.registers) > 0
-    except Exception:
-        return False
-    finally:
-        client.close()
-
-
 def open_gripper(port=None, skip_ports=()):
-    """Connect a 2F gripper and return (gripper, port). Raises if there is none.
+    """Connect a 2F gripper and return (gripper, port, serial). Raises if there is none.
 
-    With no port given, every USB serial adapter not in skip_ports is tried.
-    The ports in skip_ports are left alone: on Windows an open port just
-    refuses, but on Linux and macOS a Modbus request would actually be written
-    into the tactile sensor's or the FT sensor's stream.
+    pyrobotiqgripper's find_gripper probes the port before it is opened: a
+    read of the firmware version, then of the serial number. With no port
+    given, every USB serial adapter not in skip_ports is probed. The ports in
+    skip_ports are left alone: on Windows an open port just refuses, but on
+    Linux and macOS a Modbus request would actually be written into the
+    tactile sensor's or the FT sensor's stream.
 
     An autodetected FT sensor is not in skip_ports: it is searched for after
     the gripper (see quick_connect.main), so its port is still free here and
-    gets the one status read every candidate gets. A read changes nothing on
-    the device.
+    gets the reads every candidate gets. A read changes nothing on the device.
     """
     import pyrobotiqgripper as rq
 
     if port:
-        gripper = rq.RobotiqGripper(com_port=port)
-        return gripper, gripper.com_port
-    candidates = usb_serial_ports(skip_ports)
-    for candidate in candidates:
-        if _answers_as_gripper(candidate, rq):
-            return rq.RobotiqGripper(com_port=candidate), candidate
-    raise rq.GripperConnectionError(
-        "no gripper answered on " + (", ".join(candidates) or "any free USB serial port"))
+        found = rq.find_gripper(candidate_ports=[port])
+    else:
+        found = rq.find_gripper(candidate_ports=usb_serial_ports(skip_ports), skip_ports=skip_ports)
+    gripper = rq.RobotiqGripper(com_port=found.port, device_id=found.device_id)
+    return gripper, found.port, label_serial(found.serial_number)
 
 
-def decode_serial_number(registers):
-    """The serial as on the label, e.g. C-12345. "" if the registers hold none.
+def label_serial(text):
+    """The serial as on the label, e.g. C-12345, or "" when `text` cannot be one.
 
-    Registers 510 and 511: up to 3 ASCII letters, high byte first (the low byte
-    of 511 is not used). 512 and 513: the number, low word first.
+    Up to 4 capital letters, then 5 to 8 digits. A gripper whose registers
+    510 to 513 hold other text decodes to lowercase letters or to a 9- or
+    10-digit number (any printable character in the high word is at least
+    0x20 * 65536), and is shown as not reported, so that a serial can be typed.
     """
-    if len(registers) != 4:
-        return ""
-    r0, r1, low, high = (int(r) for r in registers)
-    letters = bytes([r0 >> 8, r0 & 0xFF, r1 >> 8]).replace(b"\0", b"")
-    number = high * 65536 + low
-    if not letters.isalpha() or number in (0, 0xFFFFFFFF):
-        return ""
-    return f"{letters.decode('ascii')}-{number:05}"
-
-
-def read_serial_number(gripper):
-    """Serial number of a connected gripper, "" if it does not give one.
-
-    Only a read: the gripper does not move. pyrobotiqgripper 3.3.14 has no
-    method for it, so this goes through its Modbus client.
-    """
-    try:
-        reply = gripper._client.read_holding_registers(
-            address=SERIAL_NUMBER_REGISTER, count=4, device_id=gripper.device_id)
-        return "" if reply.isError() else decode_serial_number(reply.registers)
-    except Exception:  # the serial is only a label: never a reason to lose the gripper
-        return ""
+    text = str(text or "")
+    return text if re.fullmatch(r"[A-Z]{1,4}-[0-9]{5,8}", text) else ""
 
 
 def _ready(status):

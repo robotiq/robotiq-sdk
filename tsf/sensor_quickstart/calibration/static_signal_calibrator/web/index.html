@@ -50,12 +50,12 @@
       <h2>Test plan</h2>
       <div class="form">
         <label for="s-sensor">Sensor name</label><input id="s-sensor" placeholder="hub_finger0_finger1">
-        <span class="hint">Names the session folder and the calibration files. By default hub_finger0_finger1, from the serials below.</span>
+        <span class="hint">Names the session folder and the calibration files. By default hub_finger0_finger1, from the serials below, with "unknown" for a serial not known.</span>
         <label for="s-hser">Hub serial</label><input id="s-hser" placeholder="not reported (optional)">
         <label for="s-f0ser">Finger 0 serial</label><input id="s-f0ser" placeholder="not reported (optional)">
         <label for="s-f1ser">Finger 1 serial</label><input id="s-f1ser" placeholder="not reported (optional)">
         <label for="s-gser">Gripper serial</label><input id="s-gser" placeholder="not reported (optional)">
-        <span class="hint">Read from the devices. Type a serial only when its device does not report one.</span>
+        <span class="hint">Read from the devices. Type a serial when a device reports none or a wrong one; empty the field to go back to the device's.</span>
         <label for="s-socks">Indenter</label><select id="s-socks"><option value="line">Line indenter (7 lines)</option><option value="full">Full-pad socks (1 position)</option></select>
         <label>Lines</label><span class="val" id="s-lines">All 7 · L0–L6</span>
         <span class="hint">Set by the socks: every position they need is run.</span>
@@ -260,7 +260,7 @@
     </div>
     <div class="kpis" id="lvStats" style="margin:10px 0 0"></div>
     <p class="note">Raw: count above the baseline. Calibrated: standard count, 1200·K·c / (K·c + 6·(Cmax − c)) with the taxel's Cmax and K: with the gain method (K = 6 N), the gain 1200 / Cmax (calibration.md, section 2.12).</p>
-    <p class="note">Taxels, Count view: colour shows the count, on one scale per side, so the highest raw taxel and the highest calibrated taxel have the same colour. Balance view: count compared with the facing taxel of the other finger (+ reads more, − reads less; – when the pair is not loaded or one of the two reads zero). The pads face each other, so columns are mirrored: T0 faces T3. Point at a taxel to outline its facing one.</p>
+    <p class="note">Taxels, Count view: colour shows the count, on one scale per side, so the highest raw taxel and the highest calibrated taxel have the same colour. Balance view: count compared with the facing taxel of the other finger, larger / smaller − 1 as on the dials, + on the taxel that reads more and − on the one that reads less, so both taxels of a pair show the same number (– when the pair is not loaded or one of the two reads zero). The pads face each other, so columns are mirrored: T0 faces T3. Point at a taxel to outline its facing one.</p>
   </div>
 
   <div class="panel">
@@ -327,6 +327,7 @@
   </div>
 </section>
 </main>
+<script src="match.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
