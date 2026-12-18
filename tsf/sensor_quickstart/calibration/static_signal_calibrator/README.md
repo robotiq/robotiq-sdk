@@ -165,7 +165,8 @@ A stopped session names its calibration files `…_partial_gain.csv`,
 parameters, so they are not a full calibration.
 
 Left out of the fit: grips without contact, grips that started while the
-previous grip's counts were not back (after a time out), and, per taxel,
+previous grip's counts were not back and still falling (after a time out),
+and, per taxel,
 points further than 4 robust standard deviations from a first free fit
 ($C_{max}$ and $K$), whatever the fit method
 ([calibration.md](../calibration.md), section 2.8).

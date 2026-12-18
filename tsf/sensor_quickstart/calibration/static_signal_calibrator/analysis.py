@@ -92,6 +92,10 @@ OUTLIER_SIGMAS = 4.0          # robust standard deviations from the first fit
 OUTLIER_FLOOR = 5.0           # counts: smallest robust sigma, so a near-perfect fit drops nothing
 FLAG_NOT_BACK = "baseline not back"
 FLAG_EARLY = "started before the baseline settled"
+# with FLAG_NOT_BACK: at the time out the counts were still falling, so the next
+# baseline is taken on a fading tail. Without it they had stopped at an offset:
+# the next grip's own baseline holds that offset, and the grip reads right.
+FLAG_FALLING = "still falling at the time out"
 HYS_DT = 0.04                 # s, resampling step of the load/unload curves
 HYS_BEFORE = 0.5              # s of curve kept before contact
 
@@ -478,6 +482,8 @@ def extract(rec: GripRecord, timing: dict, force_of) -> GripResult:
     # both); sessions without its result fall back on the end level
     if (not rec.settled) if rec.settled is not None else drift > BACK_THRESHOLD:
         flags.append(FLAG_NOT_BACK)
+        if still_falling(t, c, idx, rec.t_end):
+            flags.append(FLAG_FALLING)
 
     def level_at(dt):
         w = _window(t, c, rec.t_open + dt - 0.05, rec.t_open + dt + 0.05)
@@ -517,23 +523,41 @@ def settled(t, c, baseline, taxels, now):
     `baseline` None only the rate is checked (after placing the socks, there is
     no baseline yet).
     """
-    t = np.asarray(t, dtype=float)
-    if len(t) == 0 or t[-1] < now - 0.2:
+    levels = _late_levels(t, c, taxels, now)
+    if levels is None:
         return False                                  # no recent data: not known to be back
-    c = np.asarray(c, dtype=float)
-    late, early = c[t >= now - 0.25], c[(t >= now - 1.0) & (t < now - 0.75)]
-    if len(late) == 0 or len(early) == 0:
-        return False
-    lv, ev = late.mean(axis=0)[taxels], early.mean(axis=0)[taxels]
+    lv, ev = levels
     if np.any((ev - lv) / 0.75 > SETTLE_RATE):
         return False
     return baseline is None or bool(np.all(lv - np.asarray(baseline)[taxels] <= BACK_THRESHOLD))
 
 
+def still_falling(t, c, taxels, now):
+    """True when a taxel in `taxels` falls faster than SETTLE_RATE at `now`, the
+    rate of settled(). Without the frames to tell, True: a tail is assumed."""
+    levels = _late_levels(t, c, taxels, now)
+    return levels is None or bool(np.any((levels[1] - levels[0]) / 0.75 > SETTLE_RATE))
+
+
+def _late_levels(t, c, taxels, now):
+    """(level of the last 0.25 s, level 1.0 to 0.75 s ago) of `taxels`, or None
+    without recent frames."""
+    t = np.asarray(t, dtype=float)
+    if len(t) == 0 or t[-1] < now - 0.2:
+        return None
+    c = np.asarray(c, dtype=float)
+    late, early = c[t >= now - 0.25], c[(t >= now - 1.0) & (t < now - 0.75)]
+    if len(late) == 0 or len(early) == 0:
+        return None
+    return late.mean(axis=0)[taxels], early.mean(axis=0)[taxels]
+
+
 def mark_early_starts(records: List[GripRecord], results: Dict[int, GripResult]) -> List[int]:
     """Flag the grips that started while the previous grip's counts were not
-    back (calibration.md 2.4): their baseline holds a fading tail, so they
-    read low and are left out of the fit. Returns the indices newly flagged.
+    back and still falling (calibration.md 2.4): their baseline holds a fading
+    tail, so they read low and are left out of the fit. Counts that stopped at
+    an offset are not a reason: the next baseline holds the offset, and on the
+    hardware those grips read like the others. Returns the indices newly flagged.
 
     The previous grip is the one recorded just before on the same sock
     position, redone or not: what counts is what the sensor went through.
@@ -544,7 +568,7 @@ def mark_early_starts(records: List[GripRecord], results: Dict[int, GripResult])
         prev = by_index.get(rec.index - 1)
         res, pres = results.get(rec.index), results.get(rec.index - 1)
         if (res is None or pres is None or prev is None or prev.position != rec.position
-                or FLAG_NOT_BACK not in pres.flags or FLAG_EARLY in res.flags):
+                or FLAG_FALLING not in pres.flags or FLAG_EARLY in res.flags):
             continue
         res.flags.append(FLAG_EARLY)
         res.points = []

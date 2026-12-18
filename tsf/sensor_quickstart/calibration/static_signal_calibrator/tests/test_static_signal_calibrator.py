@@ -175,8 +175,9 @@ def test_force_curve_follows_the_sensor_shape():
     assert an.standard_count(-5, fits[0][5]) == 0 and an.standard_count(1e6, fits[0][5]) == an.STD_CMAX
 
 
-def _synthetic_grip(position=2, speed=125, level=800.0):
-    """A grip at 60 Hz: baseline 1000, rise at contact, decay after open."""
+def _synthetic_grip(position=2, speed=125, level=800.0, after_open=None):
+    """A grip at 60 Hz: baseline 1000, rise at contact, decay after open.
+    after_open(dt): the level above the baseline dt s after the open instead."""
     rec = an.GripRecord(index=0, position=position, rep=0, speed=speed)
     rec.t_start, rec.t_close, rec.t_contact, rec.t_open, rec.t_end = 0.0, 0.55, 1.5, 3.5, 8.5
     loaded = set(an.loaded_taxels(position))
@@ -186,7 +187,7 @@ def _synthetic_grip(position=2, speed=125, level=800.0):
         if rec.t_contact <= t < rec.t_open:
             lv = level * (1 - math.exp(-(t - rec.t_contact) / .09))
         elif t >= rec.t_open:
-            lv = level * math.exp(-(t - rec.t_open) / .5)
+            lv = after_open(t - rec.t_open) if after_open else level * math.exp(-(t - rec.t_open) / .5)
         rec.tsf_t.append(t)
         rec.tsf_c.append([1000 + (lv if (i % 28) in loaded else 0) for i in range(56)])
         rec.grip.append((t, 200 if t >= rec.t_contact else 3, 2 if rec.t_contact <= t < rec.t_open else 3, 0))
@@ -257,9 +258,29 @@ def _result(index, flags, points=True):
                          residual={}, after_02={}, after_1={}, back30={}, hys={})
 
 
+def test_extract_tells_a_fading_tail_from_an_offset():
+    # the wait timed out on both; only the tail still falls at the end
+    tail = _synthetic_grip(after_open=lambda dt: 800 * math.exp(-dt / 2.0))
+    offset = _synthetic_grip(after_open=lambda dt: 50 + 750 * math.exp(-dt / .3))
+    for rec in (tail, offset):
+        rec.settled = False
+    r_tail, r_offset = (an.extract(r, an.DEFAULT_TIMING, FORCE) for r in (tail, offset))
+    assert r_tail.flags == [an.FLAG_NOT_BACK, an.FLAG_FALLING]
+    assert r_offset.flags == [an.FLAG_NOT_BACK]
+    assert r_tail.ok and r_offset.ok                    # their own baseline was fine
+
+
+def test_grip_after_an_offset_is_kept():
+    # the counts stopped above the baseline: the next grip's baseline holds the offset
+    recs = [an.GripRecord(index=i, position=0, rep=0, speed=125) for i in range(2)]
+    results = {0: _result(0, [an.FLAG_NOT_BACK]), 1: _result(1, [])}
+    assert an.mark_early_starts(recs, results) == []
+    assert results[1].ok and results[1].points
+
+
 def test_grip_after_a_time_out_is_left_out():
     recs = [an.GripRecord(index=i, position=0, rep=0, speed=125) for i in range(3)]
-    results = {0: _result(0, [an.FLAG_NOT_BACK]), 1: _result(1, []), 2: _result(2, [])}
+    results = {0: _result(0, [an.FLAG_NOT_BACK, an.FLAG_FALLING]), 1: _result(1, []), 2: _result(2, [])}
     assert an.mark_early_starts(recs, results) == [1]
     assert results[0].ok                               # its own baseline was fine
     assert not results[1].ok and results[1].points == []
@@ -415,7 +436,8 @@ def test_slow_taxel_times_out_and_the_next_grip_is_left_out(tmp_path):
     assert not_back == [i for i, g in enumerate(grips) if g["settled"] == "0"]
     early = [i for i, g in enumerate(grips) if an.FLAG_EARLY in g["flags"]]
     assert not_back and early
-    assert all(i - 1 in not_back for i in early)        # each early grip follows a time out
+    # each early grip follows a time out with the counts still falling
+    assert all(i - 1 in not_back and an.FLAG_FALLING in grips[i - 1]["flags"] for i in early)
     used = {int(r["grip"]) for r in csv.DictReader(open(runner.out_dir / "points.csv"))}
     assert not used & set(early)                         # left out of the fit
     assert runner.files["summary"]["early"] == len(early)

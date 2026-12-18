@@ -231,7 +231,7 @@ function header() {
   if (few.length) msgs.push(`No fit for pad/taxel ${few.join(", ")}: too few points. The calibration file gives them the median parameters of their pad.`);
   for (const [k, why] of Object.entries(rej)) msgs.push(`Fit of pad/taxel ${esc(k)} not used (${esc(why)}): outside the expected range. The calibration file gives it the median parameters of its pad.`);
   if (D.grips.not_back) msgs.push(`${D.grips.not_back} grip(s) whose counts were not back within 30 counts of the baseline before the time out (kept: their own baseline was taken before them).`);
-  if (D.grips.early) msgs.push(`${D.grips.early} grip(s) left out of the fit: they started while the previous grip's counts were not back, so they read low.`);
+  if (D.grips.early) msgs.push(`${D.grips.early} grip(s) left out of the fit: they started while the previous grip's counts were not back and still falling, so they read low. Counts stopped at an offset leave the next grip in: its own baseline holds the offset.`);
   if (D.grips.outliers) msgs.push(`${D.grips.outliers} point(s) left out of the fit as outliers (hollow red rings on the taxel charts).`);
   if (ses.outcome === "stopped") msgs.push("The collection was stopped before the end of the plan.");
   if (ses.outcome === "error") msgs.push("The collection ended on an error before the end of the plan.");
@@ -242,7 +242,7 @@ function header() {
     <li>${D.fit_method === "free" ? "Fit by least squares on every point of the taxel, Cmax ≥ 0, 0.01 ≤ K ≤ 10 000 N." : `Gain method: fit by least squares with K fixed at the standard ${D.std ? D.std.K : 6} N, Cmax only: the standard count is then one gain per taxel, ${D.std ? D.std.Cmax : 1200} / Cmax, which keeps the share of a taxel that a contact covers (calibration.md 2.11).`} Same values as the calibration .csv and .inc files.</li>
     <li>Free-fit K: K of the same points fitted with Cmax and K both free, for information. ${D.k_check ? esc(D.k_check.text) : ""} Forces are read with the force curve of the calibration file, which follows the sensor's own shape.</li>
     <li>After opening, each grip waits at least ${tm.wait_min_s ?? 2} s, then until every loaded taxel is back within 30 counts of its baseline and falling less than 15 counts/s, at most ${tm.wait_max_s ?? 5} s.</li>
-    <li>Left out of the fit: grips without contact, and grips that started while the previous grip's counts were not back. Then, per taxel, points further than 4 robust standard deviations from a first free fit (Cmax and K); the taxel is fitted again without them. All are listed in <code>grips.csv</code> and <code>points.csv</code>.</li>
+    <li>Left out of the fit: grips without contact, and grips that started while the previous grip's counts were not back and still falling. Then, per taxel, points further than 4 robust standard deviations from a first free fit (Cmax and K); the taxel is fitted again without them. All are listed in <code>grips.csv</code> and <code>points.csv</code>.</li>
     <li>Rebuild this report from the raw files with <code>static_signal_calibrator.py --rebuild &lt;folder&gt;</code>.</li>`;
 }
 
