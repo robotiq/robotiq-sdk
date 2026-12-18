@@ -41,7 +41,7 @@ class WriteFailingSerial : public fake::GripperSerial
 public:
    using fake::GripperSerial::GripperSerial;
 
-   void write(const std::vector<uint8_t>& data) override;
+   void writeFrom(const uint8_t* data, size_t size) override;
 
    std::atomic<bool> failing{false};
 };

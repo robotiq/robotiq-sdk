@@ -55,5 +55,19 @@ target_include_directories(grippers_tests PRIVATE
 )
 gtest_discover_tests(grippers_tests)
 
+# Its own executable: it replaces the global operator new, to count the
+# allocations of an exchange.
+add_executable(grippers_allocation_tests
+  test_exchange_allocations.cpp
+  test_utils.hpp
+)
+target_link_libraries(grippers_allocation_tests PRIVATE
+  grippers_sdk
+  grippers_warnings
+  GTest::gtest_main
+)
+target_include_directories(grippers_allocation_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+gtest_discover_tests(grippers_allocation_tests)
+
 # Not a gtest: it asserts a linking property of the object-library form.
 add_subdirectory(grippers_objects)

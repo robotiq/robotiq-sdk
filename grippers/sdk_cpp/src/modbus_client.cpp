@@ -10,7 +10,6 @@
 #include <exception>
 #include <string>
 #include <utility>
-#include <vector>
 
 #include <Robotiq/gripper/modbus_client.hpp>
 
@@ -56,20 +55,9 @@ int32_t readSerial(uint8_t* buf, uint16_t count, int32_t byteTimeoutMs, void* ar
    auto* context = static_cast<CallbackContext*>(arg);
    try
    {
-      const auto timeout = std::chrono::milliseconds(byteTimeoutMs);
-      const std::vector<uint8_t> data = context->serial->read(count, timeout);
-      // The Serial contract is "up to count bytes", but this buffer belongs
-      // to nanomodbus and the caller may supply their own Serial: take only
-      // what was asked for, and say so rather than truncating silently.
-      const auto received = std::min<std::size_t>(data.size(), count);
-      if(received != data.size())
-      {
-         context->logger->log(Logger::Level::Error,
-                              "serial read returned " + std::to_string(data.size()) + " bytes for a request of "
-                                 + std::to_string(count) + "; ignoring the excess");
-      }
-      std::copy_n(data.begin(), received, buf);
-      return static_cast<int32_t>(received); // short read = nanomodbus timeout
+      // Straight into nanomodbus's own buffer: a short read is its timeout.
+      const size_t received = context->serial->readInto(buf, count, std::chrono::milliseconds(byteTimeoutMs));
+      return static_cast<int32_t>(std::min<size_t>(received, count));
    }
    catch(const std::exception& e)
    {
@@ -88,7 +76,7 @@ int32_t writeSerial(const uint8_t* buf, uint16_t count, int32_t /*byteTimeoutMs*
    auto* context = static_cast<CallbackContext*>(arg);
    try
    {
-      context->serial->write(std::vector<uint8_t>(buf, buf + count));
+      context->serial->writeFrom(buf, count);
       return count;
    }
    catch(const std::exception& e)
@@ -104,11 +92,12 @@ int32_t writeSerial(const uint8_t* buf, uint16_t count, int32_t /*byteTimeoutMs*
 }
 
 // Turn a non-NONE nanomodbus error into a DriverException.
-void check(nmbs_error err, const std::string& context)
+// \p context is a literal: nothing is built on the path that does not throw.
+void check(nmbs_error err, const char* context)
 {
    if(err != NMBS_ERROR_NONE)
    {
-      throw DriverException(context + " failed: " + nmbs_strerror(err));
+      throw DriverException(std::string(context) + " failed: " + nmbs_strerror(err));
    }
 }
 

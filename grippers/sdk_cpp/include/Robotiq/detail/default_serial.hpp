@@ -46,8 +46,8 @@ public:
    [[nodiscard]] bool isOpen() const override;
    void close() override;
 
-   [[nodiscard]] std::vector<uint8_t> read(size_t size, std::chrono::milliseconds timeout) override;
-   void write(const std::vector<uint8_t>& data) override;
+   [[nodiscard]] size_t readInto(uint8_t* buffer, size_t size, std::chrono::milliseconds timeout) override;
+   void writeFrom(const uint8_t* data, size_t size) override;
 
    [[nodiscard]] std::chrono::milliseconds getTimeout() const override;
 

@@ -24,6 +24,10 @@ To work on every C++ SDK at once, open [dev/CMakeLists.txt](dev/CMakeLists.txt) 
 
 The C++ SDKs share one floor: CMake 3.16 and a C++17 compiler, which on Linux means GCC 9 or Clang 9 or newer; Apple Clang on macOS; MSVC 2017 (Visual Studio 2017) or newer on Windows.
 
+## Realtime paths
+
+Communication with a device is a realtime path: an exchange loop, the reception of a stream. Nothing on such a path allocates memory: no `new`, no container or `std::string` built or grown, no `std::function` built, no exception thrown in normal operation. Memory is reserved at start-up or given by the caller, so an interface used on such a path takes the caller's buffer instead of returning or taking a container.
+
 ## Versioning
 
 The whole repository shares one version, kept in the [VERSION](VERSION) file. Every SDK's CMake project reads it, and each release tags the repository as `vX.Y.Z`. The first robotiq-sdk release is 3.0.0, above every earlier tag of the TSF-85 and grippers repositories.

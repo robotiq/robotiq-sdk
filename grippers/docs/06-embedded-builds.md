@@ -63,7 +63,7 @@ condition variable is usually a semaphore or event flags — nothing about
 Two integration mistakes are worth knowing about up front, both
 because they *don't* fail loudly — they just hang:
 
-- **Your `Serial::read()` must yield the CPU while it waits for
+- **Your `Serial::readInto()` must yield the CPU while it waits for
   bytes.** Feed it from a UART interrupt or DMA completion signalled
   through an RTOS semaphore/event. A busy-wait read (e.g. a polled
   `HAL_UART_Receive`) runs at the exchange thread's priority and
@@ -89,6 +89,13 @@ is the smallest complete example of wiring this together: it builds a
 `ThreadXPlatform`, a stub `Serial`, constructs a real `Gripper` on top
 of them, and calls `activate()` — a good starting skeleton to copy from.
 
+The exchange loop is a realtime path, and nothing on it allocates
+memory: the SDK's own exchange allocates nothing (a test counts it), and
+your transport has to keep it that way. `Serial::readInto()` and
+`Serial::writeFrom()` work in the caller's buffer for that reason, and
+they run several times per exchange — no `std::vector`, `std::string` or
+`new` in them. Reserve what the transport needs when it is constructed.
+
 ### 2. No RTOS at all: skip `Gripper`, drive `GripperModbusClient` yourself
 
 If your firmware is a bare superloop (one `while(true)` that services
@@ -103,7 +110,7 @@ next transaction happens — you call `exchange()` once per iteration,
 in place of `Gripper`'s background thread doing it on a timer.
 
 This is the simpler path when it fits: no RTOS to port to, no mutex, no
-"is my `Serial::read` yielding correctly" to get right. The tradeoff is
+"is my `Serial::readInto` yielding correctly" to get right. The tradeoff is
 that it's a lower-level API — no `getCommand()`/`getStatus()` snapshot
 to read from another task, because there's only ever one task. Read the
 class's warning first: outside a superloop it is the exception, not an

@@ -50,14 +50,14 @@ class ReplyDroppingSerial : public fake::GripperSerial
 public:
    using fake::GripperSerial::GripperSerial;
 
-   std::vector<uint8_t> read(size_t size, std::chrono::milliseconds timeout) override
+   size_t readInto(uint8_t* buffer, size_t size, std::chrono::milliseconds timeout) override
    {
       if(dropReplies.load())
       {
          _gripperServer.discardPendingReply();
          throw SerialIOException("injected reply loss");
       }
-      return GripperSerial::read(size, timeout);
+      return GripperSerial::readInto(buffer, size, timeout);
    }
 
    std::atomic<bool> dropReplies{false};
