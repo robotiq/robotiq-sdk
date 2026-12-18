@@ -107,27 +107,27 @@ public:
    [[nodiscard]] bool isOpen() const override { return _open; }
    void close() override { _open = false; }
 
-   [[nodiscard]] std::vector<uint8_t> read(size_t size, std::chrono::milliseconds timeout) override
+   [[nodiscard]] size_t readInto(uint8_t* buffer, size_t size, std::chrono::milliseconds timeout) override
    {
       _readTimeouts.push_back(timeout);
       if(timeout.count() == 0)
       {
-         return {}; // a drain sees no stale bytes; preloaded data is the future response
+         return 0; // a drain sees no stale bytes; preloaded data is the future response
       }
       const auto count = std::min(size, _toRead.size());
-      std::vector<uint8_t> data(_toRead.begin(), _toRead.begin() + static_cast<long>(count));
+      std::copy_n(_toRead.begin(), count, buffer);
       _toRead.erase(_toRead.begin(), _toRead.begin() + static_cast<long>(count));
-      return data;
+      return count;
    }
 
-   void write(const std::vector<uint8_t>& data) override { _written.insert(_written.end(), data.begin(), data.end()); }
+   void writeFrom(const uint8_t* data, size_t size) override { _written.insert(_written.end(), data, data + size); }
 
    [[nodiscard]] std::chrono::milliseconds getTimeout() const override { return std::chrono::milliseconds{100}; }
 
    void preloadRead(const std::vector<uint8_t>& data) { _toRead.insert(_toRead.end(), data.begin(), data.end()); }
    [[nodiscard]] const std::vector<uint8_t>& written() const { return _written; }
 
-   // The timeout handed to each read(), in call order.
+   // The timeout handed to each readInto(), in call order.
    [[nodiscard]] const std::vector<std::chrono::milliseconds>& readTimeouts() const { return _readTimeouts; }
 
 private:
@@ -148,12 +148,12 @@ public:
    [[nodiscard]] bool isOpen() const override { return _open; }
    void close() override { _open = false; }
 
-   [[nodiscard]] std::vector<uint8_t> read(size_t, std::chrono::milliseconds) override
+   [[nodiscard]] size_t readInto(uint8_t*, size_t, std::chrono::milliseconds) override
    {
       throw SerialIOException(std::string(kFailure));
    }
 
-   void write(const std::vector<uint8_t>&) override { throw SerialIOException(std::string(kFailure)); }
+   void writeFrom(const uint8_t*, size_t) override { throw SerialIOException(std::string(kFailure)); }
 
    [[nodiscard]] std::chrono::milliseconds getTimeout() const override { return std::chrono::milliseconds{100}; }
 

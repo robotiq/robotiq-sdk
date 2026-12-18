@@ -48,7 +48,9 @@ Thread::join
 Serial::open
 Serial::close
 Serial::read
+Serial::readInto
 Serial::write
+Serial::writeFrom
 Serial::isOpen
 Serial::getTimeout
 

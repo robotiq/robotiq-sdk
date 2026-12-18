@@ -4,6 +4,8 @@
 
 #include "fake/gripper_serial.hpp"
 
+#include <algorithm>
+
 #include "fake/gripper_server.hpp"
 
 namespace Robotiq::fake {
@@ -28,18 +30,20 @@ void GripperSerial::close()
    _open = false;
 }
 
-std::vector<uint8_t> GripperSerial::read(size_t size, std::chrono::milliseconds timeout)
+size_t GripperSerial::readInto(uint8_t* buffer, size_t size, std::chrono::milliseconds timeout)
 {
    if(timeout.count() == 0)
    {
-      return {}; // drains see no stale bytes; replies only exist after a request
+      return 0; // drains see no stale bytes; replies only exist after a request
    }
-   return _gripperServer.drain(size);
+   const std::vector<uint8_t> reply = _gripperServer.drain(size);
+   std::copy(reply.begin(), reply.end(), buffer);
+   return reply.size();
 }
 
-void GripperSerial::write(const std::vector<uint8_t>& data)
+void GripperSerial::writeFrom(const uint8_t* data, size_t size)
 {
-   _gripperServer.deliver(data);
+   _gripperServer.deliver(std::vector<uint8_t>(data, data + size));
 }
 
 std::chrono::milliseconds GripperSerial::getTimeout() const

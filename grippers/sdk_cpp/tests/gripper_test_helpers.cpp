@@ -27,13 +27,13 @@ Gripper makeGripper(InstrumentedFakeGripperServer& fakeServer,
                   std::make_shared<NullLogger>());
 }
 
-void WriteFailingSerial::write(const std::vector<uint8_t>& data)
+void WriteFailingSerial::writeFrom(const uint8_t* data, size_t size)
 {
    if(failing.load())
    {
       throw SerialIOException("injected wire failure");
    }
-   GripperSerial::write(data);
+   GripperSerial::writeFrom(data, size);
 }
 
 std::unique_ptr<Gripper> makeStalledGripper(InstrumentedFakeGripperServer& fakeServer)

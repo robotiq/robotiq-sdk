@@ -70,7 +70,7 @@ public:
 //! sleepFor()); makeMutex(), makeConditionVariable() and spawn() are called
 //! during gripper construction only.
 //!
-//! RTOS-specific integration caveats (a yielding Serial::read, the
+//! RTOS-specific integration caveats (a yielding Serial::readInto, the
 //! backing of steady_clock, task priorities) are documented in the
 //! reference port, ports/threadx/threadx_platform.hpp — read them before
 //! implementing this interface for an RTOS.

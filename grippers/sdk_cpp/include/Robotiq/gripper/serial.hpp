@@ -6,6 +6,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -23,7 +24,7 @@ namespace Robotiq {
 //! SerialConfig — so a connection cannot be silently reconfigured while
 //! open.
 //!
-//! \warning On an RTOS, read() MUST yield the CPU while awaiting bytes
+//! \warning On an RTOS, readInto() MUST yield the CPU while awaiting bytes
 //! (e.g. interrupt/DMA completion signalled through a semaphore): it
 //! runs on the exchange thread, and a busy-wait there starves
 //! lower-priority tasks — see the caveats in
@@ -46,20 +47,43 @@ public:
    //! Close the link. Safe to call when already closed.
    virtual void close() = 0;
 
-   //! \brief Read up to \p size bytes from the serial port.
+   //! \brief Read up to \p size bytes from the serial port into the
+   //!        caller's buffer.
+   //!
+   //! The exchange loop reads through this member, several times per
+   //! exchange: an implementation must not allocate here.
+   //! \param buffer Where the bytes go; at least \p size bytes long.
    //! \param size Maximum number of bytes to read.
    //! \param timeout How long to wait for bytes to arrive. A zero timeout
    //!        returns only what is instantly available (used to drain
    //!        stale bytes before a request).
+   //! \return The number of bytes received — possibly fewer than \p size,
+   //!         or zero when nothing arrived in time.
+   //! \throw SerialIOException on wire-level failure.
+   [[nodiscard]] virtual size_t readInto(uint8_t* buffer, size_t size, std::chrono::milliseconds timeout) = 0;
+
+   //! \brief Write \p size bytes to the serial port from the caller's
+   //!        buffer.
+   //!
+   //! The exchange loop writes through this member, once per exchange: an
+   //! implementation must not allocate here.
+   //! \throw SerialIOException on timeout or wire-level failure.
+   virtual void writeFrom(const uint8_t* data, size_t size) = 0;
+
+   //! \brief Read up to \p size bytes into a new vector: readInto() for a
+   //!        caller outside the exchange loop, at the cost of an allocation.
+   //!
+   //! Not virtual: the driver never calls it, so an implementation that
+   //! still overrides it must fail to compile rather than be ignored.
    //! \return The bytes received — possibly fewer than \p size, or empty
    //!         when nothing arrived in time.
    //! \throw SerialIOException on wire-level failure.
-   [[nodiscard]] virtual std::vector<uint8_t> read(size_t size, std::chrono::milliseconds timeout) = 0;
+   [[nodiscard]] std::vector<uint8_t> read(size_t size, std::chrono::milliseconds timeout);
 
-   //! \brief Write a sequence of bytes to the serial port.
-   //! \param data The bytes to write.
+   //! \brief Write a vector of bytes: writeFrom() for a caller that holds
+   //!        one. Not virtual, as read().
    //! \throw SerialIOException on timeout or wire-level failure.
-   virtual void write(const std::vector<uint8_t>& data) = 0;
+   void write(const std::vector<uint8_t>& data);
 
    //! \return The per-transaction read/write timeout of this connection.
    [[nodiscard]] virtual std::chrono::milliseconds getTimeout() const = 0;

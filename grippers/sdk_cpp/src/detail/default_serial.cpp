@@ -115,29 +115,27 @@ void DefaultSerial::close()
    _port.reset();
 }
 
-std::vector<uint8_t> DefaultSerial::read(size_t size, std::chrono::milliseconds timeout)
+size_t DefaultSerial::readInto(uint8_t* buffer, size_t size, std::chrono::milliseconds timeout)
 {
    if(_port == nullptr)
    {
       throw SerialIOException("read called on closed port");
    }
 
-   std::vector<uint8_t> data(size);
-   data.resize(translateErrors([&] { return _port->read(data.data(), size, timeout); }));
-   return data;
+   return translateErrors([&] { return _port->read(buffer, size, timeout); });
 }
 
-void DefaultSerial::write(const std::vector<uint8_t>& data)
+void DefaultSerial::writeFrom(const uint8_t* data, size_t size)
 {
    if(_port == nullptr)
    {
       throw SerialIOException("write called on closed port");
    }
 
-   const size_t written = translateErrors([&] { return _port->write(data.data(), data.size(), _config.timeout); });
-   if(written < data.size())
+   const size_t written = translateErrors([&] { return _port->write(data, size, _config.timeout); });
+   if(written < size)
    {
-      throw SerialIOException("write timeout: wrote " + std::to_string(written) + " of " + std::to_string(data.size())
+      throw SerialIOException("write timeout: wrote " + std::to_string(written) + " of " + std::to_string(size)
                               + " bytes");
    }
    if(!translateErrors([&] { return _port->drain(_config.timeout); }))

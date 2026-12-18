@@ -15,7 +15,7 @@
 //!
 //! Integration caveats (each cost real debugging time during STM32N6
 //! bring-up, and both present as an unexplained hang rather than an error):
-//!  - The injected Serial::read MUST yield the CPU while awaiting bytes —
+//!  - The injected Serial::readInto MUST yield the CPU while awaiting bytes —
 //!    e.g. interrupt/DMA completion signalled through a ThreadX semaphore. A
 //!    busy-wait read (such as a polled HAL_UART_Receive) runs at the exchange
 //!    task's priority and will STARVE lower-priority tasks — including the

@@ -20,7 +20,7 @@
 
 namespace {
 //! The integrator's transport. A real port drives a UART here — interrupt or
-//! DMA, signalled through an RTOS semaphore so read() yields (see the port's
+//! DMA, signalled through an RTOS semaphore so readInto() yields (see the port's
 //! integration caveats). Empty bodies are enough to link.
 class StubSerial : public Robotiq::Serial
 {
@@ -29,8 +29,8 @@ public:
    [[nodiscard]] bool isOpen() const override { return true; }
    void close() override {}
 
-   [[nodiscard]] std::vector<uint8_t> read(size_t, std::chrono::milliseconds) override { return {}; }
-   void write(const std::vector<uint8_t>&) override {}
+   [[nodiscard]] size_t readInto(uint8_t*, size_t, std::chrono::milliseconds) override { return 0; }
+   void writeFrom(const uint8_t*, size_t) override {}
 
    [[nodiscard]] std::chrono::milliseconds getTimeout() const override { return std::chrono::milliseconds{100}; }
 };

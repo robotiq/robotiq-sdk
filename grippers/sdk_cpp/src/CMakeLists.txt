@@ -12,6 +12,7 @@ target_sources(grippers_objects PRIVATE
   units.cpp
   detail/range.hpp
   modbus_client.cpp
+  serial.cpp
   wait.cpp
 )
 
