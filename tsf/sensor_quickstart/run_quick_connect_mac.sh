@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+TITLE="Tactile Sensor Quick Connection"
+for arg in "$@"; do
+    if [ "$arg" = "--no-tsf" ]; then TITLE="Robotiq Gripper Viewer"; fi
+done
 echo "=========================================="
-echo "Tactile Sensor Quick Connection (macOS)"
+echo "$TITLE (macOS)"
 echo "=========================================="
 echo ""
 
@@ -212,15 +216,26 @@ echo ""
 # skipped: it would find nothing and stop on an interactive "continue anyway?".
 # Scanned out of all the arguments so --sim works wherever it sits on the line.
 SIM=0
+# --no-tsf drives the gripper alone, so there is no sensor to look for.
+NO_TSF=0
+# --web: with no sensor the viewer can still run with the gripper alone, so
+# only warn here; quick_connect.py reports the missing sensor in full.
+WEB=0
 for arg in "$@"; do
     if [ "$arg" = "--sim" ]; then SIM=1; fi
+    if [ "$arg" = "--no-tsf" ]; then NO_TSF=1; fi
+    if [ "$arg" = "--web" ]; then WEB=1; fi
 done
 
 if [ "$SIM" = "1" ]; then
     echo "Simulation mode: skipping device detection."
+elif [ "$NO_TSF" = "1" ]; then
+    echo "Gripper only: skipping the tactile sensor detection."
 else
 devices="$(find_sensor_devices_mac || true)"
-if [ -z "$devices" ]; then
+if [ -z "$devices" ] && [ "$WEB" = "1" ]; then
+    echo -e "${YELLOW}Warning: no tactile sensor detected. Make sure it is plugged in.${NC}"
+elif [ -z "$devices" ]; then
     echo -e "${YELLOW}No Robotiq sensor detected on USB.${NC}"
     echo ""
     echo "Troubleshooting:"
@@ -241,11 +256,11 @@ else
         echo "  - $dev ($desc)"
     done
 fi
-fi  # end of device detection, skipped under --sim
+fi  # end of device detection, skipped under --sim and --no-tsf
 
 echo ""
 echo "=========================================="
-echo "Starting Sensor"
+echo "Starting"
 echo "=========================================="
 echo ""
 echo "Using Python from: $(command -v python3)"
@@ -257,7 +272,7 @@ python3 quick_connect.py "$@"
 
 echo ""
 echo "=========================================="
-echo "Sensor stopped."
+echo "Stopped."
 echo "=========================================="
 if [ -n "${VIRTUAL_ENV:-}" ]; then
     echo "Deactivating virtual environment..."

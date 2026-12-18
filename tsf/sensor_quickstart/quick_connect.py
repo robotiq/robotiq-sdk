@@ -945,9 +945,10 @@ def connect_ft_sensor(args, skip_ports=()):
 def connect_gripper(args, skip_ports=()):
     """Connect the gripper for the viewer's controls, or return None.
 
-    Like the FT sensor, it is extra: without a gripper the viewer still shows
-    the pads, just without the position/speed/force sliders. With no
-    --gripper-port, open_gripper() asks each free USB serial adapter for the
+    Like the FT sensor, it is extra when there is a tactile sensor: without a
+    gripper the viewer still shows the pads, just without the
+    position/speed/force sliders. run_gripper_only() cannot do without it, and
+    treats None as an error. With no --gripper-port, open_gripper() asks each free USB serial adapter for the
     gripper's status (see gripper_control.py).
     """
     if args.no_gripper:
@@ -971,6 +972,69 @@ def connect_gripper(args, skip_ports=()):
     return GripperController(gripper, device)
 
 
+def print_available_ports():
+    print("\nAvailable ports:")
+    for p in serial.tools.list_ports.comports():
+        vid = f"{p.vid:04X}" if p.vid is not None else "----"
+        pid = f"{p.pid:04X}" if p.pid is not None else "----"
+        print(f"  {p.device}: {p.description} (VID:PID={vid}:{pid})")
+
+
+def print_sensor_not_found():
+    print("\nError: Tactile sensor not found!")
+    print("\nTroubleshooting:")
+    print("1. Check that the sensor is plugged in")
+    print("2. On Linux, check udev rules are installed")
+    print("3. On Windows, ensure USB drivers are installed")
+    print_available_ports()
+
+
+def run_gripper_only(args, tactile_missing=False):
+    """The web viewer for the gripper alone, no tactile sensor.
+
+    For trying the gripper out: the 3D view follows its opening, and the
+    position, speed and force sliders drive it. Unlike the full viewer, here
+    the gripper is the whole point, so not finding one is an error.
+
+    Either asked for with --no-tsf, or what --web falls back to when it finds
+    no tactile sensor (tactile_missing): main() has then printed the sensor's
+    troubleshooting, and the page says the sensor is missing too, since the
+    browser opens over the terminal.
+    """
+    from web_viewer import run_web_viewer
+
+    if tactile_missing:
+        print("\nContinuing with the gripper only. "
+              "Use run_gripper_viewer (--no-tsf) if you have no tactile sensor.\n")
+    else:
+        print("Gripper only: not looking for the tactile sensor\n")
+    if args.sim and not args.gripper_port:
+        from tools.simulate_sensor import simulated_gripper
+        print("Simulation: simulated gripper, no hardware\n")
+        run_web_viewer(None, port=args.port, gripper=simulated_gripper())
+        return 0
+
+    gripper = connect_gripper(args, [args.ft_port])
+    if gripper is None:
+        print("\nError: no gripper found.")
+        print("\nTroubleshooting:")
+        print('1. Read the "Gripper:" line above: it says what failed')
+        print("2. Check that the gripper is powered (24 V) and that its serial port")
+        print("   (usually a USB/RS485 adapter) is plugged in")
+        print("3. Name its port: --gripper-port COM7 (Windows), /dev/ttyUSB0 (Linux),")
+        print("   /dev/cu.usbserial-XXXX (macOS)")
+        print("4. On Linux, check that you are in the port's group (usually dialout,")
+        print("   uucp on some distributions): groups")
+        if not tactile_missing:  # else listed just above, with the sensor's error
+            print_available_ports()
+        return 1
+    ft_source = None if args.sim else connect_ft_sensor(args, [gripper.port])
+    print()
+    run_web_viewer(None, port=args.port, ft_source=ft_source, gripper=gripper,
+                   tactile_missing=tactile_missing)
+    return 0
+
+
 def main():
     """Main entry point"""
     parser = argparse.ArgumentParser(description="Robotiq Tactile Sensor Monitor")
@@ -991,10 +1055,15 @@ def main():
                         help='do not look for a gripper; no gripper controls')
     parser.add_argument('--sim', action='store_true',
                         help='synthetic data, no hardware attached (implies --web)')
+    parser.add_argument('--no-tsf', action='store_true',
+                        help='gripper only: no tactile sensor, just the gripper '
+                             'and its controls (implies --web)')
     parser.add_argument('--static-floor', type=int, default=None, metavar='COUNTS',
                         help='suppress static taxel deflections below this many '
                              'counts (default: 25; 0 shows every count)')
     args = parser.parse_args()
+    if args.no_tsf and args.no_gripper:
+        parser.error("--no-tsf shows the gripper alone: it cannot be used with --no-gripper")
 
     if serial is None:
         print("Error: pyserial not installed")
@@ -1002,9 +1071,13 @@ def main():
         return 1
 
     print("=" * 80)
-    print("Simple Tactile Sensor Check Tool".center(80))
+    print(("Robotiq Gripper Viewer" if args.no_tsf
+           else "Simple Tactile Sensor Check Tool").center(80))
     print("=" * 80)
     print()
+
+    if args.no_tsf:
+        return run_gripper_only(args)
 
     if args.sim:
         from tools.simulate_sensor import (FakeMonitor, SimulatedFingertipForce,
@@ -1033,10 +1106,7 @@ def main():
         port = tracker._find_port()
         if not port:
             print("Sensor not found. Check USB connection.")
-            for p in serial.tools.list_ports.comports():
-                vid = p.vid or 0
-                pid = p.pid or 0
-                print(f"  {p.device}: {p.description}  VID:PID={vid:04X}:{pid:04X}")
+            print_available_ports()
             return 1
 
         if not tracker.connect(port):
@@ -1059,26 +1129,23 @@ def main():
     else:
         monitor = SensorMonitor()
 
-        # Set up signal handler for graceful shutdown
+        # Find sensor
+        port = monitor.find_sensor()
+        if not port:
+            print_sensor_not_found()
+            if args.web and not args.no_gripper:
+                # The web viewer is useful with the gripper alone, so a missing
+                # sensor is an error but not the end of it: show what there is.
+                return run_gripper_only(args, tactile_missing=True)
+            return 1
+
+        # Set up signal handler for graceful shutdown. Not before the gripper
+        # fallback above: it only stops the monitor, so Ctrl-C would do nothing
+        # during the gripper search.
         def signal_handler(sig, frame):
             monitor.running = False
 
         signal.signal(signal.SIGINT, signal_handler)
-
-        # Find sensor
-        port = monitor.find_sensor()
-        if not port:
-            print("\nError: Tactile sensor not found!")
-            print("\nTroubleshooting:")
-            print("1. Check that the sensor is plugged in")
-            print("2. On Linux, check udev rules are installed")
-            print("3. On Windows, ensure USB drivers are installed")
-            print("\nAvailable ports:")
-            for p in serial.tools.list_ports.comports():
-                vid = f"{p.vid:04X}" if p.vid is not None else "----"
-                pid = f"{p.pid:04X}" if p.pid is not None else "----"
-                print(f"  {p.device}: {p.description} (VID:PID={vid}:{pid})")
-            return 1
 
         print()
 

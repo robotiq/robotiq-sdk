@@ -116,9 +116,34 @@ run_web_viewer.bat --gripper-port COM7
 
 A gripper that is not yet activated, or has stopped on a fault, shows an
 **Activate** button; on a fault it resets the gripper first. Activation fully
-opens and closes the fingers, so keep the space between them clear. Like
-the force/torque sensor, a missing gripper is reported and stepped over: the
-panel is just not shown.
+opens and closes the fingers, so keep the space between them clear. With a
+tactile sensor connected, a missing gripper is reported and stepped over, like
+the force/torque sensor: the panel is just not shown.
+
+### Gripper only (no tactile sensor)
+
+To just try out a 2F gripper, with no TSF fingertips plugged in:
+
+```bash
+./run_gripper_viewer.sh        # Linux and macOS
+run_gripper_viewer.bat         # Windows
+```
+
+The page shows only the 3D gripper, which follows its opening, and the
+**Gripper control** panel, plus the force/torque sensor if one is connected.
+Here a missing gripper is an error. The gripper is found automatically among
+the USB serial adapters; `--gripper-port` can name any serial port.
+
+`run_gripper_viewer` skips the tactile sensor setup. On Linux it checks that
+you can open the gripper's serial port; if not, it prints the command that adds
+you to the port's group (usually `dialout`, `uucp` on some distributions). Log
+out and back in afterwards.
+
+Add `--sim` to try it with a simulated gripper (no force/torque sensor).
+
+`run_web_viewer` also continues with the gripper only when it finds no tactile
+sensor, but reports it as an error: the checks to make are printed in the
+terminal, and a banner on the page says the sensor was not found.
 
 ### Simulation
 
@@ -144,6 +169,7 @@ be run directly.
 |---|---|
 | `--port N` | HTTP port (default 8080; the WebSocket uses N+1) |
 | `--sim` | synthetic data, no hardware |
+| `--no-tsf` | gripper only: no tactile sensor (what `run_gripper_viewer` passes) |
 | `--ft-port DEV` | force/torque serial port (default: autodetect among USB serial adapters) |
 | `--no-ft` | skip the force/torque sensor entirely |
 | `--gripper-port DEV` | gripper serial port (default: autodetect among USB serial adapters; with `--sim`, drives that real gripper) |
@@ -407,6 +433,9 @@ sensor_quickstart/
 ├── run_web_viewer.sh        # Linux and macOS launcher (web UI)
 ├── run_web_viewer_mac.sh    # macOS launcher (web UI)
 ├── run_web_viewer.bat       # Windows launcher (web UI)
+├── run_gripper_viewer.sh    # Linux and macOS launcher (web UI, gripper only)
+├── run_gripper_viewer_mac.sh # macOS launcher (web UI, gripper only)
+├── run_gripper_viewer.bat   # Windows launcher (web UI, gripper only)
 ├── tools/                   # Simulator, sensor probes, geometry generator
 │   ├── simulate_sensor.py   #   --sim runs the viewer on synthetic data
 │   ├── imu_axes.py          #   which IMU axis is which, on hardware

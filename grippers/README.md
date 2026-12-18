@@ -19,6 +19,7 @@ as STM32 microcontrollers.
 
 - [Environment setup](docs/01-environment-setup.md)
 - [Quick start](docs/02-quick-start.md)
+- [Gripper viewer](../tsf/sensor_quickstart/README.md#gripper-only-no-tactile-sensor): a browser page to try out a 2F gripper, with a 3D view and its controls. It does not use this SDK.
 - [How it works](docs/03-how-it-works.md)
 - [Good control practices](docs/04-good-control-practices.md)
 - [Robust example walkthrough](docs/05-robust-example-walkthrough.md)
