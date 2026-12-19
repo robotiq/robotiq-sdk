@@ -13,7 +13,8 @@ a web page, like the TSF web viewer.
     python static_signal_calibrator.py --rebuild DIR   analyse a session folder again from its raw files
 
 Windows and Linux. Needs the quickstart's requirements (pyserial, websockets,
-pyrobotiqgripper, which brings numpy and pymodbus).
+pyrobotiqgripper, which brings numpy and pymodbus). The Force profile tab
+also needs Phidget22 and the Phidget drivers, for the load cell.
 """
 
 import argparse
@@ -40,6 +41,7 @@ import analysis as an  # noqa: E402
 BROADCAST_HZ = 10
 DEFAULT_PORT = 8090
 DEFAULT_OUT = HERE / "data"
+GAUGE_CONFIG = HERE / "force_gauge.json"    # gain and zero of the load cell (not tracked by git)
 
 
 def parse_args(argv=None):
@@ -55,7 +57,13 @@ def parse_args(argv=None):
                          "With --rebuild: replaces the force table saved in the session")
     ap.add_argument("--profiles", type=Path, default=an.PROFILE_DIR,
                     help="folder of the force profiles listed on the Setup page")
-    ap.add_argument("--sim", action="store_true", help="simulated TSF and gripper")
+    ap.add_argument("--gauge-serial", type=int,
+                    help="serial number of the Phidget of the load cell (default: the one saved, else any)")
+    ap.add_argument("--gauge-channel", type=int, help="bridge channel of the load cell (default: the one saved, else 0)")
+    ap.add_argument("--gauge-config", type=Path, default=GAUGE_CONFIG,
+                    help="file the load cell's gain and zero are saved in")
+    ap.add_argument("--no-gauge", action="store_true", help="do not look for the load cell")
+    ap.add_argument("--sim", action="store_true", help="simulated TSF, gripper and load cell")
     ap.add_argument("--sim-speed", type=float, default=1.0,
                     help="with --sim: how much faster than real time the simulation runs")
     ap.add_argument("--no-browser", action="store_true", help="do not open the page")
@@ -84,7 +92,7 @@ class Server:
                 "profile": getattr(r.force_table, "name", None), "default_profile": an.DEFAULT_PROFILE}
 
     async def handler(self, ws):
-        client = {"seq": 0, "grip": -2, "n": 0}
+        client = {"seq": 0, "grip": -2, "n": 0, "trace": -2, "tn": 0}
         self.clients[ws] = client
         try:
             msg = self.hello()
@@ -103,7 +111,8 @@ class Server:
                     path = data_path(self.out_root, str(m["name"]))
                     m = {"path": path} if path.is_dir() else {}
                 if cmd in ("activate", "detect", "start", "move", "serials", "continue", "pause", "resume",
-                           "redo_last", "redo_line", "stop", "open_folder"):
+                           "redo_last", "redo_line", "stop", "open_folder", "start_profile", "gauge_zero",
+                           "gauge_rated", "gauge_mass", "gauge_detect"):
                     self.runner.command(cmd, **m)
         except Exception:
             pass
@@ -126,10 +135,14 @@ class Server:
                     grip, n, frames, pos = r.live_since(c["grip"], c["n"])
                     reset = grip != c["grip"]
                     c["grip"], c["n"] = grip, n + len(frames)
+                    tid, tn, trace = r.trace_since(c["trace"], c["tn"])
+                    treset = tid != c["trace"]
+                    c["trace"], c["tn"] = tid, tn + len(trace)
                     msg = {"type": "tick", "state": state, "events": events[c["seq"]:], "now": now,
                            "live": {"grip": grip, "reset": reset,
                                     "t": [round(f[0], 3) for f in frames], "c": [f[1] for f in frames],
-                                    "pos": [[round(p[0], 3), p[1]] for p in (pos if reset else pos[-40:])]}}
+                                    "pos": [[round(p[0], 3), p[1]] for p in (pos if reset else pos[-40:])]},
+                           "trace": {"id": tid, "reset": treset, "p": trace}}
                     c["seq"] = len(events)
                     try:
                         await ws.send(an.to_json(msg))
@@ -290,13 +303,22 @@ def main(argv=None):
     force_table = profile(args.force_profile or an.DEFAULT_PROFILE)
     from devices import Clock, SimRig, connect
     from runner import Runner
+    import force_gauge
 
+    gauge, gauge_error, gauge_connect = None, None, None
     if args.sim:
         clock = Clock(args.sim_speed)
         rig = SimRig(clock, force_table)
         rig.open()
         tsf, gripper, errors = rig, rig, {}
         reconnect = lambda _args: (rig, rig, {})
+        # a simulated load cell, calibrated, its settings kept in memory only
+        gauge_cfg = force_gauge.GaugeConfig(None, gain_N_per_VV=force_gauge.SimGauge.GAIN,
+                                            zero_ratio=force_gauge.SimGauge.ZERO, calibrated="simulated",
+                                            method="simulated load cell")
+        gauge = force_gauge.SimGauge(clock, rig, force_table)
+        gauge.open()
+        gauge_connect = lambda _args: (gauge, None)
     else:
         clock = Clock(1.0)
         print("Looking for the TSF and the gripper...")
@@ -309,7 +331,35 @@ def main(argv=None):
             return connect(clock, cmd_args.get("tsf_port") or args.tsf_port,
                            cmd_args.get("gripper_port") or args.gripper_port)
 
-    runner = Runner(clock, tsf, gripper, force_table, args.out, errors, reconnect, profiles_dir=args.profiles)
+        gauge_cfg = force_gauge.GaugeConfig.load(args.gauge_config)
+
+        def gauge_connect(cmd_args):
+            def num(v):
+                try:
+                    return int(v) if v not in (None, "") else None
+                except (TypeError, ValueError):
+                    return None
+            serial = num(cmd_args.get("serial"))
+            channel = num(cmd_args.get("channel"))
+            g, err = force_gauge.connect(clock, gauge_cfg, serial if serial is not None else args.gauge_serial,
+                                         channel if channel is not None else args.gauge_channel)
+            if g:       # remembered for the next start
+                gauge_cfg.phidget_serial, gauge_cfg.channel = g.serial, g.channel
+                gauge_cfg.save()
+            return g, err
+
+        if args.no_gauge:
+            gauge_error = "not looked for (--no-gauge)"
+        else:
+            print("Looking for the load cell (Phidget)...")
+            gauge, gauge_error = gauge_connect({})
+            if gauge_error:
+                print(f"  load cell: {gauge_error}")
+
+    # a simulated profile is not added to force_profiles/, unless another profiles folder is given
+    runner = Runner(clock, tsf, gripper, force_table, args.out, errors, reconnect, profiles_dir=args.profiles,
+                    gauge=gauge, gauge_cfg=gauge_cfg, gauge_connect=gauge_connect, gauge_error=gauge_error,
+                    write_profiles=not args.sim or args.profiles != an.PROFILE_DIR)
     threading.Thread(target=runner.run, daemon=True).start()
     signal.signal(signal.SIGINT, lambda *_: os._exit(0))
     asyncio.run(Server(runner, args.port, args.out).run(not args.no_browser))

@@ -15,6 +15,11 @@ places the socks and presses Start; then the speed sweep 0, 25, ..., 250 runs
     settle       after the open command, recorded (unload): at least wait_min_s,
                  then until the counts are back, at most wait_max_s
 
+The same runner measures the force profile of the gripper (the Force profile
+tab): the same plan on the lines L0 to L6, with a load cell between the line
+indenters instead of the TSF (force_profile.py). Only one of the two runs at
+a time: the gripper has one owner.
+
 The web page only reads `snapshot()` and `events`, and sends commands through
 `command()`; nothing else touches the devices.
 """
@@ -32,7 +37,9 @@ from datetime import datetime
 from pathlib import Path
 
 import analysis as an
+import force_profile as fp
 from analysis import GripRecord
+from force_gauge import LIVE_SPAN, ZERO_SPAN
 
 LIVE_DT = 0.04        # s between frames kept for the live plot
 SOCK_MOVE_GUESS = 45  # s per sock move until one has been timed
@@ -47,8 +54,19 @@ class Stop(Exception):
 
 class Runner:
     def __init__(self, clock, tsf, gripper, force_table, out_root: Path, errors=None, reconnect=None,
-                 profiles_dir=None):
+                 profiles_dir=None, gauge=None, gauge_cfg=None, gauge_connect=None, gauge_error=None,
+                 write_profiles=True):
         self.clock = clock
+        self.mode = "calibration"           # or "profile": the run of the Force profile tab
+        self.gauge = gauge                  # the load cell (force_gauge), None if not found
+        self.gauge_cfg = gauge_cfg          # its gain and zero (force_gauge.GaugeConfig)
+        self.gauge_connect = gauge_connect  # callable returning (gauge, error)
+        self.gauge_error = gauge_error
+        self.gauge_msg = None               # result of the last Zero / gain command, for the page
+        self.trace = []                     # (t, N) of the current or last profile grip, for the page
+        self.trace_id = -1
+        self.profile_file = None            # the profile written by the last profile run
+        self.write_profiles = write_profiles  # False (simulation): the profile stays in the session folder
         self.profiles_dir = profiles_dir    # where the Setup page's force profiles are read
         self.tsf = tsf
         self.gripper = gripper
@@ -95,6 +113,18 @@ class Runner:
     def _attach(self):
         if self.tsf:
             self.tsf.on_frame(self._on_frame)
+        if self.gauge:
+            self.gauge.on_sample(self._on_gauge)
+
+    def _on_gauge(self, t, ratio):
+        with self.lock:
+            rec = self.current
+            if rec is not None and self.mode == "profile":
+                rec.gauge.append((t, ratio))
+                # drawn from the grip's own zero, known once its baseline is recorded
+                if rec.zero is not None and t - self._last_live >= LIVE_DT / 2:
+                    self._last_live = t
+                    self.trace.append((round(t, 3), round(self.gauge_cfg.force(ratio, rec.zero), 2)))
 
     def _on_frame(self, t, values):
         # under the lock: _grip sets and clears self.current under it too, so a
@@ -104,7 +134,7 @@ class Runner:
             while self.recent[0][0] < t - RECENT_S:
                 self.recent.popleft()
             rec = self.current
-            if rec is not None:
+            if rec is not None and self.mode != "profile":     # a profile grip records the load cell only
                 rec.tsf_t.append(t)
                 rec.tsf_c.append(values)
                 if t - self._last_live >= LIVE_DT:
@@ -114,7 +144,36 @@ class Runner:
     def command(self, name, **args):
         if name == "stop":
             self.stop_requested = True      # _wait_until ends the grip on it
+        if name in ("gauge_zero", "gauge_rated", "gauge_mass"):
+            self._gauge_setting(name, args)  # no gripper: done here, at once
+            return
         self.cmds.put((name, args))
+
+    def _gauge_setting(self, name, args):
+        """Zero, and the gain from the rated output or a known mass."""
+        cfg, g = self.gauge_cfg, self.gauge
+        try:
+            if cfg is None:
+                raise ValueError("no load cell configuration")
+            if name != "gauge_zero" and self.mode == "profile" and self.phase not in ("setup", "done", "stopped", "error"):
+                raise ValueError("a force profile is running: change the gain after it")
+            if name == "gauge_rated":
+                cfg.set_rated(args.get("capacity_n"), args.get("output_mv_v"))
+                self.gauge_msg = {"ok": True, "text": f"Gain set: {cfg.method}."}
+                return
+            ratio = g.mean_ratio(ZERO_SPAN) if g else None
+            if ratio is None:
+                raise ValueError("no data from the load cell")
+            if name == "gauge_zero":
+                cfg.zero_ratio = ratio
+                cfg.save()
+                self.gauge_msg = {"ok": True, "text": "Zero taken."}
+            else:
+                cfg.set_mass(args.get("mass_kg"), ratio)
+                self.gauge_msg = {"ok": True, "text": f"Gain set: {cfg.method}. The load cell should now read "
+                                  f"{float(args.get('mass_kg')) * 9.80665:.1f} N."}
+        except (TypeError, ValueError) as exc:
+            self.gauge_msg = {"ok": False, "text": f"{exc}".capitalize() + "."}
 
     def _event(self, kind, **data):
         with self.lock:
@@ -154,7 +213,12 @@ class Runner:
                 c[1] += 1
         cur = self.current
         cur_info = None
-        if cur:
+        if cur and self.mode == "profile":
+            cur_info = {"index": cur.index, "position": cur.position, "rep": cur.rep, "speed": cur.speed,
+                        "grip_force": None, "force_per_taxel": None,
+                        "t_start": cur.t_start, "t_close": cur.t_close or None,
+                        "t_contact": cur.t_contact, "t_open": cur.t_open or None, "phase": self.grip_phase}
+        elif cur:
             g_force = self.force_of(cur.speed, cur.position)      # the line pressed: the force changes with it
             cur_info = {"index": cur.index, "position": cur.position, "rep": cur.rep, "speed": cur.speed,
                         "grip_force": g_force,
@@ -184,8 +248,28 @@ class Runner:
                          "elapsed": (now - self.t_run_start) if self.t_run_start is not None else 0,
                          "remaining": remaining, "avg_grip": avg, "sock_move": sock,
                          "pos_index": self.pos_index, "cells": cells},
-            "current": cur_info, "files": self.files,
+            "current": cur_info, "files": self.files, "mode": self.mode,
+            "gauge": self._gauge_info(now),
+            "profile_file": self.profile_file,
         }
+
+    def _gauge_info(self, now):
+        g, cfg = self.gauge, self.gauge_cfg
+        ratio = g.mean_ratio(LIVE_SPAN) if g else None
+        streaming = ratio is not None
+        return {"ok": g is not None, "name": getattr(g, "name", ""), "serial": getattr(g, "serial", None),
+                "channel": getattr(g, "channel", None), "streaming": streaming,
+                "error": self.gauge_error or getattr(g, "error", None),
+                "ratio": ratio, "force": cfg.force(ratio) if cfg and streaming else None,
+                "cfg": cfg.to_dict() if cfg else None, "ready": bool(cfg and cfg.ready),
+                "msg": self.gauge_msg}
+
+    def trace_since(self, trace_id, n):
+        """Force trace of the current (or last) profile grip from index n."""
+        with self.lock:
+            if trace_id != self.trace_id:
+                return self.trace_id, 0, list(self.trace)
+            return self.trace_id, n, self.trace[n:]
 
     def _guess_grip(self):
         t = self.cfg or an.DEFAULT_TIMING
@@ -255,13 +339,25 @@ class Runner:
                 self.typed = args
             elif name == "start" and self.phase in ("setup", "done", "stopped", "error"):
                 if self._select_profile(args.get("force_profile")):
+                    self.mode = "calibration"
                     self._run_plan(args)
+            elif name == "start_profile" and self.phase in ("setup", "done", "stopped", "error"):
+                self.mode = "profile"
+                self._run_plan(args)
+            elif name == "gauge_detect" and self.phase in ("setup", "done", "stopped", "error") and self.gauge_connect:
+                if self.gauge:
+                    self.gauge.close()
+                self.gauge, self.gauge_error = self.gauge_connect(args)
+                self._attach()
             elif name == "open_folder" and (args.get("path") or self.out_dir):
                 open_folder(args.get("path") or self.out_dir)
 
     def _manual_move(self, args):
-        """The gripper panel of the Results tab, between sessions only: go to
-        rPR at rSP and rFR, each 0 to 255."""
+        """Go to rPR at rSP and rFR, each 0 to 255: the gripper panel of the
+        Results tab between sessions, and the one of the Force profile tab
+        also while a run waits for the operator (placing the load cell on a
+        line) or is paused. A grip always starts from fully open: the run
+        opens the gripper before its next grip."""
         g = self.gripper
         if not g or not g.activated:
             return
@@ -364,7 +460,7 @@ class Runner:
 
     def _run_plan(self, cfg):
         try:
-            self._start_session(cfg)
+            (self._start_profile if self.mode == "profile" else self._start_session)(cfg)
         except Exception as exc:
             # nothing recorded yet: report it, and leave the previous session's files as they are
             traceback.print_exc()
@@ -391,12 +487,19 @@ class Runner:
         prev = self.positions[self.pos_index - 1] if self.pos_index > 0 else None
         name = an.position_name(pos)
         where = "the full-pad socks" if pos is None else f"the socks on line {pos} of both fingers"
+        text = f"Place {where}, then press Start {name}."
+        if self.mode == "profile":
+            text = (f"Place the line indenters on line {pos} of both fingers, the load cell between them, "
+                    f"centred on the line. Move the gripper with the Gripper panel to hold it while you adjust it. "
+                    f"The gripper opens fully before the first grip: then press Start {name}.")
         self.prompt = {"kind": "place", "position": name,
-                       "previous": an.position_name(prev) if self.pos_index > 0 else None,
-                       "text": f"Place {where}, then press Start {name}."}
+                       "previous": an.position_name(prev) if self.pos_index > 0 else None, "text": text}
         while True:
             self._poll()
             name_, args = self._next_cmd(0.1)
+            if name_ == "move":
+                self._manual_move(args)     # to hold the load cell while placing it
+                continue
             if name_ == "continue":
                 if self.pos_index > 0:
                     self.sock_times.append(self.clock.now() - t0)
@@ -408,7 +511,11 @@ class Runner:
             if name_ == "stop":
                 raise Stop()
         self.prompt = None
-        self.tsf.set_position(pos)
+        # the simulated rig needs the line pressed (the real socks are placed by hand); a
+        # profile run may have no TSF, then the gripper is the rig
+        rig = self.tsf or self.gripper
+        if hasattr(rig, "set_position"):
+            rig.set_position(pos)
 
     def _next_cmd(self, timeout):
         """The next run command. Activation and "open folder" are handled here,
@@ -448,7 +555,7 @@ class Runner:
                     self.results[r.index].discarded = True
                 gone.append(r.index)
         if gone:
-            self._event("discard", indices=gone)
+            self._event("pdiscard" if self.mode == "profile" else "discard", indices=gone)
             self._write_tables()
 
     def _run_position(self, pos, grips):
@@ -479,6 +586,9 @@ class Runner:
                     if last:
                         self._discard(lambda r, idx=last[-1].index: r.index == idx)
                         i = max(0, i - 1)
+                elif name == "move" and paused:
+                    self._manual_move(args)
+                    opened = False      # moved by hand: the next grip opens fully first
                 elif name == "redo_line" and paused:
                     # after a re-activation the socks were taken off: the line starts again
                     self._discard(lambda r: r.position == pos)
@@ -499,7 +609,7 @@ class Runner:
                 self._open_fully()
                 opened = True
             rep, speed = grips[i]
-            self._grip(pos, rep, speed)
+            (self._grip_profile if self.mode == "profile" else self._grip)(pos, rep, speed)
             i += 1
         self.phase = "running"
 
@@ -511,9 +621,16 @@ class Runner:
     def _device_problem(self, pos=None):
         now = self.clock.now()
         t = self.tsf
-        if t.error:
+        if self.mode == "profile":
+            g = self.gauge
+            if g is None or g.error:
+                return (f"The load cell stopped ({g.error if g else 'not connected'}). Check the Phidget cable, "
+                        f"press Detect again on the Force profile tab, then press Resume.")
+            if g.mean_ratio(LIVE_SPAN) is None:
+                return "No data from the load cell. Check the Phidget cable, then press Resume."
+        elif t.error:
             return f"The TSF stream stopped ({t.error}). Check the cable, restart the calibrator to reconnect."
-        if self._tsf_silent(t, now):
+        elif self._tsf_silent(t, now):
             return "No data from the TSF. Check the finger and hub cables, then press Resume."
         g = self.gripper
         if g.error:
@@ -522,7 +639,8 @@ class Runner:
             return f"The gripper reports fault {g.status.get('gFLT')}. Clear it, then press Resume."
         if not g.activated:
             # activating with something in the jaws calibrates the travel on it
-            where = "the full-pad socks" if pos is None else f"the socks on line {pos}"
+            where = ("the full-pad socks" if pos is None else f"the socks on line {pos}"
+                     if self.mode != "profile" else "the indenters and the load cell")
             return (f"The gripper is not activated. Take {where} off so the jaws are empty, activate it on "
                     f"the Setup tab, put the socks back, then press Resume. The socks have moved: "
                     f"redo the line if some of its grips are done.")
@@ -580,6 +698,10 @@ class Runner:
         self.clock.sleep(0.15)
         self._wait_until(self.clock.now() + 6, until=lambda st: st.get("gOBJ") == 3 or st.get("gPO", 255) <= 5)
         self.grip_phase = "settling"
+        if self.mode == "profile":          # no TSF counts to wait for: the load cell is free once open
+            self._wait_until(t + self.cfg["wait_min_s"])
+            self.grip_phase = None
+            return
         # No baseline yet after placing the socks: wait until nothing is falling
         self._wait_settled(t, None, list(range(an.PADS * an.TAXELS)))
 
@@ -628,9 +750,170 @@ class Runner:
         self._event("grip", grip=an.result_to_dict(res), duration=rec.t_end - rec.t_start)
 
     def _write_tables(self):
+        if self.mode == "profile":
+            fp.write_grips_csv(self.out_dir / "grips.csv", self.records)
+            return
         an.write_grips_csv(self.out_dir / "grips.csv", self.records, self.results)
         an.write_points_csv(self.out_dir / "points.csv", [self.results[r.index] for r in self.records
                                                           if r.index in self.results])
+
+    # ------------------------------------------------------- force profile ---
+
+    def _start_profile(self, cfg):
+        """The plan of the Force profile tab: lines L0 to L6, the speed sweep
+        `repeats` times on each, the load cell between the indenters."""
+        if not (self.gauge_cfg and self.gauge_cfg.ready):
+            raise ValueError("the load cell has no gain: set it on the Force profile tab")
+        if self.gauge is None:
+            raise ValueError("no load cell connected")
+        def num(key, default):
+            try:
+                v = float(cfg.get(key, default))
+                return v if math.isfinite(v) and v >= 0 else default
+            except (TypeError, ValueError, OverflowError):
+                return default
+        timing = {k: num(k, an.DEFAULT_TIMING[k]) for k in an.DEFAULT_TIMING}
+        try:
+            repeats = int(cfg.get("repeats", 5))
+        except (TypeError, ValueError, OverflowError):
+            repeats = 5
+        hub, fingers = self._serials(cfg)
+        self.cfg = {"kind": "profile", "socks": "line", "repeats": max(1, min(50, repeats)),
+                    "hub_serial": hub, "fingers": fingers,
+                    "gripper_serial": an.clean_name(cfg.get("gripper_serial") or getattr(self.gripper, "serial", "")),
+                    "sensor": "", "auto_name": False, "force_profile": None, **timing}
+        self.positions = an.positions_for("line")
+        stamp = datetime.now().strftime("%Y%m%d_%H%M")
+        self.stamp = stamp
+        name = f"profile_{an.slug(self.cfg['gripper_serial'] or 'unknown')}_{stamp}"
+        self.out_dir = self.out_root / name
+        n = 2
+        while self.out_dir.exists():
+            self.out_dir = self.out_root / f"{name}_{n}"
+            n += 1
+        (self.out_dir / "raw").mkdir(parents=True)
+        self.records, self.results, self.files, self.fits = [], {}, {}, None
+        self.sock_times, self.pos_index, self.error = [], 0, None
+        self.stop_requested = False
+        self.profile_file = None
+        self.t_run_start = self.clock.now()
+        self.started_at = datetime.now()
+        fp.write_session(self.out_dir / "session.json", self._profile_info())
+        self._event("preset")
+
+    def _profile_info(self, extra=None):
+        g, c = self.gauge, self.gauge_cfg
+        info = {
+            "kind": "force_profile", "gripper": "2F-85", "gripper_serial": self.cfg["gripper_serial"],
+            "gripper_port": getattr(self.gripper, "port", None), "gripper_id": 9,
+            "hub_serial": self.cfg["hub_serial"], "fingers": self.cfg["fingers"],
+            "load_cell": {"phidget": getattr(g, "name", ""), "phidget_serial": getattr(g, "serial", None),
+                          "channel": getattr(g, "channel", None), "gain_N_per_VV": c.gain_N_per_VV,
+                          "gain_set": c.calibrated, "gain_method": c.method},
+            "started": self.started_at.isoformat(timespec="seconds"),
+            "positions": [an.position_name(p) for p in self.positions], "speeds": an.SPEEDS,
+            "repeats": self.cfg["repeats"], "force": an.FORCE_PARAM, "open_speed": an.OPEN_SPEED,
+            "timing": {k: self.cfg[k] for k in an.DEFAULT_TIMING}, "clock_scale": self.clock.scale,
+            "grips_done": sum(1 for r in self.records if not r.discarded),
+            "table": fp.table(self.records),
+        }
+        info.update(extra or {})
+        return info
+
+    def _grip_profile(self, pos, rep, speed):
+        """One grip on the load cell: as _grip, without the TSF and its settle wait."""
+        cfg = self.cfg
+        g = fp.ProfileGrip(index=len(self.records), position=pos, rep=rep, speed=speed)
+        g.t_start = self.clock.now()
+        with self.lock:
+            self.trace, self.trace_id = [], self.trace_id + 1
+            self.live, self.live_pos = [], []
+            self.live_id = g.index
+            self._last_live = -1.0
+            self.current = g
+        self.grip_phase = "baseline"
+        self._wait_until(g.t_start + cfg["baseline_s"] + 0.05)
+        g.t_close = self.clock.now()
+        with self.lock:   # the baseline is known: the live trace starts from it
+            base = sorted(r for t, r in g.gauge if t >= g.t_close - cfg["baseline_s"])
+            g.zero = base[len(base) // 2] if base else None
+            if g.zero is not None:
+                self.trace = fp.force_trace(g, self.gauge_cfg.gain_N_per_VV)
+                self._last_live = self.trace[-1][0] if self.trace else -1.0
+        self.grip_phase = "closing"
+        self.gripper.move(255, speed, an.FORCE_PARAM)
+        touched = self._wait_until(g.t_close + CONTACT_TIMEOUT, until=lambda st: st.get("gOBJ") in (2, 3)
+                                   and self.clock.now() - g.t_close > 0.1)
+        if touched and self.gripper.status.get("gOBJ") == 2:
+            g.t_contact = self.clock.now()
+            self.grip_phase = "hold"
+            self._wait_until(g.t_contact + cfg["hold_s"])
+        g.t_open = self.clock.now()
+        self.grip_phase = "opening"
+        self.gripper.move(0, an.OPEN_SPEED, an.FORCE_PARAM)
+        self.grip_phase = "settling"
+        self._wait_until(g.t_open + cfg["wait_min_s"])
+        g.t_end = self.clock.now()
+        with self.lock:
+            self.current = None
+        self.grip_phase = None
+        fp.extract(g, cfg, self.gauge_cfg.gain_N_per_VV)
+        with self.lock:   # the whole grip, from its own zero: a new trace for the page
+            self.trace, self.trace_id = fp.force_trace(g, self.gauge_cfg.gain_N_per_VV), self.trace_id + 1
+        self.records.append(g)
+        self.results[g.index] = g
+        fp.save_raw(self.out_dir / "raw", g)
+        g.gauge, g.grip = [], []
+        self._write_tables()
+        fp.write_session(self.out_dir / "session.json", self._profile_info())
+        self._event("pgrip", grip=fp.to_dict(g), duration=g.t_end - g.t_start)
+
+    def _finish_profile(self, phase):
+        """Write the profile of the lines measured at every speed: in the
+        session folder, and in the profiles folder for the Setup tab."""
+        with self.lock:
+            self.current = None
+        self.grip_phase = None
+        self.phase = "analysing"
+        try:
+            self.gripper.move(0, an.OPEN_SPEED, an.FORCE_PARAM)
+        except Exception:
+            pass
+        tab = fp.table(self.records)
+        done = sum(1 for r in self.records if not r.discarded)
+        text = fp.profile_csv(tab, self.cfg["gripper_serial"], self.cfg["fingers"], self.started_at.date().isoformat(),
+                              self.cfg["repeats"], self.cfg, self.out_dir.name)
+        files = {"grips": "grips.csv", "raw": "raw/", "session": "session.json"}
+        lines = fp.complete_lines(tab)
+        if text:
+            (self.out_dir / "force_profile.csv").write_text(text, encoding="utf-8")
+            files["profile"] = "force_profile.csv"
+            if self.profiles_dir is not None and self.write_profiles:
+                name = fp.profile_name(self.profiles_dir, self.cfg["gripper_serial"], self.stamp)
+                Path(self.profiles_dir).mkdir(parents=True, exist_ok=True)
+                (Path(self.profiles_dir) / f"{name}.csv").write_text(text, encoding="utf-8")
+                self.profile_file = name
+                files["profile_name"] = name
+        end = {"finished": datetime.now().isoformat(timespec="seconds"), "outcome": phase,
+               "lines_complete": lines, "files": files, "profile": self.profile_file}
+        fp.write_session(self.out_dir / "session.json", self._profile_info(end))
+        self.files = files
+        self.phase = phase
+        where = (f"force_profiles/{self.profile_file}.csv" if self.profile_file else
+                 f"{self.out_dir.name}/force_profile.csv")
+        if not text:
+            what = (f"No profile written: {an.STANDARD_LINE} was not measured at every speed. "
+                    f"The grips are saved in {self.out_dir.name}.")
+        else:
+            est = [f"L{k}" for k in range(an.LINES) if f"L{k}" not in lines]
+            what = (f"Profile saved as {where}" + (f", {' '.join(est)} estimated (not measured at every speed)" if est else "")
+                    + (". Choose it on the Setup tab." if self.profile_file else
+                       " (simulation: not added to the profiles of the Setup tab)."))
+        self.prompt = {"kind": phase, "text": (
+            f"All {done} grips recorded. {what}" if phase == "done" else
+            f"Unexpected error: {self.error}. {what}" if phase == "error" else f"Stopped after {done} grips. {what}")}
+        profiles = an.list_force_profiles(self.profiles_dir) if self.profiles_dir is not None else []
+        self._event("pdone", files=files, profile=self.profile_file, outcome=phase, profiles=profiles)
 
     # ------------------------------------------------------------ finish ---
 
@@ -648,6 +931,8 @@ class Runner:
         self.phase = "error"
 
     def _finish(self, phase):
+        if self.mode == "profile":
+            return self._finish_profile(phase)
         with self.lock:
             self.current = None
         self.grip_phase = None

@@ -64,6 +64,9 @@ main { padding: 12px 16px 32px; max-width: 1500px; margin: 0 auto; }
 /* collection */
 .collect { display: grid; grid-template-columns: minmax(0, 360px) minmax(0, 1fr); gap: 12px; align-items: start; }
 @media (max-width: 980px) { .collect { grid-template-columns: minmax(0, 1fr); } }
+.fptop { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: stretch; margin-bottom: 12px; }
+@media (max-width: 1180px) { .fptop { grid-template-columns: minmax(0, 1fr); } }
+.fptop .progress .est { margin-top: auto; }   /* Start profile at the bottom of Progress */
 .col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .progress { display: flex; flex-direction: column; gap: 8px; }
 .pbar { height: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
@@ -103,7 +106,7 @@ main { padding: 12px 16px 32px; max-width: 1500px; margin: 0 auto; }
 .padlbl.touch { color: var(--fg); font-weight: 600; }
 .op-text { min-width: 0; }
 .op-text .step { font-size: 11px; color: var(--fg3); text-transform: uppercase; letter-spacing: .07em; }
-.op-text p { margin: 3px 0 0; font-size: 14px; line-height: 1.4; }
+.op-text p { margin: 3px 0 0; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
 .op-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; align-items: center; }
 
 .grip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 10px; }
@@ -207,3 +210,15 @@ tr.gone td { color: var(--fg3); text-decoration: line-through; }
 .prof-table .tbl { overflow-x: auto; max-height: none; }
 .prof-table table { width: 100%; font-size: 11.5px; }
 .prof-table th { white-space: normal; }
+/* Force profile tab */
+.fgnow { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.fgbig { font-size: 28px; color: var(--fg); }
+.fgpair { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.fgpair input { flex: 1 1 0; }
+.note.ok { color: var(--ok); } .note.bad { color: var(--bad); }
+#fpTrace { height: 240px; }
+.fpghead { align-items: center; flex-wrap: nowrap; }
+.fpghead .sub { flex: 1 1 auto; min-width: 0; }
+.fpghead .btn { margin-left: auto; flex: none; }
+.jog { display: inline-flex; gap: 2px; margin-left: 6px; }
+#fpgPanel .gc { grid-template-columns: 90px minmax(0, 1fr) 34px; }

@@ -1,0 +1,4 @@
+# What the calibrator needs on top of sensor_quickstart/requirements.txt.
+# Phidget22: the load cell of the Force profile tab (it also needs the Phidget
+# drivers, www.phidgets.com). The rest of the calibrator works without it.
+Phidget22

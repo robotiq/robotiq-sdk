@@ -25,6 +25,8 @@ __pycache__/
 
 # TSF calibration: sessions recorded by the static signal calibrator, FreeCAD backups
 /tsf/sensor_quickstart/calibration/static_signal_calibrator/data/
+# the gain of the load cell of the Force profile tab: one per rig
+/tsf/sensor_quickstart/calibration/static_signal_calibrator/force_gauge.json
 *.FCBak
 
 # Created by `uv run` in grippers/mcp/, which also drops the compiled module next to the package for an editable install.

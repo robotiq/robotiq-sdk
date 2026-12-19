@@ -13,10 +13,12 @@
     <button role="tab" id="tab-setup" aria-selected="true" data-tab="setup">1 · Setup</button>
     <button role="tab" id="tab-collect" aria-selected="false" data-tab="collect">2 · Collection</button>
     <button role="tab" id="tab-results" aria-selected="false" data-tab="results">3 · Results</button>
+    <button role="tab" id="tab-profile" aria-selected="false" data-tab="profile">4 · Force profile</button>
   </div>
   <div class="status">
     <span><i class="led" id="ledTsf"></i>TSF <b id="hdrTsf">–</b></span>
     <span><i class="led" id="ledGrip"></i>Gripper <b id="hdrGrip">–</b></span>
+    <span><i class="led" id="ledGauge"></i>Load cell <b id="hdrGauge">–</b></span>
     <span class="warnchip" id="hdrConn" hidden>Disconnected from the calibrator</span>
   </div>
 </header>
@@ -93,7 +95,8 @@
             the line pressed: lowest on L0, at the top of the finger, highest on L6. With one force for all lines,
             the rows of the calibration are off from each other by a few %. Prefer a profile with one column per
             line.</p>
-          <p><b>To use the profile of your gripper:</b></p>
+          <p><b>To use the profile of your gripper:</b> measure it on the Force profile tab, with a load cell; it is
+            listed here when the run ends. Or by hand:</p>
           <ol>
             <li>Measure its grip force with a load cell between the two line indenters, TSF fitted, on L3 at
               least, on each line L0 to L6 at best, at rFR 1 and rSP 0, 25, …, 250, closing from fully open as in
@@ -323,6 +326,140 @@
     <div class="panel">
       <h2>Files <span class="sub" id="outDir"></span></h2>
       <ul class="files" id="files"></ul>
+    </div>
+  </div>
+</section>
+<!-- ===================== FORCE PROFILE ===================== -->
+<section id="view-profile" hidden>
+  <div class="fptop">
+    <div class="panel operator" id="fp-opPanel">
+      <div class="op-row">
+        <div class="pads">
+          <div><div class="pad" id="fp-padF0"></div><div class="padlbl">Finger 0</div></div>
+          <div><div class="pad" id="fp-padF1"></div><div class="padlbl">Finger 1</div></div>
+          <div class="padhint" id="fp-padHint" aria-live="polite"></div>
+        </div>
+        <div class="op-text">
+          <div class="step" id="fp-opStep">Not started</div>
+          <p id="fp-opMsg">Set the plan and the load cell below, then press Start profile.</p>
+        </div>
+      </div>
+      <div class="op-actions" id="fp-opActions"></div>
+    </div>
+
+    <div class="panel progress">
+      <h2>Progress <span class="sub" id="fp-pSub"></span></h2>
+      <div class="pbar"><i id="fp-pFill"></i></div>
+      <div class="pstats">
+        <div><span class="cap">Done</span><span class="v" id="fp-pDone">0 / 0</span><small id="fp-pPct">0 %</small></div>
+        <div><span class="cap">Elapsed</span><span class="v" id="fp-pEl">0:00</span><small>since start</small></div>
+        <div><span class="cap">Remaining</span><span class="v accent" id="fp-pRem">–</span><small id="fp-pEnd">–</small></div>
+      </div>
+      <div>
+        <div class="matrix" id="fp-matrix"></div>
+        <div class="mkey"><span><i class="cell ok"></i>All grips done</span><span><i class="cell ok" style="opacity:.35"></i>Some done</span><span><i class="cell warn"></i>Has a flagged grip</span><span><i class="cell cur"></i>Running</span><span><i class="cell"></i>To do</span></div>
+      </div>
+      <div class="est">
+        <span><span class="cap">Estimated duration</span><br><span class="num big" id="fp-est">–</span> <span class="muted" id="fp-estd"></span></span>
+        <button class="btn primary" id="fp-start" disabled>Start profile</button>
+      </div>
+      <p class="note" id="fp-why"></p>
+    </div>
+
+    <div class="panel" id="fpgPanel">
+      <h2 class="fpghead">Gripper <span class="sub" id="fpgState"></span><button class="btn" id="fpgAct">Activate</button></h2>
+      <div class="gc">
+        <label for="fpgPos">Position rPR</label><input type="range" id="fpgPos" min="0" max="255" value="0"><span class="num" id="fpgPosV">0</span>
+        <label for="fpgSpd">Speed rSP</label><input type="range" id="fpgSpd" min="0" max="255" value="20"><span class="num" id="fpgSpdV">20</span>
+        <label for="fpgFrc">Force rFR</label><input type="range" id="fpgFrc" min="0" max="255" value="0"><span class="num" id="fpgFrcV">0</span>
+      </div>
+      <div class="op-actions">
+        <button class="btn" id="fpgOpen">Open</button>
+        <button class="btn" id="fpgClose">Close</button>
+        <button class="btn" id="fpgGo">Go to position</button>
+        <span class="jog" role="group" aria-label="Step the position">
+          <button class="btn ghost" data-step="-10" title="Open by 10">−10</button><button class="btn ghost" data-step="-1" title="Open by 1">−1</button><button class="btn ghost" data-step="1" title="Close by 1">+1</button><button class="btn ghost" data-step="10" title="Close by 10">+10</button>
+        </span>
+      </div>
+    </div>
+  </div>
+
+  <div class="collect">
+    <div class="col">
+      <div class="panel">
+        <h2>Profile plan</h2>
+        <div class="form">
+          <label for="fp-gser">Gripper serial</label><input id="fp-gser" placeholder="not reported (optional)">
+          <span class="hint">Names the profile: force_profiles/2F-85_&lt;serial&gt;.csv. A profile already there is kept: the new one gets the date in its name.</span>
+          <label>Fingers</label><span class="val" id="fp-fingers">–</span>
+          <label>Lines</label><span class="val">All 7 · L0–L6 · L3 needed</span>
+          <label>Speeds rSP</label><span class="val">0, 25, 50, …, 250</span>
+          <label>Force rFR</label><span class="val">1 · standard</span>
+          <label for="fp-rep">Grips per speed</label><input id="fp-rep" type="number" min="1" max="50" value="5">
+          <span class="hint">The profile keeps the median of these grips.</span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Load cell <span class="sub" id="fgSub"></span></h2>
+        <div class="fgnow"><span class="cap">Force now</span><span class="num fgbig" id="fgNow">–</span><span class="muted num" id="fgRatio"></span></div>
+        <div class="op-actions" style="margin-top:6px">
+          <button class="btn" id="fgZero" title="Take the zero with nothing pressing the load cell">Zero</button>
+          <button class="btn ghost" id="fgDetect">Detect again</button>
+        </div>
+        <p class="note" id="fgMsg" aria-live="polite"></p>
+        <div class="form" style="margin-top:10px">
+          <label>Phidget</label><span class="val" id="fgDev">–</span>
+          <label for="fgSerial">Serial, channel</label><span class="fgpair"><input id="fgSerial" placeholder="any"><input id="fgChannel" type="number" min="0" max="7" value="0" aria-label="Channel"></span>
+          <span class="hint">Used by Detect again. Empty serial: the first Phidget bridge found.</span>
+          <label>Gain</label><span class="val" id="fgGain">not set</span>
+        </div>
+        <h2 style="margin-top:14px">Set the gain <span class="sub">once per load cell, saved on this PC</span></h2>
+        <div class="form">
+          <label for="fgCap">From the data sheet</label>
+          <span class="fgpair"><input id="fgCap" type="number" min="0" step="any" placeholder="N" aria-label="Capacity (N)"><input id="fgOut" type="number" min="0" step="any" placeholder="mV/V" aria-label="Rated output (mV/V)"><button class="btn" id="fgRated">Set</button></span>
+          <span class="hint">Capacity in N and rated output in mV/V of the load cell.</span>
+          <label for="fgMass">With a known mass</label>
+          <span class="fgpair"><input id="fgMass" type="number" min="0" step="any" placeholder="kg" aria-label="Mass (kg)"><button class="btn" id="fgCal">Calibrate</button></span>
+          <span class="hint">Press Zero with nothing on the load cell, lay the mass on it where the fingers press, then press Calibrate. More precise than the data sheet.</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="col">
+      <div class="panel">
+        <h2>Force vs time <span class="sub" id="fpTraceSub">current grip, from the load cell's zero before the close</span></h2>
+        <div class="plot"><canvas id="fpTrace"></canvas></div>
+        <div class="legend">
+          <span><i class="bg-f0"></i>Load cell</span>
+          <span><i class="band band-base"></i>Baseline: the zero</span>
+          <span><i class="band band-read"></i>Read window (median)</span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Grip force vs speed <span class="sub">one curve per line: median of its grips · dots: every grip</span></h2>
+        <div class="ctl" style="margin-bottom:6px">
+          <label class="chk"><input type="checkbox" id="fpCmp" checked> Compare with the profile chosen on the Setup tab (dashed)</label>
+        </div>
+        <div class="plot"><canvas id="fpCurve" class="tall"></canvas></div>
+        <div class="legend" id="fpCurveLeg"></div>
+      </div>
+
+      <div class="panel">
+        <h2>Profile <span class="sub" id="fpTabSub">median force (N) of each line and speed, as it will be saved</span></h2>
+        <div class="tbl"><table><thead id="fpTabHead"></thead><tbody id="fpTabRows"></tbody></table></div>
+        <p class="note">A line is saved once it has every speed; until then the calibrator estimates it from the others. L3, the standard line, must be complete.</p>
+        <div class="op-actions" id="fpDone"></div>
+      </div>
+
+      <div class="panel">
+        <h2>Grip log <span class="sub">every grip, latest first · saved to grips.csv as it runs</span></h2>
+        <div class="tbl log"><table>
+          <thead><tr><th>#</th><th>Line</th><th class="n">Grip</th><th class="n">rSP</th><th class="n">Force (N)</th><th class="n">Peak (N)</th><th class="n">Contact gPO</th><th>Check</th></tr></thead>
+          <tbody id="fpLog"></tbody>
+        </table></div>
+      </div>
     </div>
   </div>
 </section>

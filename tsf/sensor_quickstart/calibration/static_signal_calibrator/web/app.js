@@ -19,6 +19,8 @@ const S = {
   timing: { baseline_s: 0.5, hold_s: 5.0, read_s: 0.5, wait_min_s: 2.0, wait_max_s: 5.0 },
   tab: "setup",
   profiles: [], defaultProfile: "",
+  // the force profile run (Force profile tab): its grips, and the load cell trace of the current or last grip
+  pgrips: new Map(), porder: [], trace: { id: -1, p: [] }, pDone: null, pLogKey: null,
 };
 
 /* ------------------------------------------------------------ socket --- */
@@ -31,7 +33,8 @@ function connect() {
     const m = JSON.parse(e.data);
     if (m.type === "hello") {
       S.grips.clear(); S.order = []; S.fits = null; S.files = null; S.logKey = null;
-      S.timing = m.timing;
+      S.pgrips.clear(); S.porder = []; S.pDone = null; S.pLogKey = null;
+      S.timing = m.timing; fpEstimate();
       S.profiles = m.profiles || []; S.defaultProfile = m.default_profile || "";
       fillProfiles(m.profile); estimate();
       for (const ev of m.events) applyEvent(ev);
@@ -42,6 +45,7 @@ function connect() {
       for (const ev of m.events) applyEvent(ev);
       S.state = m.state;
       applyLive(m.live);
+      applyTrace(m.trace);
       liveTick(m.now);
       touchTick(m.now);
     }
@@ -61,6 +65,20 @@ function applyEvent(ev) {
     const dir = S.state && S.state.out_dir; if (dir) D.name = dir.split(/[\/]/).pop();
     if (S.tab === "collect" && ev.outcome !== "error") showTab("results"); else if (S.tab === "results") loadSessions();
   }
+  // the force profile run
+  else if (ev.type === "preset") { S.pgrips.clear(); S.porder = []; S.pDone = null; }
+  else if (ev.type === "pgrip") { S.pgrips.set(ev.grip.index, ev.grip); S.porder.push(ev.grip.index); }
+  else if (ev.type === "pdiscard") { for (const i of ev.indices) { const g = S.pgrips.get(i); if (g) g.discarded = true; } }
+  else if (ev.type === "pdone") {
+    S.pDone = ev;
+    // the new profile is listed on the Setup tab at once
+    if (ev.profiles && ev.profiles.length) { S.profiles = ev.profiles; fillProfiles(); }
+  }
+}
+function applyTrace(tr) {
+  if (!tr) return;
+  if (tr.reset || tr.id !== S.trace.id) S.trace = { id: tr.id, p: [] };
+  S.trace.p.push(...tr.p);
 }
 function applyLive(l) {
   if (!l) return;
@@ -72,8 +90,8 @@ function applyLive(l) {
 
 /* --------------------------------------------------------------- tabs --- */
 function showTab(id) {
-  S.tab = id;
-  for (const v of ["setup", "collect", "results"]) { $("view-" + v).hidden = v !== id; $("tab-" + v).setAttribute("aria-selected", String(v === id)); }
+  S.tab = id; S.lastPCount = null;     // the plots of a hidden tab have no size: drawn again when shown
+  for (const v of ["setup", "collect", "results", "profile"]) { $("view-" + v).hidden = v !== id; $("tab-" + v).setAttribute("aria-selected", String(v === id)); }
   if (id === "results") loadSessions(); else render();
 }
 document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
@@ -210,7 +228,7 @@ function fillFormFromState(first) {
     if (c.auto_name || c.sensor === st.default_sensor) autoName = c.sensor;
   }
   fillFromDevices(first && st.cfg);
-  if (first && st.phase !== "setup") showTab(st.phase === "done" || st.phase === "stopped" ? "results" : "collect");
+  if (first && st.phase !== "setup") showTab(st.mode === "profile" ? "profile" : st.phase === "done" || st.phase === "stopped" ? "results" : "collect");
 }
 function estimate() {
   const c = cfgFromForm(), npos = c.socks === "full" ? 1 : 7, n = npos * 11 * c.repeats;
@@ -344,42 +362,58 @@ function renderSetup() {
 /* --------------------------------------------------------- collection --- */
 function activeGrips() { return S.order.map(i => S.grips.get(i)).filter(g => g && !g.discarded); }
 
-function renderOperator() {
-  const st = S.state, p = st.prompt, a = $("opActions"), panel = $("opPanel");
+/* The operator panel of the Collection tab (pre "") and of the Force profile
+   tab (pre "fp-"): the same guidance, line by line. Each shows its own kind of
+   run; while the other kind runs, it says where to follow it. */
+function renderOperator(pre = "") {
+  const st = S.state, kind = pre ? "profile" : "calibration", mine = st.mode === kind;
+  const E = id => $(pre + id), p = st.prompt, a = E("opActions"), panel = E("opPanel");
+  const busy = !["setup", "done", "stopped", "error"].includes(st.phase);
+  if (!mine && st.phase !== "setup") {
+    const other = kind === "profile" ? "a calibration" : "a force profile", tab = kind === "profile" ? "Collection" : "Force profile";
+    panel.classList.remove("attn", "fault");
+    E("opStep").textContent = busy ? `${other[2].toUpperCase()}${other.slice(3)} is running` : "Not started";
+    E("opMsg").textContent = busy ? `The gripper is busy with ${other}: follow it on the ${tab} tab.`
+      : pre ? "Set the plan and the load cell below, then press Start profile." : "Set up the test on the Setup tab, then press Start collection.";
+    if (a.dataset.html) { a.innerHTML = ""; a.dataset.html = ""; }
+    [E("padF0"), E("padF1")].forEach(el => { el.innerHTML = Array.from({ length: 28 }, () => "<i></i>").join(""); });
+    renderTouchHint(pre);
+    return;
+  }
   panel.classList.toggle("attn", st.phase === "waiting" || st.phase === "done");
   panel.classList.toggle("fault", !!(p && p.kind === "fault") || st.phase === "error");
   const cur = st.current, npos = st.positions.length;
-  const stopBtn = `<button class="btn danger" id="aStop" title="Ends the session now, the gripper opens, and analyses what was recorded">Stop and save</button>`;
-  let step = "Not started", msg = "Set up the test on the Setup tab, then press Start collection.", btns = "";
+  const stopBtn = `<button class="btn danger" id="${pre}aStop" title="Ends the session now, the gripper opens, and ${pre ? "saves the lines measured" : "analyses what was recorded"}">Stop and save</button>`;
+  let step = "Not started", msg = pre ? "Set the plan and the load cell below, then press Start profile." : "Set up the test on the Setup tab, then press Start collection.", btns = "";
   if (st.phase === "waiting") {
     step = `Position ${st.progress.pos_index + 1} of ${npos} · waiting for you`;
     msg = p.text;
-    btns = `<button class="btn primary" id="aGo">Start ${esc(p.position)}</button>` + (p.previous ? `<button class="btn ghost" id="aRedoL">Redo ${esc(p.previous)}</button>` : "") + stopBtn;
+    btns = `<button class="btn primary" id="${pre}aGo">Start ${esc(p.position)}</button>` + (p.previous ? `<button class="btn ghost" id="${pre}aRedoL">Redo ${esc(p.previous)}</button>` : "") + stopBtn;
   } else if (st.phase === "running" || st.phase === "paused") {
     step = cur ? `${posName(cur.position)} · sweep ${cur.rep + 1} of ${st.cfg.repeats} · rSP ${cur.speed}` : `Position ${st.progress.pos_index + 1} of ${npos}`;
     msg = st.phase === "paused" ? p.text : (S.pausing ? "Pausing after this grip. The gripper opens first." : "Running. Keep hands clear of the gripper.");
-    btns = (st.phase === "paused" ? `<button class="btn primary" id="aResume">Resume</button>` : `<button class="btn" id="aPause">Pause after this grip</button>`)
-      + (st.phase === "paused" && p && p.redo ? `<button class="btn ghost" id="aRedoL">Redo ${esc(p.redo)}</button>` : "")
-      + `<button class="btn ghost" id="aRedo">Redo last grip</button>` + stopBtn;
+    btns = (st.phase === "paused" ? `<button class="btn primary" id="${pre}aResume">Resume</button>` : `<button class="btn" id="${pre}aPause">Pause after this grip</button>`)
+      + (st.phase === "paused" && p && p.redo ? `<button class="btn ghost" id="${pre}aRedoL">Redo ${esc(p.redo)}</button>` : "")
+      + `<button class="btn ghost" id="${pre}aRedo">Redo last grip</button>` + stopBtn;
   } else if (st.phase === "analysing") { step = "Analysing"; msg = p ? p.text : ""; }
   else if (st.phase === "done" || st.phase === "stopped" || st.phase === "error") {
     step = st.phase === "done" ? "Collection complete" : st.phase === "stopped" ? "Collection stopped" : "Error";
-    msg = p ? p.text : st.error || ""; btns = S.files ? `<button class="btn primary" id="aRes">See results</button>` : "";
+    msg = p ? p.text : st.error || ""; btns = S.files && !pre ? `<button class="btn primary" id="aRes">See results</button>` : "";
+    if (pre && st.phase !== "error") step = st.phase === "done" ? "Profile complete" : "Profile stopped";
   }
   if (st.phase !== "paused") S.pausing = S.pausing && st.phase === "running";
-  $("opStep").textContent = step; $("opMsg").textContent = msg;
+  E("opStep").textContent = step; E("opMsg").textContent = msg;
   if (a.dataset.html !== btns) {
     a.innerHTML = btns; a.dataset.html = btns;
     // the buttons are rebuilt in place when the phase changes: a click in the
     // first 0.6 s is dropped, so a click meant for "Pause" cannot land on "Start L(n+1)"
     const built = Date.now();
-    const on = (id, f) => { const el = $(id); if (el) el.onclick = () => { if (Date.now() - built > 600) f(); }; };
+    const on = (id, f) => { const el = $(id === "aRes" ? id : pre + id); if (el) el.onclick = () => { if (Date.now() - built > 600) f(); }; };
     on("aGo", () => send("continue"));
     on("aRedoL", () => {
       // a whole line of grips is discarded: ask first
       const name = st.phase === "waiting" ? p.previous : p.redo;
-      const key = q => q == null ? "full pad" : Number.isInteger(q) ? "L" + q : `L${Math.floor(q)}-${Math.ceil(q)}`;
-      const n = activeGrips().filter(g => key(g.position) === name).length;
+      const n = Object.values(st.progress.cells[name] || {}).reduce((s, c) => s + c[0], 0);
       if (!n || confirm(`Redo ${name}: its ${n} recorded grip${n > 1 ? "s are" : " is"} discarded. Continue?`)) send("redo_line");
     });
     on("aPause", () => { S.pausing = true; send("pause"); });
@@ -390,8 +424,8 @@ function renderOperator() {
   }
   // pads
   const pos = st.phase === "waiting" ? (p.position === "full pad" ? null : +p.position.slice(1)) : cur ? cur.position : undefined;
-  const doneRows = new Set(activeGrips().map(g => g.position));
-  ["padF0", "padF1"].forEach((id, pad) => {
+  const doneRows = new Set(Object.keys(st.progress.cells).map(n => n === "full pad" ? null : +n.slice(1)));
+  [pre + "padF0", pre + "padF1"].forEach((id, pad) => {
     let h = "";
     for (let t = 0; t < 28; t++) {
       const r = t >> 2, on = pos === null || (pos !== undefined && r === pos), dn = doneRows.has(r) || doneRows.has(null);
@@ -400,18 +434,21 @@ function renderOperator() {
     }
     $(id).innerHTML = h;
   });
-  renderTouchHint();
+  renderTouchHint(pre);
 }
 
-function renderProgress() {
-  const st = S.state, pr = st.progress;
+function renderProgress(pre = "") {
+  const E = id => $(pre + id), st0 = S.state, mine = st0.mode === (pre ? "profile" : "calibration");
+  // the other kind of run: this tab's progress is empty
+  const st = mine ? st0 : { ...st0, positions: [], current: null, cfg: null,
+    progress: { done: 0, total: 0, elapsed: 0, remaining: null, avg_grip: 0, sock_move: 0, cells: {} } }, pr = st.progress;
   const pct = pr.total ? pr.done / pr.total * 100 : 0;
-  $("pFill").style.width = pct.toFixed(1) + "%";
-  $("pDone").textContent = `${pr.done} / ${pr.total}`; $("pPct").textContent = `${pct.toFixed(0)} % of grips`;
-  $("pEl").textContent = mmss(pr.elapsed);
-  $("pRem").textContent = pr.remaining == null ? (st.phase === "done" ? "0:00" : "–") : "≈ " + mmss(pr.remaining);
-  $("pEnd").textContent = pr.remaining == null ? "" : `ends ~${new Date(Date.now() + pr.remaining * 1000).toTimeString().slice(0, 5)}`;
-  $("pSub").textContent = pr.total ? `${pr.avg_grip.toFixed(1)} s per grip · sock move ≈ ${Math.round(pr.sock_move)} s` : "";
+  E("pFill").style.width = pct.toFixed(1) + "%";
+  E("pDone").textContent = `${pr.done} / ${pr.total}`; E("pPct").textContent = `${pct.toFixed(0)} % of grips`;
+  E("pEl").textContent = mmss(pr.elapsed);
+  E("pRem").textContent = pr.remaining == null ? (st.phase === "done" && mine ? "0:00" : "–") : "≈ " + mmss(pr.remaining);
+  E("pEnd").textContent = pr.remaining == null ? "" : `ends ~${new Date(Date.now() + pr.remaining * 1000).toTimeString().slice(0, 5)}`;
+  E("pSub").textContent = pr.total ? `${pr.avg_grip.toFixed(1)} s per grip · ${pre ? "indenter" : "sock"} move ≈ ${Math.round(pr.sock_move)} s` : "";
   const reps = st.cfg ? st.cfg.repeats : 1, cur = st.current;
   let h = `<span></span>` + SPEEDS.map(s => `<span class="h">${s}</span>`).join("") + `<span class="h">rSP</span>`;
   for (const name of st.positions) {
@@ -427,7 +464,7 @@ function renderProgress() {
     }
     h += `<span class="rs">${n}/${reps * 11}</span>`;
   }
-  $("matrix").innerHTML = h;
+  E("matrix").innerHTML = h;
 }
 
 function renderGripper() {
@@ -435,8 +472,8 @@ function renderGripper() {
   $("gSP").textContent = cur ? cur.speed : "–";
   $("gPO").textContent = gs.gPO ?? "–";
   $("gOBJ").textContent = gs.gOBJ == null ? "–" : `${gs.gOBJ} · ${["moving", "object (opening)", "object", "at position"][gs.gOBJ]}`;
-  $("gG").textContent = cur ? cur.grip_force.toFixed(1) + " N" : "–";
-  $("gF").textContent = cur ? cur.force_per_taxel.toFixed(1) + " N" : "–";
+  $("gG").textContent = cur && cur.grip_force != null ? cur.grip_force.toFixed(1) + " N" : "–";
+  $("gF").textContent = cur && cur.force_per_taxel != null ? cur.force_per_taxel.toFixed(1) + " N" : "–";
   const ph = cur ? cur.phase : null;
   $("phase").innerHTML = PHASES.map(([k, l]) => `<span class="${k === ph ? "on" : ""}">${l}</span>`).join("");
 }
@@ -589,11 +626,11 @@ function touchTick(now) {
   }
 }
 const touchOf = i => TB.now && TB.base ? Math.max(0, TB.now[i] - TB.base[i] - TOUCH_MIN + 1) : 0;
-function renderTouchHint() {
-  const el = $("padHint"); if (!el) return;
+function renderTouchHint(pre = "") {
+  const el = $(pre + "padHint"); if (!el) return;
   const tot = [0, 1].map(p => { let s = 0; for (let t = 0; t < 28; t++) s += touchOf(p * 28 + t); return s; });
   const busy = !!(S.state && S.state.current && ["closing", "hold", "opening"].includes(S.state.current.phase));
-  document.querySelectorAll(".padlbl").forEach((e, p) => e.classList.toggle("touch", tot[p] > 0 && !busy));
+  el.parentElement.querySelectorAll(".padlbl").forEach((e, p) => e.classList.toggle("touch", tot[p] > 0 && !busy));
   if (!TB.now) { el.textContent = "No TSF data"; return; }
   if (busy) { el.textContent = "Gripping"; return; }
   const big = tot[0] > tot[1] ? 0 : 1;
@@ -1004,18 +1041,194 @@ $("dShowFit").onchange = $("dShowOut").onchange = () => renderData();
 document.querySelectorAll("#dColorSeg button").forEach(b => b.onclick = () => { D.colorBy = b.dataset.v; document.querySelectorAll("#dColorSeg button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); renderData(); });
 document.querySelectorAll("#dMapSeg button").forEach(b => b.onclick = () => { D.mapKey = b.dataset.v; document.querySelectorAll("#dMapSeg button").forEach(x => x.setAttribute("aria-pressed", String(x === b))); drawDataMaps(); });
 
+/* ------------------------------------------------------ force profile --- */
+/* The Force profile tab: a load cell between the line indenters, read by a
+   Phidget bridge, gives the grip force of each line and speed; the runner
+   writes the profile (force_profiles/2F-85_<serial>.csv) when the run ends. */
+const FREE = ph => ["setup", "done", "stopped", "error"].includes(ph);
+let fpTyped = false;    // a gripper serial typed on this tab is kept
+$("fp-gser").addEventListener("input", e => { fpTyped = !!e.target.value.trim(); });
+$("fp-rep").addEventListener("input", () => fpEstimate());
+$("fgZero").onclick = () => send("gauge_zero");
+$("fgDetect").onclick = () => send("gauge_detect", { serial: $("fgSerial").value.trim(), channel: $("fgChannel").value });
+$("fgRated").onclick = () => send("gauge_rated", { capacity_n: $("fgCap").value, output_mv_v: $("fgOut").value });
+$("fgCal").onclick = () => send("gauge_mass", { mass_kg: $("fgMass").value });
+$("fp-start").onclick = () => send("start_profile", { repeats: +$("fp-rep").value || 5, gripper_serial: $("fp-gser").value.trim(),
+  hub_serial: $("s-hser").value.trim(), fingers: [$("s-f0ser").value.trim(), $("s-f1ser").value.trim()], ...S.timing });
+$("fpCmp").onchange = () => drawProfileCurve();
+function fpEstimate() {
+  const t = S.timing, reps = Math.max(1, +$("fp-rep").value || 5), n = 7 * 11 * reps;
+  const grip = t.baseline_s + 1.8 + t.hold_s + t.wait_min_s, s = n * grip + 7 * 45;
+  $("fp-est").textContent = "≈ " + hm(s); $("fp-estd").textContent = `${n} grips × ~${grip.toFixed(1)} s + 7 indenter placements`;
+}
+/* The live load cell force, trimmed at 0 within the noise around it so the
+   reading doesn't flicker between 0.0 and -0.0. A pull beyond the noise (load
+   cell the wrong way round, zero drifted) still shows as negative. */
+const fN = f => `${(f < 0 && f > -1 ? 0 : f).toFixed(1)} N`;
+function renderGauge() {
+  const st = S.state, g = st.gauge || {}, c = g.cfg || {};
+  const led = $("ledGauge");
+  led.className = "led " + (g.ok && g.streaming && g.ready ? "ok" : g.ok ? "warn" : "");
+  $("hdrGauge").textContent = !g.ok ? "not found" : !g.streaming ? "no data" : g.force != null ? fN(g.force) : "no gain";
+  $("fgSub").textContent = g.ok ? (g.streaming ? "streaming" : "no data") : "";
+  $("fgNow").textContent = !g.ok || !g.streaming ? "–" : g.force != null ? fN(g.force) : c.zero_ratio == null && g.ready ? "press Zero" : "set the gain";
+  $("fgRatio").textContent = g.ratio != null ? `${(g.ratio * 1000).toFixed(4)} mV/V` : "";
+  $("fgDev").textContent = g.ok ? `${g.name || "Phidget"}${g.serial ? " · serial " + g.serial : ""} · channel ${g.channel ?? 0}` : (g.error || "not found");
+  $("fgGain").textContent = g.ready ? `${Math.round(c.gain_N_per_VV).toLocaleString("en-US").replace(/,/g, " ")} N per V/V · ${c.method || ""}${c.calibrated && c.calibrated !== "simulated" ? " · " + c.calibrated.replace("T", " ") : ""}` : "not set: see below";
+  const m = $("fgMsg"); m.textContent = g.msg ? g.msg.text : ""; m.className = "note" + (g.msg ? (g.msg.ok ? " ok" : " bad") : "");
+  const free = FREE(st.phase);
+  $("fgDetect").disabled = !free;
+  $("fgZero").disabled = !g.ok || !g.streaming;
+  $("fgCal").disabled = !g.ok || !g.streaming || !(free || st.mode !== "profile");
+  $("fgRated").disabled = !(free || st.mode !== "profile");
+  if (!$("fgSerial").value && document.activeElement !== $("fgSerial") && c.phidget_serial) $("fgSerial").value = c.phidget_serial;
+  // the plan
+  const gr = st.conn.gripper, tsf = st.conn.tsf;
+  if (!fpTyped && document.activeElement !== $("fp-gser")) $("fp-gser").value = gr.serial || $("s-gser").value || "";
+  $("fp-fingers").textContent = (tsf.fingers || []).some(Boolean) ? tsf.fingers.map(f => f || "?").join(", ") : "not reported (the TSF is not needed)";
+  const why = !free ? "A run is in progress." : !g.ok ? "Connect the load cell first (Detect again)." : !g.streaming ? "The load cell sends no data."
+    : !g.ready ? "Set the gain of the load cell first." : !gr.ok ? "Connect the gripper first (Setup tab)." : !gr.activated ? "Activate the gripper first, jaws empty (Setup tab)." : "";
+  $("fp-start").disabled = !!why; $("fp-why").textContent = why;
+}
+/* The gripper panel of the Force profile tab: like the one of the Results tab,
+   and also while a profile run waits for the operator or is paused, to hold
+   the load cell while placing it on the line. */
+for (const id of ["fpgPos", "fpgSpd", "fpgFrc"]) $(id).oninput = () => { $(id + "V").textContent = $(id).value; };
+const fpgMove = pos => { $("fpgPos").value = pos; $("fpgPosV").textContent = pos; send("move", { position: pos, speed: +$("fpgSpd").value, force: +$("fpgFrc").value }); };
+$("fpgOpen").onclick = () => fpgMove(0);
+$("fpgClose").onclick = () => fpgMove(255);
+$("fpgGo").onclick = () => fpgMove(+$("fpgPos").value);
+$("fpgAct").onclick = () => send("activate");
+// a step starts from where the gripper was last sent (gPR), not from the slider: after
+// a reload, or a move from another tab, the slider can be far from the gripper
+const fpgTarget = () => { const gs = S.state && S.state.conn.gripper.status || {}; return gs.gPR ?? +$("fpgPos").value; };
+document.querySelectorAll("#fpgPanel .jog button").forEach(b => b.onclick = () => fpgMove(Math.max(0, Math.min(255, fpgTarget() + +b.dataset.step))));
+let fpgSynced = false;      // the slider starts at the gripper's position once per page load
+function renderProfileGripper() {
+  const st = S.state, g = st.conn.gripper, gs = g.status || {};
+  const free = FREE(st.phase), waiting = st.mode === "profile" && ["waiting", "paused"].includes(st.phase);
+  const why = !g.ok ? "No gripper connected." : g.activating ? "Activating… the fingers open and close fully."
+    : !free && !waiting ? (st.mode === "profile" ? "A grip is running: the run moves the gripper. Pause it to move the gripper." : "A calibration is running: the gripper is controlled by it.")
+    : !g.activated ? "Activate the gripper first, jaws empty." : "";
+  $("fpgState").textContent = why || g.error || "";     // only when something blocks the controls
+  if (!fpgSynced && gs.gPR != null) { fpgSynced = true; $("fpgPos").value = gs.gPR; $("fpgPosV").textContent = gs.gPR; }
+  $("fpgAct").disabled = !g.ok || !free || g.activating;    // activation moves the jaws fully: not with the load cell placed
+  $("fpgAct").textContent = g.activated ? "Activate again" : "Activate";
+  for (const b of $("fpgPanel").querySelectorAll(".op-actions button")) b.disabled = !!why;
+}
+function pGrips() { return S.porder.map(i => S.pgrips.get(i)).filter(g => g && !g.discarded); }
+// {"L3": {rSP: {median, n}}} of the kept grips, as force_profile.table
+function pTable() {
+  const by = {};
+  for (const g of pGrips()) if (g.ok) ((by["L" + g.position] ||= {})[g.speed] ||= []).push(g.force);
+  const out = {};
+  for (const [l, cells] of Object.entries(by)) { out[l] = {}; for (const [s, v] of Object.entries(cells)) out[l][s] = { median: median(v), n: v.length }; }
+  return out;
+}
+const lineHue = k => posHue(k, 7);
+function drawProfileTrace() {
+  const st = S.state, cfg = S.timing, P = S.trace.p;
+  const cur = st.mode === "profile" && st.current ? st.current : null;
+  const last = S.porder.length ? S.pgrips.get(S.porder[S.porder.length - 1]) : null;
+  const g = cur || last;
+  const { ctx, w, h } = fitCanvas($("fpTrace")), box = { L: 46, T: 8, W: w - 56, H: h - 36 };
+  const t0 = g && g.t_close ? g.t_close - cfg.baseline_s : P.length ? P[0][0] : 0;
+  const XMAX = Math.max(Math.ceil(cfg.baseline_s + 2.5 + cfg.hold_s + cfg.wait_min_s), P.length ? Math.ceil(P[P.length - 1][0] - t0 + .5) : 0);
+  let yMax = 10; for (const q of P) yMax = Math.max(yMax, q[1]);
+  const ys = niceStep(yMax * 1.1, 4); yMax = Math.ceil(yMax * 1.1 / ys) * ys;
+  const X = v => box.L + Math.max(0, Math.min(XMAX, v - t0)) / XMAX * box.W, Y = v => box.T + box.H - Math.max(-yMax * .05, v) / yMax * box.H;
+  if (g && g.t_close) { ctx.fillStyle = "rgba(160,170,200,.12)"; ctx.fillRect(X(g.t_close - cfg.baseline_s), box.T, X(g.t_close) - X(g.t_close - cfg.baseline_s), box.H); }
+  const rd = g && g.t_contact ? [g.t_contact + cfg.hold_s - cfg.read_s, g.t_contact + cfg.hold_s] : null;
+  if (rd && (!cur || st.now > rd[0])) { ctx.fillStyle = "rgba(233,69,96,.2)"; ctx.fillRect(X(rd[0]), box.T, X(Math.min(rd[1], cur ? st.now : rd[1])) - X(rd[0]), box.H); }
+  axes(ctx, box, XMAX, yMax, "Time since grip start (s)", "Force (N)", { xstep: 1, ystep: ys });
+  ctx.strokeStyle = css("--f0"); ctx.lineWidth = 1.8; ctx.lineJoin = "round"; ctx.beginPath();
+  P.forEach((q, i) => ctx[i ? "lineTo" : "moveTo"](X(q[0]), Y(q[1]))); ctx.stroke();
+  if (!cur && last && last.force != null && rd) {
+    ctx.strokeStyle = css("--ok"); ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(X(rd[0]), Y(last.force)); ctx.lineTo(X(rd[1]), Y(last.force)); ctx.stroke();
+    ctx.fillStyle = css("--fg"); ctx.font = "600 12px " + css("--mono"); ctx.textAlign = "right"; ctx.textBaseline = "bottom";
+    ctx.fillText(`${last.force.toFixed(1)} N`, X(rd[0]) - 6, Y(last.force) - 4);
+  }
+  $("fpTraceSub").textContent = g ? `${cur ? "current" : "last"} grip ${g.index} · L${g.position} · rSP ${g.speed} · from the load cell's zero before the close` : "current grip, from the load cell's zero before the close";
+}
+function drawProfileCurve() {
+  if (S.tab !== "profile") return;
+  const grips = pGrips().filter(g => g.ok), tab = pTable();
+  const cmp = $("fpCmp").checked ? S.profiles.find(x => x.name === $("s-profile").value && !x.error) : null;
+  let yMax = 20; for (const g of grips) yMax = Math.max(yMax, g.force);
+  if (cmp && cmp.line_forces) for (const r of Object.values(cmp.line_forces)) for (const [, f] of r) yMax = Math.max(yMax, f);
+  else if (cmp) for (const r of cmp.rows) yMax = Math.max(yMax, ...r.slice(1));
+  const ys = niceStep(yMax * 1.1, 5); yMax = Math.ceil(yMax * 1.1 / ys) * ys;
+  const { ctx, w, h } = fitCanvas($("fpCurve")), box = { L: 50, T: 8, W: w - 60, H: h - 38 };
+  const X = v => box.L + v / 250 * box.W, Y = v => box.T + box.H - Math.max(0, v) / yMax * box.H;
+  axes(ctx, box, 250, yMax, "Speed rSP", "Grip force (N)", { xstep: 25, ystep: ys });
+  if (cmp) {
+    ctx.setLineDash([5, 4]); ctx.lineWidth = 1.2;
+    const series = cmp.line_forces ? Object.entries(cmp.line_forces).map(([l, r]) => [+l.slice(1), r]) : [[null, cmp.rows.map(r => [r[0], r[1]])]];
+    for (const [k, r] of series) {
+      ctx.strokeStyle = k == null ? css("--fg3") : lineHue(k); ctx.globalAlpha = .55; ctx.beginPath();
+      r.forEach(([s, f], i) => ctx[i ? "lineTo" : "moveTo"](X(s), Y(f))); ctx.stroke();
+    }
+    ctx.setLineDash([]); ctx.globalAlpha = 1;
+  }
+  for (const g of grips) {
+    ctx.fillStyle = lineHue(g.position); ctx.globalAlpha = .6;
+    ctx.beginPath(); ctx.arc(X(g.speed + (g.position - 3) * 1.2), Y(g.force), 2.4, 0, 7); ctx.fill();
+  }
+  ctx.globalAlpha = 1; ctx.lineWidth = 2;
+  for (const [l, cells] of Object.entries(tab).sort()) {
+    const pts = Object.entries(cells).map(([s, c]) => [+s, c.median]).sort((a, b) => a[0] - b[0]);
+    ctx.strokeStyle = lineHue(+l.slice(1)); ctx.beginPath(); pts.forEach(([s, f], i) => ctx[i ? "lineTo" : "moveTo"](X(s), Y(f))); ctx.stroke();
+  }
+  $("fpCurveLeg").innerHTML = Array.from({ length: 7 }, (_, k) => `<span><i style="background:${lineHue(k)}"></i>L${k}${tab["L" + k] ? "" : " <span class='muted'>(not yet)</span>"}</span>`).join("")
+    + (cmp ? `<span><i style="background:var(--fg3)"></i>${esc(cmp.name)} (dashed)</span>` : "");
+}
+function renderProfileTable() {
+  const tab = pTable(), lines = Array.from({ length: 7 }, (_, k) => "L" + k);
+  const full = l => tab[l] && SPEEDS.every(s => tab[l][s]);
+  $("fpTabHead").innerHTML = `<tr><th class="n">rSP</th>${lines.map(l => `<th class="n"${full(l) ? "" : ' style="opacity:.55"'} title="${full(l) ? "every speed measured: saved" : "not every speed yet: left empty, estimated by the calibrator"}">${l}${full(l) ? " ✓" : ""}</th>`).join("")}</tr>`;
+  $("fpTabRows").innerHTML = SPEEDS.map(s => `<tr><td class="n">${s}</td>${lines.map(l => {
+    const c = tab[l] && tab[l][s];
+    return `<td class="n"${full(l) ? "" : ' style="color:var(--fg3)"'}>${c ? `${c.median.toFixed(1)} <small class="muted">×${c.n}</small>` : "–"}</td>`;
+  }).join("")}</tr>`).join("");
+  const name = S.pDone ? S.pDone.profile : S.state.mode === "profile" && FREE(S.state.phase) ? S.state.profile_file : null;
+  const box = $("fpDone"), html = name ? `<span class="muted">Saved as <b class="num">force_profiles/${esc(name)}.csv</b></span><button class="btn primary" id="fpUse">Use it on the Setup tab</button>` : "";
+  if (box.dataset.html !== html) {
+    box.innerHTML = html; box.dataset.html = html;
+    if (name) $("fpUse").onclick = () => { $("s-profile").value = name; renderProfile(); showTab("setup"); };
+  }
+}
+function renderProfileLog() {
+  const key = S.porder.length + ":" + pGrips().length;
+  if (key === S.pLogKey) return;
+  S.pLogKey = key;
+  const reps = S.state.cfg && S.state.mode === "profile" ? S.state.cfg.repeats : 1;
+  $("fpLog").innerHTML = S.porder.slice().reverse().map(i => S.pgrips.get(i)).filter(Boolean).map(g => {
+    const chk = g.discarded ? `<span class="chipwarn">Redone</span>` : g.flags.length ? `<span class="chipbad">${esc(g.flags.join("; "))}</span>` : `<span class="chipok">OK</span>`;
+    const n = v => v == null ? "–" : v.toFixed(1);
+    return `<tr class="${g.discarded ? "gone" : ""}"><td class="num">${g.index}</td><td>L${g.position}</td><td class="n">${g.rep + 1}/${reps}</td><td class="n">${g.speed}</td><td class="n">${n(g.force)}</td><td class="n">${n(g.peak)}</td><td class="n">${g.contact_gpo ?? "–"}</td><td>${chk}</td></tr>`;
+  }).join("");
+}
+
 /* ------------------------------------------------------------- render --- */
 let lastHeavy = 0;
 function render() {
   if (!S.state) return;
   renderSetup();
+  renderGauge();
   if (S.tab === "collect") {
     renderOperator(); renderProgress(); renderGripper(); drawCountTime();
     const now = performance.now();
     if (now - lastHeavy > 900 || S.lastCount !== S.order.length) { lastHeavy = now; S.lastCount = S.order.length; drawScatter(); drawLiveDists(); renderLog(); }
   } else if (S.tab === "results") { renderLive(); renderGripperPanel(); }
+  else if (S.tab === "profile") {
+    renderOperator("fp-"); renderProgress("fp-"); renderProfileGripper(); drawProfileTrace();
+    const key = `${S.porder.length}:${pGrips().length}:${S.pDone ? S.pDone.profile : ""}:${S.state.profile_file}`;
+    if (S.lastPCount !== key) { S.lastPCount = key; S.pLogKey = null; drawProfileCurve(); renderProfileTable(); renderProfileLog(); }
+  }
 }
-window.addEventListener("resize", () => { S.lastCount = -1; render(); renderData(); });
+window.addEventListener("resize", () => { S.lastCount = -1; S.lastPCount = null; render(); renderData(); });
 estimate();
+fpEstimate();
 connect();
 if (/^#(data|results)/.test(location.hash)) showTab("results");
+else if (/^#profile/.test(location.hash)) showTab("profile");

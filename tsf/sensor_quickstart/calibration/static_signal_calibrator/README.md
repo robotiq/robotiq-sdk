@@ -15,8 +15,11 @@ a web page, like the TSF web viewer.
 
 ## Run it
 
-Set up the quickstart once (`run_web_viewer.bat` or `run_web_viewer.sh` in
-`sensor_quickstart`), then:
+Run the launcher. On the first run it sets up the quickstart's Python
+environment (`sensor_quickstart/.venvSimpleCheck`) with the quickstart's
+requirements and the calibrator's own ([requirements_calibrator.txt](requirements_calibrator.txt)),
+which needs the internet; Python 3.10 or newer must be installed
+(`run_web_viewer.bat` can install it on Windows):
 
 | Windows | Linux |
 | --- | --- |
@@ -26,7 +29,7 @@ The page opens at <http://localhost:8090>. With nothing plugged in,
 `run_static_signal_calibrator.bat --sim` runs on a simulated TSF and gripper
 (`--sim-speed 20` runs it 20 times faster).
 
-The page has three tabs:
+The page has four tabs:
 
 1. **Setup**: the TSF and the gripper are detected (gripper slave ID 9).
    Activate the gripper with its jaws empty: an activation with the socks
@@ -60,6 +63,9 @@ The page has three tabs:
    panel activates the gripper and moves it to a position at the speed and force set, or opens and closes it, to press
    an object on the pads; it works only between sessions. Opening the page at
    `http://localhost:8090/#results` shows this tab directly.
+4. **Force profile**: measures the [force profile](#force-profile) of your
+   gripper with a load cell, line by line like the collection
+   (`http://localhost:8090/#profile`).
 
 ## Each grip
 
@@ -101,7 +107,8 @@ the top of the finger, highest on L6 ([calibration.md](../calibration.md),
 section 2.3). A profile therefore gives the force of L3, the standard line,
 at least, and of every line at best.
 
-To make the profile of your gripper:
+To make the profile of your gripper, use the **Force profile** tab (see
+[Measure the force profile](#measure-the-force-profile)), or by hand:
 
 1. Measure its grip force with a load cell between the two line
    indenters, TSF fitted, on L3 at least, on each line L0 to L6 at best, at
@@ -141,6 +148,37 @@ A grip whose force a force sensor measured (column `measured_force_N` of
 `grips.csv`) uses that force instead of the profile, also when rebuilt. The
 calibrator does not measure it itself: it comes from sessions imported from a
 load-cell test.
+
+## Measure the force profile
+
+The Force profile tab runs step 1 above and writes step 2's file. It needs a
+strain-gauge load cell between the two line indenters, read by a Phidget
+bridge input (PhidgetBridge 1046 or VINT DAQ1500), and the
+[Phidget drivers](https://www.phidgets.com/docs/Operating_System_Support).
+The launcher installs the Phidget22 library.
+
+1. **Load cell**: the calibrator finds the Phidget at start (`--gauge-serial`,
+   `--gauge-channel` to choose one). Set its gain once: from the data sheet
+   (capacity in N, rated output in mV/V), or better with a known mass: press
+   **Zero** with nothing on it, lay the mass on it, press **Calibrate**. The
+   gain is saved in `force_gauge.json`, next to the calibrator.
+2. **Plan**: the gripper serial names the profile. Each line runs the sweep
+   rSP 0, 25, …, 250 at rFR 1, 5 times by default. The TSF is not needed.
+3. **Run**: place the indenters on the line the page shows, the load cell
+   between them, press **Start**. While the run waits for you, or is paused,
+   the **Gripper** panel of the tab moves the gripper (position, speed, force,
+   steps of 1 and 10) to hold the load cell while you adjust it; the run opens
+   the gripper fully before its next grip. Pause, redo and stop work as in the
+   collection. Each grip reads the median force 4.5 to 5 s after contact,
+   from the load cell's zero just before the close.
+
+At the end the profile, the median of the grips of each line and speed, is
+written as `force_profiles/2F-85_<serial>.csv` (with the date in its name if
+that file exists) and listed on the Setup page at once. A line without every
+speed is left empty, so it is estimated; without a complete L3 there is no
+profile. The grips are in `data/profile_<serial>_<date>/` (`grips.csv`,
+`raw/`, `session.json`, `force_profile.csv`). With `--sim` the load cell is
+simulated and the profile stays in that folder.
 
 ## Output
 
@@ -259,4 +297,6 @@ the fit method, the force curve and the median free-fit K.
 `python -m pytest calibration/static_signal_calibrator/tests` from
 `sensor_quickstart`: the fit (both methods, the force curve and the K check),
 the extraction, the files, the session list, the live frame and the gripper
-commands of the Results tab, and whole sessions on the simulator.
+commands of the Results tab, and whole sessions on the simulator. For the
+Force profile tab: the load cell's gain, one grip, the profile file, and whole
+profile runs on the simulator.
