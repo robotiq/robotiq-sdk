@@ -210,7 +210,7 @@ def test_profile_run_on_the_simulator_writes_the_profile(tmp_path):
     _run_lines(runner, 7)
     assert runner.phase == "done", runner.prompt
     # without a TSF: the load cell only
-    assert runner.profile_file == "2F-85_C-SIM01" and "Choose it on the Setup tab" in runner.prompt["text"]
+    assert runner.profile_file == "2F-85_C-SIM01" and "Choose it in the test plan" in runner.prompt["text"]
     t = an.load_force_profile("2F-85_C-SIM01", profiles)
     for k in range(7):
         for s in (0, 100, 250):

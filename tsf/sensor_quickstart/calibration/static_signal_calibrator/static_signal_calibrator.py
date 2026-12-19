@@ -53,10 +53,10 @@ def parse_args(argv=None):
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="folder the sessions are saved in")
     ap.add_argument("--force-profile",
                     help="force profile selected at start: a name from force_profiles/ or a CSV path "
-                         f"(rSP,force_N; default {an.DEFAULT_PROFILE}). The Setup page can choose another one. "
+                         f"(rSP,force_N; default {an.DEFAULT_PROFILE}). The test plan of the page can choose another one. "
                          "With --rebuild: replaces the force table saved in the session")
     ap.add_argument("--profiles", type=Path, default=an.PROFILE_DIR,
-                    help="folder of the force profiles listed on the Setup page")
+                    help="folder of the force profiles listed in the test plan of the page")
     ap.add_argument("--gauge-serial", type=int,
                     help="serial number of the Phidget of the load cell (default: the one saved, else any)")
     ap.add_argument("--gauge-channel", type=int, help="bridge channel of the load cell (default: the one saved, else 0)")

@@ -793,7 +793,7 @@ def test_data_path_stays_in_the_data_folder(tmp_path):
 
 
 def test_sensor_name_with_path_characters(tmp_path):
-    # a name typed on the Setup page goes into file names: / : * ? must not lose the session
+    # a name typed in the test plan goes into file names: / : * ? must not lose the session
     runner = _run_session(tmp_path, "full", 1, sensor="A/B:C*?\x00")
     assert runner.phase == "done", runner.prompt
     assert runner.cfg["sensor"] == "A/B:C*?"            # shown as typed, NULs dropped
@@ -822,7 +822,7 @@ def test_default_sensor_name_is_hub_finger0_finger1(tmp_path):
 
 
 def _setup_runner(tmp_path, hub="TSF140-SIM01", fingers=("TSF140-SIM01-0", "TSF140-SIM01-1")):
-    """A runner on the Setup page, with the serials the TSF reports."""
+    """A runner before a session, with the serials the TSF reports."""
     clock = Clock(60.0)
     rig = _sim_rig(clock, FORCE)
     rig.sensor, rig.fingers = hub, list(fingers)

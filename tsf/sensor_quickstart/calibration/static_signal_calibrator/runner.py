@@ -67,7 +67,7 @@ class Runner:
         self.trace_id = -1
         self.profile_file = None            # the profile written by the last profile run
         self.write_profiles = write_profiles  # False (simulation): the profile stays in the session folder
-        self.profiles_dir = profiles_dir    # where the Setup page's force profiles are read
+        self.profiles_dir = profiles_dir    # where the force profiles of the test plan are read
         self.tsf = tsf
         self.gripper = gripper
         self.force_of = force_table
@@ -101,7 +101,7 @@ class Runner:
         self.error = None
         self.activate_error = None          # last failed activation, kept until the next one
         self.stop_requested = False         # set by command("stop"), read inside a grip
-        self.typed = {}                     # serials typed on the Setup page (command "serials")
+        self.typed = {}                     # serials typed in the test plan (command "serials")
         self._last_live = -1.0
         # frames of the last RECENT_S, for the settle check: kept by time, not
         # by count, since the hardware sends far more than 60 frames/s
@@ -374,7 +374,7 @@ class Runner:
     # ---------------------------------------------------------------- plan --
 
     def _select_profile(self, name):
-        """Use the force profile chosen on the Setup page for this session.
+        """Use the force profile chosen in the test plan for this session.
         Without a name (or a profiles folder) the table given at start is kept."""
         if not name or self.profiles_dir is None:
             return True
@@ -382,7 +382,7 @@ class Runner:
             table = an.load_force_profile(name, self.profiles_dir)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             self.phase = "error"
-            self.prompt = {"kind": "error", "text": f"Force profile {name}: {exc}. Fix the file or choose another profile on the Setup page."}
+            self.prompt = {"kind": "error", "text": f"Force profile {name}: {exc}. Fix the file or choose another profile in the test plan."}
             return False
         self.force_of = self.force_table = table
         return True
@@ -426,7 +426,7 @@ class Runner:
         self._event("reset")
 
     def _serials(self, cfg):
-        """(hub, [finger 0, finger 1]): each serial as typed on the Setup page,
+        """(hub, [finger 0, finger 1]): each serial as typed in the test plan,
         or as its device reports it."""
         typed = cfg.get("fingers") if isinstance(cfg.get("fingers"), list) else []
         read = list(getattr(self.tsf, "fingers", None) or [])
@@ -641,8 +641,11 @@ class Runner:
             # activating with something in the jaws calibrates the travel on it
             where = ("the full-pad socks" if pos is None else f"the socks on line {pos}"
                      if self.mode != "profile" else "the indenters and the load cell")
-            return (f"The gripper is not activated. Take {where} off so the jaws are empty, activate it on "
-                    f"the Setup tab, put the socks back, then press Resume. The socks have moved: "
+            if self.mode == "profile":
+                return (f"The gripper is not activated. Take {where} off so the jaws are empty, activate it in "
+                        f"the Gripper panel, put them back, then press Resume.")
+            return (f"The gripper is not activated. Take {where} off so the jaws are empty, activate it in "
+                    f"the Connection panel, put the socks back, then press Resume. The socks have moved: "
                     f"redo the line if some of its grips are done.")
         return None
 
@@ -870,7 +873,7 @@ class Runner:
 
     def _finish_profile(self, phase):
         """Write the profile of the lines measured at every speed: in the
-        session folder, and in the profiles folder for the Setup tab."""
+        session folder, and in the profiles folder for the static calibration."""
         with self.lock:
             self.current = None
         self.grip_phase = None
@@ -907,8 +910,8 @@ class Runner:
         else:
             est = [f"L{k}" for k in range(an.LINES) if f"L{k}" not in lines]
             what = (f"Profile saved as {where}" + (f", {' '.join(est)} estimated (not measured at every speed)" if est else "")
-                    + (". Choose it on the Setup tab." if self.profile_file else
-                       " (simulation: not added to the profiles of the Setup tab)."))
+                    + (". Choose it in the test plan of the Static calibration tab." if self.profile_file else
+                       " (simulation: not added to the profiles of the static calibration)."))
         self.prompt = {"kind": phase, "text": (
             f"All {done} grips recorded. {what}" if phase == "done" else
             f"Unexpected error: {self.error}. {what}" if phase == "error" else f"Stopped after {done} grips. {what}")}

@@ -136,8 +136,8 @@ def parse_position(name: str):
     return int(a) if not b else int(a) + 0.5
 
 
-# Force profiles: one CSV per gripper ('#' comment lines first), chosen on the
-# Setup page: 2F-85_default.csv (measured on one gripper at Robotiq) and the
+# Force profiles: one CSV per gripper ('#' comment lines first), chosen in the
+# test plan: 2F-85_default.csv (measured on one gripper at Robotiq) and the
 # user's own, 2F-85_<serial>.csv, copied from _template.csv. Files whose name
 # starts with "_" are not profiles and are not listed. The grip force changes
 # with the line the indenter presses (lower on line 0 at the top of the
@@ -742,7 +742,7 @@ def file_part(text: str) -> str:
 
 
 def clean_name(text) -> str:
-    """A name typed on the Setup page or read from the hub: printable
+    """A name typed in the test plan or read from the hub: printable
     characters only (the hub pads with NULs), trimmed, at most 64."""
     return "".join(ch for ch in str(text or "") if ch.isprintable()).strip()[:64]
 
