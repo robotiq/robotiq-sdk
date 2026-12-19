@@ -48,7 +48,7 @@ def test_force_table_file_loads():
     t = an.load_force_profile(an.DEFAULT_PROFILE, an.PROFILE_DIR)
     assert t.name == "2F-85_default" and "Default profile" in t.description
     # gauge-measured: flat at low speed, then rising (calibration.md 2.3)
-    assert t(0, 3) == pytest.approx(22.2) and t(250, 3) == pytest.approx(174.3)
+    assert t(0, 3) == pytest.approx(19.9) and t(250, 3) == pytest.approx(173.2)
     assert t(50, 3) - t(0, 3) < 10 and t(150, 3) > t(100, 3) > t(50, 3)
 
 
@@ -671,7 +671,7 @@ def test_shipped_per_line_profile():
     assert t.columns == [f"L{k}" for k in range(7)] and t.per_line
     # measured with a load cell: the force rises from line 0 to line 6 (calibration.md 2.3)
     assert t(250, 0) < t(250, 3) < t(250, 6)
-    assert t(250, 0) == pytest.approx(137.4) and t(250, 6) == pytest.approx(186.2)
+    assert t(250, 0) == pytest.approx(129.4) and t(250, 6) == pytest.approx(187.9)
 
 
 def test_extract_uses_the_force_of_the_line_or_the_measured_force(tmp_path):
@@ -921,7 +921,8 @@ def test_grip_shown_on_the_setup_page_matches_the_plan_and_the_default_profile()
     assert t_open == pytest.approx(tm["hold_s"], abs=.02)
     assert tm["wait_min_s"] <= t_next - t_open <= tm["wait_max_s"]
     read = rows[(rows[:, 0] >= t_open - tm["read_s"]) & (rows[:, 0] <= t_open)]
-    assert np.median(read[:, 1]) == pytest.approx(an.load_force_profile("2F-85_default")(125, 3), abs=.2)
+    # recorded on another 2F-85 than the default profile's: close to it, not equal
+    assert np.median(read[:, 1]) == pytest.approx(an.load_force_profile("2F-85_default")(125, 3), rel=.05)
 
 
 def test_names_are_safe_in_files():

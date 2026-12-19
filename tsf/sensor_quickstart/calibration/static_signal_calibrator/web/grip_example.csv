@@ -1,5 +1,5 @@
 # One grip of the calibration plan, shown on the Setup page: line L3, rSP 125, rFR 1, 2F-85 with TSF85 fingers.
-# Recorded 2026-12-04 with a load cell between the two line indenters, in the session the profile 2F-85_default was made from.
+# Recorded 2026-12-04 at Robotiq with a load cell between the two line indenters.
 # t_s: time after the object detection (gOBJ = 2). count: taxel 13 of finger 0 minus its baseline.
 # Marks (s): t_close=-0.549 t_open=5.002 t_next=7.002
 t_s,force_N,count

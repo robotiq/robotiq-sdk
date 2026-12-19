@@ -253,12 +253,12 @@ Using the grip force of the gripper as the calibration reference is not as
 precise as a metrology force bench, but it is convenient.
 
 When its force parameter is very low (0 or 1 out of 255), the grip force of
-the gripper is set by its speed parameter. It stays at 17–23 N up to speed 25,
-then rises about 0.55 to 0.75 N per speed step, depending on the line pressed.
+the gripper is set by its speed parameter. It stays at 15–22 N up to speed 25,
+then rises about 0.5 to 0.8 N per speed step, depending on the line pressed.
 
 The maximum grip force of the gripper is 235 N when closing on a rigid object
 with aluminium fingers. With the TSF it is lower, because of the soft
-elastomer of the TSF: about 140 to 185 N at speed 250, depending on the line
+elastomer of the TSF: about 130 to 195 N at speed 250, depending on the line
 indented. The calibrator's default profile holds these typical forces;
 measuring your own gripper is more precise.
 
