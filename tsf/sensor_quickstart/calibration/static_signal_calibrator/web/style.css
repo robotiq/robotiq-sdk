@@ -27,6 +27,7 @@ header h1 { font-size: 14px; font-weight: 600; margin: 0; white-space: nowrap; }
 .warnchip { font-size: 11px; color: var(--bad); border: 1px solid var(--bad); border-radius: 3px; padding: 0 5px; }
 
 main { padding: 12px 16px 32px; max-width: 1500px; margin: 0 auto; }
+.intro { margin: 0 0 12px; color: var(--fg2); font-size: 13px; }   /* what the tab is for */
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 12px; min-width: 0; }
 .panel h2 { font-size: 13px; font-weight: 600; margin: 0 0 8px; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .panel h2 .sub { font-weight: 400; color: var(--fg3); font-size: 12px; }
@@ -43,11 +44,7 @@ main { padding: 12px 16px 32px; max-width: 1500px; margin: 0 auto; }
 .chk { display: inline-flex; gap: 5px; align-items: center; color: var(--fg2); font-size: 12px; cursor: pointer; }
 .note { color: var(--fg3); font-size: 11.5px; margin: 8px 0 0; }
 
-/* setup */
-.setup { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
-@media (max-width: 1100px) { .setup { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
-.setup.two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 1100px; }
-@media (max-width: 700px) { .setup, .setup.two-col { grid-template-columns: minmax(0, 1fr); } }
+/* forms */
 .form { display: grid; grid-template-columns: minmax(0, 150px) minmax(0, 1fr); gap: 7px 10px; align-items: center; }
 .form label { color: var(--fg2); font-size: 12px; }
 .form input, .form select { background: var(--bg); color: var(--fg); border: 1px solid var(--line2); border-radius: 4px; padding: 4px 6px; font-size: 12px; min-width: 0; width: 100%; }
@@ -151,6 +148,9 @@ tr.gone td { color: var(--fg3); text-decoration: line-through; }
 .chipbad { color: var(--bad); border-color: var(--bad); }
 
 /* results */
+/* Calibration viewer: sessions and the gripper side by side */
+.vtop { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 520px); gap: 12px; align-items: stretch; margin-bottom: 12px; }
+@media (max-width: 900px) { .vtop { grid-template-columns: minmax(0, 1fr); } }
 .results { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
 @media (max-width: 900px) { .results { grid-template-columns: minmax(0, 1fr); } }
 .fitmaps { display: flex; gap: 18px; flex-wrap: wrap; }
@@ -189,15 +189,21 @@ tr.gone td { color: var(--fg3); text-decoration: line-through; }
 .dot.xmark { background: none; position: relative; color: var(--bad); }
 .dot.xmark::before { content: "×"; position: absolute; inset: -6px 0 0 -1px; color: inherit; font-size: 15px; font-weight: 700; line-height: 1; }
 
-/* One grip against time (Setup) */
+/* One grip against time: a popover behind the help icon of Count vs force points */
+.haspop { position: relative; }
+.help { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line2); color: var(--fg2); font: 600 11px var(--sans); cursor: help; align-self: center; }
+.help:hover, .help:focus { color: var(--fg); border-color: var(--accent); outline: none; }
+.pop { display: none; position: absolute; z-index: 20; left: 12px; right: 12px; top: 38px; max-width: 900px; padding: 12px; background: var(--panel); border: 1px solid var(--line2); border-radius: 6px; box-shadow: 0 8px 28px rgba(0,0,0,.55); font-weight: 400; cursor: default; }
+.help:hover .pop, .help:focus .pop, .help:focus-within .pop { display: block; }
+.pop h3 { font-size: 13px; font-weight: 600; margin: 0 0 8px; color: var(--fg); }
+.pop h3 .sub { font-weight: 400; color: var(--fg3); font-size: 12px; margin-left: 8px; }
 #gripChart { display: block; width: 100%; height: 340px; }
 .grip-steps { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px 20px; font-size: 12px; color: var(--fg2); }
 .grip-steps li { display: flex; gap: 8px; } .grip-steps b { color: var(--fg); font-weight: 600; }
 .grip-steps i { flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--line2); color: var(--fg); font: 600 11px/18px var(--sans); text-align: center; }
 .grip-steps li.read i { background: var(--ok); color: #10301a; }
 .grip-point { margin: 10px 0 0; font-size: 12.5px; }
-/* Force profile (Setup) */
-.profile { grid-column: 1 / -1; }
+/* Force profile used by the static calibration */
 .prof-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 560px); gap: 16px; align-items: start; }
 @media (max-width: 800px) { .prof-row { grid-template-columns: minmax(0, 1fr); } }
 .prof-warn { border: 1px solid var(--line2); border-left: 4px solid var(--fg3); border-radius: 4px; padding: 8px 12px; font-size: 12px; color: var(--fg2); }

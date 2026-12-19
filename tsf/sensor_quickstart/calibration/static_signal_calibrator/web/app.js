@@ -17,7 +17,7 @@ const S = {
   ws: null, state: null, grips: new Map(), order: [], fits: null, files: null,
   live: { grip: -1, t: [], c: [], pos: [] }, colorBy: "line", mapKey: "Cmax",
   timing: { baseline_s: 0.5, hold_s: 5.0, read_s: 0.5, wait_min_s: 2.0, wait_max_s: 5.0 },
-  tab: "setup",
+  tab: "collect",
   profiles: [], defaultProfile: "",
   // the force profile run (Force profile tab): its grips, and the load cell trace of the current or last grip
   pgrips: new Map(), porder: [], trace: { id: -1, p: [] }, pDone: null, pLogKey: null,
@@ -71,7 +71,7 @@ function applyEvent(ev) {
   else if (ev.type === "pdiscard") { for (const i of ev.indices) { const g = S.pgrips.get(i); if (g) g.discarded = true; } }
   else if (ev.type === "pdone") {
     S.pDone = ev;
-    // the new profile is listed on the Setup tab at once
+    // the new profile is listed in the static calibration plan at once
     if (ev.profiles && ev.profiles.length) { S.profiles = ev.profiles; fillProfiles(); }
   }
 }
@@ -91,7 +91,7 @@ function applyLive(l) {
 /* --------------------------------------------------------------- tabs --- */
 function showTab(id) {
   S.tab = id; S.lastPCount = null;     // the plots of a hidden tab have no size: drawn again when shown
-  for (const v of ["setup", "collect", "results", "profile"]) { $("view-" + v).hidden = v !== id; $("tab-" + v).setAttribute("aria-selected", String(v === id)); }
+  for (const v of ["collect", "results", "profile"]) { $("view-" + v).hidden = v !== id; $("tab-" + v).setAttribute("aria-selected", String(v === id)); }
   if (id === "results") loadSessions(); else render();
 }
 document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
@@ -289,7 +289,11 @@ fetch("grip_example.csv").then(r => r.ok ? r.text() : Promise.reject()).then(txt
   const lines = txt.trim().split(/\r?\n/), mark = k => +txt.match(new RegExp(k + "=(-?[\\d.]+)"))[1];
   gripEx = { rows: lines.filter(l => /^-?\d/.test(l)).map(l => l.split(",").map(Number)), close: mark("t_close"), open: mark("t_open"), next: mark("t_next") };
   gripExWidth = 0; drawGripExample();
-}).catch(() => { $("gripPanel").hidden = true; });
+}).catch(() => { $("gripHelp").hidden = true; });
+// the example is drawn when its popover opens: hidden, it has no size
+const showGripHelp = () => requestAnimationFrame(() => { gripExWidth = 0; drawGripExample(); });
+$("gripHelp").addEventListener("mouseenter", showGripHelp);
+$("gripHelp").addEventListener("focus", showGripHelp);
 function drawGripExample() {
   const cv = $("gripChart"), g = gripEx;
   if (!g || !cv.clientWidth || cv.clientWidth === gripExWidth) return;
@@ -370,11 +374,11 @@ function renderOperator(pre = "") {
   const E = id => $(pre + id), p = st.prompt, a = E("opActions"), panel = E("opPanel");
   const busy = !["setup", "done", "stopped", "error"].includes(st.phase);
   if (!mine && st.phase !== "setup") {
-    const other = kind === "profile" ? "a calibration" : "a force profile", tab = kind === "profile" ? "Collection" : "Force profile";
+    const other = kind === "profile" ? "a calibration" : "a force profile", tab = kind === "profile" ? "Static calibration" : "Force profile";
     panel.classList.remove("attn", "fault");
     E("opStep").textContent = busy ? `${other[2].toUpperCase()}${other.slice(3)} is running` : "Not started";
     E("opMsg").textContent = busy ? `The gripper is busy with ${other}: follow it on the ${tab} tab.`
-      : pre ? "Set the plan and the load cell below, then press Start profile." : "Set up the test on the Setup tab, then press Start collection.";
+      : pre ? "Set the plan and the load cell below, then press Start profile." : "Set the test plan below, then press Start collection.";
     if (a.dataset.html) { a.innerHTML = ""; a.dataset.html = ""; }
     [E("padF0"), E("padF1")].forEach(el => { el.innerHTML = Array.from({ length: 28 }, () => "<i></i>").join(""); });
     renderTouchHint(pre);
@@ -384,7 +388,7 @@ function renderOperator(pre = "") {
   panel.classList.toggle("fault", !!(p && p.kind === "fault") || st.phase === "error");
   const cur = st.current, npos = st.positions.length;
   const stopBtn = `<button class="btn danger" id="${pre}aStop" title="Ends the session now, the gripper opens, and ${pre ? "saves the lines measured" : "analyses what was recorded"}">Stop and save</button>`;
-  let step = "Not started", msg = pre ? "Set the plan and the load cell below, then press Start profile." : "Set up the test on the Setup tab, then press Start collection.", btns = "";
+  let step = "Not started", msg = pre ? "Set the plan and the load cell below, then press Start profile." : "Set the test plan below, then press Start collection.", btns = "";
   if (st.phase === "waiting") {
     step = `Position ${st.progress.pos_index + 1} of ${npos} · waiting for you`;
     msg = p.text;
@@ -1087,7 +1091,7 @@ function renderGauge() {
   if (!fpTyped && document.activeElement !== $("fp-gser")) $("fp-gser").value = gr.serial || $("s-gser").value || "";
   $("fp-fingers").textContent = (tsf.fingers || []).some(Boolean) ? tsf.fingers.map(f => f || "?").join(", ") : "not reported (the TSF is not needed)";
   const why = !free ? "A run is in progress." : !g.ok ? "Connect the load cell first (Detect again)." : !g.streaming ? "The load cell sends no data."
-    : !g.ready ? "Set the gain of the load cell first." : !gr.ok ? "Connect the gripper first (Setup tab)." : !gr.activated ? "Activate the gripper first, jaws empty (Setup tab)." : "";
+    : !g.ready ? "Set the gain of the load cell first." : !gr.ok ? "Connect the gripper first (Static calibration tab)." : !gr.activated ? "Activate the gripper first, jaws empty." : "";
   $("fp-start").disabled = !!why; $("fp-why").textContent = why;
 }
 /* The gripper panel of the Force profile tab: like the one of the Results tab,
@@ -1191,10 +1195,10 @@ function renderProfileTable() {
     return `<td class="n"${full(l) ? "" : ' style="color:var(--fg3)"'}>${c ? `${c.median.toFixed(1)} <small class="muted">×${c.n}</small>` : "–"}</td>`;
   }).join("")}</tr>`).join("");
   const name = S.pDone ? S.pDone.profile : S.state.mode === "profile" && FREE(S.state.phase) ? S.state.profile_file : null;
-  const box = $("fpDone"), html = name ? `<span class="muted">Saved as <b class="num">force_profiles/${esc(name)}.csv</b></span><button class="btn primary" id="fpUse">Use it on the Setup tab</button>` : "";
+  const box = $("fpDone"), html = name ? `<span class="muted">Saved as <b class="num">force_profiles/${esc(name)}.csv</b></span><button class="btn primary" id="fpUse">Use it for the static calibration</button>` : "";
   if (box.dataset.html !== html) {
     box.innerHTML = html; box.dataset.html = html;
-    if (name) $("fpUse").onclick = () => { $("s-profile").value = name; renderProfile(); showTab("setup"); };
+    if (name) $("fpUse").onclick = () => { $("s-profile").value = name; renderProfile(); showTab("collect"); };
   }
 }
 function renderProfileLog() {

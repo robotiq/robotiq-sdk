@@ -29,25 +29,28 @@ The page opens at <http://localhost:8090>. With nothing plugged in,
 `run_static_signal_calibrator.bat --sim` runs on a simulated TSF and gripper
 (`--sim-speed 20` runs it 20 times faster).
 
-The page has four tabs:
+The page has three tabs:
 
-1. **Setup**: the TSF and the gripper are detected (gripper slave ID 9).
-   Activate the gripper with its jaws empty: an activation with the socks
-   or an object in the jaws calibrates the travel on them. The serials of
-   the hub, the two fingers and the gripper are read from the devices; type
-   the ones they do not report, or over a wrong one. The sensor name is
-   `<hub>_<finger0>_<finger1>`, with `unknown` for a serial not known,
-   unless you type another one. Choose the line indenter (7 lines) or
-   the full-pad socks (1 position) and the [force profile](#force-profile)
-   of your gripper, press **Start collection**.
-2. **Collection**: place the indenter where the page shows, press **Start**.
-   Each position runs the sweep rSP 0, 25, …, 250 at rFR 1, repeated 10 times
-   by default. Pause or redo the last grip between grips, redo the last
-   line between lines. **Stop and save** ends the session at once, even during
-   a grip: the gripper opens and what was recorded is analysed. If the
-   gripper loses its activation during a line, the page asks you to take the
-   socks off, activate, put them back, and offers to redo the line.
-3. **Results**: any session saved in the `data` folder, the one that just
+1. **Force profile**: measures the [force profile](#force-profile) of your
+   gripper with a load cell, line by line like the calibration
+   (`http://localhost:8090/#profile`).
+2. **Static calibration**: the TSF and the gripper are detected (gripper
+   slave ID 9). Activate the gripper with its jaws empty: an activation with
+   the socks or an object in the jaws calibrates the travel on them. The
+   serials of the hub, the two fingers and the gripper are read from the
+   devices; type the ones they do not report, or over a wrong one. The sensor
+   name is `<hub>_<finger0>_<finger1>`, with `unknown` for a serial not known,
+   unless you type another one. Choose the line indenter (7 lines) or the
+   full-pad socks (1 position) and the [force profile](#force-profile) of your
+   gripper, press **Start collection**. Then place the indenter where the page
+   shows, press **Start**. Each position runs the sweep rSP 0, 25, …, 250 at
+   rFR 1, repeated 10 times by default. Pause or redo the last grip between
+   grips, redo the last line between lines. **Stop and save** ends the session
+   at once, even during a grip: the gripper opens and what was recorded is
+   analysed. If the gripper loses its activation during a line, the page asks
+   you to take the socks off, activate, put them back, and offers to redo the
+   line.
+3. **Calibration viewer**: any session saved in the `data` folder, the one that just
    ended selected. Its fits, report and files; every count-vs-force point
    (left-out points marked) with the fitted curves; click a taxel on the pad
    maps to see its points, its fitted formula and its parameters. The **Live**
@@ -63,14 +66,11 @@ The page has four tabs:
    panel activates the gripper and moves it to a position at the speed and force set, or opens and closes it, to press
    an object on the pads; it works only between sessions. Opening the page at
    `http://localhost:8090/#results` shows this tab directly.
-4. **Force profile**: measures the [force profile](#force-profile) of your
-   gripper with a load cell, line by line like the collection
-   (`http://localhost:8090/#profile`).
 
 ## Each grip
 
-The Setup page shows these steps on one recorded grip, with its force and count
-against time.
+The **?** next to *Count vs force points* on the Static calibration tab shows
+these steps on one recorded grip, with its force and count against time.
 
 | Step | Time |
 | --- | --- |
@@ -80,7 +80,7 @@ against time.
 | Full open (rSP 255), recorded as the unload | at least 2 s, then until every loaded taxel is back within 30 counts of its baseline and falling less than 15 counts/s; time out 5 s |
 
 Force per taxel = grip force ÷ loaded taxels (4 per line, 28 for the full
-pad). The grip force comes from the force profile chosen on the Setup page,
+pad). The grip force comes from the force profile chosen on the Static calibration tab,
 at the grip's speed and on the line pressed: the force changes with the line
 ([calibration.md](../calibration.md), section 2.3).
 
@@ -94,7 +94,7 @@ at the grip's speed and on the line pressed: the force changes with the line
 > gripper if you can.
 
 The profiles are the CSV files of [force_profiles/](force_profiles/), listed
-on the Setup page:
+on the Static calibration tab:
 
 | File | |
 | --- | --- |
@@ -119,14 +119,14 @@ To make the profile of your gripper, use the **Force profile** tab (see
    `force_profiles/2F-85_<serial>.csv`. Write your forces in the `L3`
    column and in the column of every other line you measured; leave the
    others empty. Replace the `<…>` of the `#` lines, the description shown on
-   the Setup page. A spreadsheet can edit it: save it as CSV.
-3. Reload the page and choose the profile on the Setup page.
+   the Static calibration tab. A spreadsheet can edit it: save it as CSV.
+3. Reload the page and choose the profile on the Static calibration tab.
 
 How the calibrator reads a profile:
 
 - With `L3` only, it estimates the other lines with the pattern measured on
   two grippers (calibration.md 2.3 shows one; the other gave the same trend): above the low-speed floor $F_{3,min}$ (the lowest force of the
-  column), $F(L) = F_{3,min} + (F_3 - F_{3,min})\,(1 + 0.068\,(L - 3))$. The Setup page
+  column), $F(L) = F_{3,min} + (F_3 - F_{3,min})\,(1 + 0.068\,(L - 3))$. The Static calibration tab
   marks them "est.".
 - With several lines, a line without its own column gets the force
   interpolated between the nearest measured lines, as does a position
@@ -135,7 +135,7 @@ How the calibrator reads a profile:
   gives the force of the full-pad socks; without it, a full-pad session uses
   the mean of the lines.
 - An older profile with the single column `force_N` gives the same force on
-  every line: the Setup page and the report warn when a line session uses it.
+  every line: the Static calibration tab and the report warn when a line session uses it.
 
 The profile used is saved in `session.json` (`force_profile`,
 `force_table`, `force_columns`, and `grip_forces`: the force of each position
@@ -174,7 +174,7 @@ The launcher installs the Phidget22 library.
 
 At the end the profile, the median of the grips of each line and speed, is
 written as `force_profiles/2F-85_<serial>.csv` (with the date in its name if
-that file exists) and listed on the Setup page at once. A line without every
+that file exists) and listed on the Static calibration tab at once. A line without every
 speed is left empty, so it is estimated; without a complete L3 there is no
 profile. The grips are in `data/profile_<serial>_<date>/` (`grips.csv`,
 `raw/`, `session.json`, `force_profile.csv`). With `--sim` the load cell is
@@ -269,7 +269,7 @@ pad,taxel,A,Cmax,K,f_min,f_max,S_m2,S_m1,S_p1,S_p2
 A taxel with fewer than 6 points, or with an awkward fit (free-fit K outside 0.5
 to 20 N, or Cmax outside 100 to 3000 counts), gets the median Cmax, K, f_min and f_max of its pad's fitted taxels, so
 the file always has 56 rows. The report and the
-Results tab list these taxels. When leaving a taxel's outliers out would leave
+Calibration viewer tab list these taxels. When leaving a taxel's outliers out would leave
 fewer than 6 points, its outliers are kept and it is fitted on all its points.
 
 To turn a count into a force, invert the formula:
@@ -297,6 +297,6 @@ the fit method, the force curve and the median free-fit K.
 `python -m pytest calibration/static_signal_calibrator/tests` from
 `sensor_quickstart`: the fit (both methods, the force curve and the K check),
 the extraction, the files, the session list, the live frame and the gripper
-commands of the Results tab, and whole sessions on the simulator. For the
+commands of the Calibration viewer tab, and whole sessions on the simulator. For the
 Force profile tab: the load cell's gain, one grip, the profile file, and whole
 profile runs on the simulator.
